@@ -167,8 +167,9 @@ impl PageCache {
         }
     }
 
-    /// 合計サイズ（テスト / 観測用）。
-    pub fn total_bytes(&self) -> u64 {
+    /// 合計サイズ（テスト用）。
+    #[cfg(test)]
+    fn total_bytes(&self) -> u64 {
         let mut total = 0;
         if let Ok(shas) = std::fs::read_dir(&self.dir) {
             for sha in shas.flatten() {

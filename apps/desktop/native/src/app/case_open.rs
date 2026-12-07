@@ -10,8 +10,9 @@ pub(super) async fn open(
     proxy: &EventLoopProxy<UserEvent>,
 ) {
     let emit = |detail: serde_json::Value| {
-        let _ = proxy.send_event(UserEvent::Eval(format!(
-            "window.dispatchEvent(new CustomEvent('gfp:case-open',{{detail:{detail}}}));"
+        let _ = proxy.send_event(UserEvent::Eval(crate::appearance_window::event_js(
+            "gfp:case-open",
+            &detail,
         )));
     };
     let request_id = request.request_id.clone();

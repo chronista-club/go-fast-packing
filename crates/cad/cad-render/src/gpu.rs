@@ -220,10 +220,6 @@ impl Renderer {
         self.font_generation += 1;
     }
 
-    pub fn has_font(&self) -> bool {
-        self.font.is_some()
-    }
-
     pub fn device(&self) -> &wgpu::Device {
         &self.device
     }

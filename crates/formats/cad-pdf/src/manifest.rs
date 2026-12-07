@@ -114,16 +114,6 @@ impl ComplianceLayers {
             && self.inspector.is_empty()
             && self.company.is_empty()
     }
-
-    pub fn all_layers(&self) -> Vec<(&'static str, &[String])> {
-        vec![
-            ("national", &self.national[..]),
-            ("regional", &self.regional[..]),
-            ("authority", &self.authority[..]),
-            ("inspector", &self.inspector[..]),
-            ("company", &self.company[..]),
-        ]
-    }
 }
 
 impl Manifest {
@@ -133,11 +123,6 @@ impl Manifest {
             .map_err(|e| PdfError::Open(format!("manifest 読込失敗 {:?}: {}", path, e)))?;
         toml::from_str(&content)
             .map_err(|e| PdfError::Extract(format!("manifest パース失敗: {}", e)))
-    }
-
-    /// サンプル id で検索
-    pub fn find_sample(&self, id: &str) -> Option<&Sample> {
-        self.samples.iter().find(|s| s.id == id)
     }
 }
 

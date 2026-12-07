@@ -163,39 +163,13 @@ pub fn replay_log_path(project_id: &str) -> PathBuf {
 /// - `projects/` を作る（プロジェクト scan の土台）。
 /// - `rules/estimate.md`（全案件共通の積算ルール）を **不在時のみ** seed する。既存はユーザーの
 ///   編集を尊重して上書きしない。
-/// - **L1 以前の root 直下 `CLAUDE.md` があれば `rules/estimate.md` へ移す**（内容を保つ）。L2 で
-///   cwd が案件フォルダへ出たため祖先継承は成立せず、残すと「効いているつもり」になる。
-///
-/// `.mcp.json` は seed しない（廃止、モジュール doc 参照）。
 pub fn ensure_scaffold() -> std::io::Result<()> {
     std::fs::create_dir_all(projects_dir())?;
     std::fs::create_dir_all(rules_dir())?;
 
     let rules = rules_file();
-    let legacy_claude_md = root().join("CLAUDE.md");
     if !rules.exists() {
-        if legacy_claude_md.exists() {
-            // 移行: 中身をそのまま rules へ。ユーザーが編集していれば編集ごと引き継ぐ。
-            std::fs::rename(&legacy_claude_md, &rules)?;
-            tracing::info!(
-                "共通ルールを移行: {} → {}",
-                legacy_claude_md.display(),
-                rules.display()
-            );
-        } else {
-            std::fs::write(&rules, DEFAULT_RULES)?;
-        }
-    } else if legacy_claude_md.exists() {
-        // rules が既にあるなら旧 CLAUDE.md は役目を終えている（祖先継承はもう成立しない）。
-        // **消さずに `.bak` へ退避**する — 旧パスへ手書きされたものを無警告で unlink しない
-        // （レビュー指摘、2026-09-02）。二重化は残さず、可逆性は保つ。
-        let bak = root().join("CLAUDE.md.bak");
-        std::fs::rename(&legacy_claude_md, &bak)?;
-        tracing::info!(
-            "旧 CLAUDE.md は祖先継承されないため退避: {} → {}",
-            legacy_claude_md.display(),
-            bak.display()
-        );
+        std::fs::write(&rules, DEFAULT_RULES)?;
     }
     Ok(())
 }
@@ -362,52 +336,6 @@ mod tests {
                 std::fs::read_to_string(rules_file()).unwrap(),
                 "私のルール",
                 "上書きしない"
-            );
-        });
-    }
-
-    /// L1 以前の root 直下 CLAUDE.md は内容ごと rules/estimate.md へ移り、元は消える（L2d）。
-    #[test]
-    fn scaffold_migrates_legacy_root_claude_md_into_rules() {
-        let tmp = tempfile::tempdir().unwrap();
-        with_env_root(tmp.path(), || {
-            std::fs::create_dir_all(root()).unwrap();
-            std::fs::write(root().join("CLAUDE.md"), "編集済みの共通ルール").unwrap();
-            ensure_scaffold().unwrap();
-            assert_eq!(
-                std::fs::read_to_string(rules_file()).unwrap(),
-                "編集済みの共通ルール",
-                "編集内容を保って移る"
-            );
-            assert!(
-                !root().join("CLAUDE.md").exists(),
-                "祖先継承しない旧ファイルは残さない"
-            );
-        });
-    }
-
-    /// rules が既にあるとき旧 CLAUDE.md は **消さず `.bak` へ退避**し、rules は触らない（分岐 3）。
-    #[test]
-    fn scaffold_parks_legacy_claude_md_when_rules_already_exist() {
-        let tmp = tempfile::tempdir().unwrap();
-        with_env_root(tmp.path(), || {
-            std::fs::create_dir_all(rules_dir()).unwrap();
-            std::fs::write(rules_file(), "現行ルール").unwrap();
-            std::fs::write(root().join("CLAUDE.md"), "旧パスへの手書き").unwrap();
-            ensure_scaffold().unwrap();
-            assert_eq!(
-                std::fs::read_to_string(rules_file()).unwrap(),
-                "現行ルール",
-                "rules は無傷"
-            );
-            assert!(
-                !root().join("CLAUDE.md").exists(),
-                "旧パスは空ける（祖先継承しない）"
-            );
-            assert_eq!(
-                std::fs::read_to_string(root().join("CLAUDE.md.bak")).unwrap(),
-                "旧パスへの手書き",
-                "消さずに退避する（可逆）"
             );
         });
     }

@@ -114,7 +114,7 @@ const INIT_JS: &str = r#"
 /// 認証ブローカ (tokio タスク) は WebView を直接触れない (WebView は main スレッド固定)。
 /// 実行すべき JS を [`UserEvent::Eval`] で main ループへ送り返し、そこで評価する。
 enum UserEvent {
-    /// WebView で評価する JS (auth の resolve / `gfp:auth-changed` dispatch)。
+    /// WebView で評価する JS（`CustomEvent` dispatch）。
     Eval(String),
     AppearanceWindow(appearance_window::Command),
     AppearancePanel(tao::window::WindowId, PanelCommand),
@@ -247,8 +247,9 @@ pub fn run() -> anyhow::Result<()> {
     std::thread::spawn(move || {
         for command in appearance_rx {
             let detail = crate::appearance::execute(&appearance_root, command);
-            let _ = appearance_proxy.send_event(UserEvent::Eval(format!(
-                "window.dispatchEvent(new CustomEvent(\"gfp:appearance\",{{detail:{detail}}}));"
+            let _ = appearance_proxy.send_event(UserEvent::Eval(appearance_window::event_js(
+                "gfp:appearance",
+                &detail,
             )));
         }
     });
@@ -304,32 +305,6 @@ pub fn run() -> anyhow::Result<()> {
                     creo::handle(request_id, project_id, action, store, proxy).await;
                 });
             }
-            Some(IpcMessage::BoxOpen {
-                request_id,
-                folder_id,
-            }) => {
-                let (runtime, store, proxy) = (
-                    ipc_echoes_runtime.clone(),
-                    ipc_echoes_store.clone(),
-                    ipc_proxy.clone(),
-                );
-                ipc_handle.spawn(async move {
-                    case_open::open(
-                        crate::case_setup::OpenRequest {
-                            request_id,
-                            folder_id: Some(folder_id),
-                            path: None,
-                            name: None,
-                            fingerprint: None,
-                            convert: false,
-                        },
-                        &runtime,
-                        &store,
-                        &proxy,
-                    )
-                    .await;
-                });
-            }
             Some(IpcMessage::BoxReveal { item_id }) => {
                 match crate::box_drive::Drive::configured()
                     .and_then(|drive| drive.resolve(&item_id))
@@ -352,19 +327,7 @@ pub fn run() -> anyhow::Result<()> {
                         Ok(items) => serde_json::json!({"request_id": request_id, "folder_id": folder_id, "items": items}),
                         Err(error) => serde_json::json!({"request_id": request_id, "folder_id": folder_id, "error": error}),
                     };
-                    let _ = proxy.send_event(UserEvent::Eval(format!("window.dispatchEvent(new CustomEvent('gfp:box-items', {{detail:{payload}}}));")));
-                });
-            }
-            Some(IpcMessage::Box { request_id }) => {
-                let proxy = ipc_proxy.clone();
-                ipc_handle.spawn(async move {
-                    let result = crate::box_drive::Drive::configured().and_then(|drive| drive.list_items(crate::box_drive::ROOT_ID)).map(|items| items.into_iter().filter(|item| item.kind == "folder").collect::<Vec<_>>());
-                    let payload = match result {
-                        Ok(folders) => serde_json::json!({"request_id": request_id, "folders": folders, "root": {"id": crate::box_drive::ROOT_ID, "name": crate::box_folders::ROOT_FOLDER_NAME}}),
-                        Err(error) => serde_json::json!({"request_id": request_id, "error": error}),
-                    };
-                    let js = format!("window.dispatchEvent(new CustomEvent('gfp:box-folders', {{detail:{payload}}}));");
-                    let _ = proxy.send_event(UserEvent::Eval(js));
+                    let _ = proxy.send_event(UserEvent::Eval(appearance_window::event_js("gfp:box-items", &payload)));
                 });
             }
             Some(IpcMessage::Pane { cmd }) => ipc_view.dispatch(cmd),
@@ -434,14 +397,6 @@ pub fn run() -> anyhow::Result<()> {
                         }
                         EchoesCommand::Remove { project_id } => {
                             echoes_remove(project_id, &runtime, &store, &proxy).await;
-                        }
-                        EchoesCommand::CreateProject {
-                            name,
-                            engine,
-                            case_dir,
-                        } => {
-                            echoes_create_project(name, engine, case_dir, &runtime, &store, &proxy)
-                                .await;
                         }
                         EchoesCommand::Rename { project_id, name } => {
                             echoes_rename(project_id, name, &runtime, &store, &proxy).await;
@@ -666,8 +621,7 @@ pub fn run() -> anyhow::Result<()> {
                 });
             }
             None => {
-                // 旧来の非 JSON メッセージ (後方互換): そのまま流す。
-                tracing::info!(target: "webview", "{body}");
+                tracing::warn!(target: "webview", "未対応の IPC メッセージを破棄: {body}");
             }
         }
     };
@@ -937,7 +891,7 @@ pub fn run() -> anyhow::Result<()> {
                 let mut detail=drive_settings::status(&request_id);
                 detail["saved"]=serde_json::json!(saved);
                 if let Err(error)=result { detail["error"]=serde_json::json!(format!("{error:#}")); }
-                let _=pick_proxy.send_event(UserEvent::Eval(format!("window.dispatchEvent(new CustomEvent('gfp:drive-settings',{{detail:{detail}}}));")));
+                let _=pick_proxy.send_event(UserEvent::Eval(appearance_window::event_js("gfp:drive-settings",&detail)));
             }
             Event::UserEvent(UserEvent::PickCaseDir) => {
                 match rfd::FileDialog::new().pick_folder() {
@@ -1041,9 +995,10 @@ pub fn run() -> anyhow::Result<()> {
 /// 「busy だけ更新するか（background）」を判断する。project_id を engine 語彙 [`EchoesEvent`] に
 /// 焼き込まず app 層の envelope で運ぶことで、`echoes` モジュールは WebView 非依存のまま保たれる。
 fn echoes_event_to_js(project_id: &str, event: &EchoesEvent) -> String {
-    let detail = serde_json::json!({ "project_id": project_id, "event": event });
-    let detail = serde_json::to_string(&detail).unwrap_or_else(|_| "null".to_string());
-    format!("window.dispatchEvent(new CustomEvent(\"gfp:echoes-event\",{{detail:{detail}}}));")
+    appearance_window::event_js(
+        "gfp:echoes-event",
+        &serde_json::json!({ "project_id": project_id, "event": event }),
+    )
 }
 
 /// sidebar 用のプロジェクト一覧を WebView へ配信する JS を組み立てる（SPEC §4.2）。
@@ -1079,8 +1034,7 @@ fn echoes_sessions_to_js(active_project_id: &str, store: &ProjectStore) -> Strin
         "active_project_id": active_project_id,
         "projects": projects,
     });
-    let detail = serde_json::to_string(&detail).unwrap_or_else(|_| "null".to_string());
-    format!("window.dispatchEvent(new CustomEvent(\"gfp:echoes-sessions\",{{detail:{detail}}}));")
+    appearance_window::event_js("gfp:echoes-sessions", &detail)
 }
 
 /// 選んだ案件フォルダを GUI へ返す（`docs/PROJECT-SOURCES.md` §3.1）。
@@ -1088,9 +1042,10 @@ fn echoes_sessions_to_js(active_project_id: &str, store: &ProjectStore) -> Strin
 /// `suggested_name` はフォルダ名そのまま。GUI は名前欄の **placeholder** として使い、人が
 /// 編集できる。導出であって決定ではない（identity は uuid v7）。
 fn echoes_case_dir_picked_to_js(path: &str, suggested_name: &str) -> String {
-    let detail = serde_json::json!({ "path": path, "suggested_name": suggested_name });
-    let detail = serde_json::to_string(&detail).unwrap_or_else(|_| "null".to_string());
-    format!("window.dispatchEvent(new CustomEvent(\"gfp:case-dir-picked\",{{detail:{detail}}}));")
+    appearance_window::event_js(
+        "gfp:case-dir-picked",
+        &serde_json::json!({ "path": path, "suggested_name": suggested_name }),
+    )
 }
 
 /// 資料台帳（受領スナップショット）を GUI へ配信する JS（R2、`docs/PROJECT-SOURCES.md` §2.2）。
@@ -1328,7 +1283,7 @@ async fn echoes_codex_config(
 /// replay は attach のたび実施する（[`EchoesEvent::ReplayStart`] で GUI がクリアするので冪等）。
 /// replay 源は engine で分岐する（`docs/ECHOES-ENGINES.md` §1）:
 /// - claude: transcript（[`replay_events`]、session_id 指定）
-/// - codex: replay log（[`replay_log::load`]、project_id 指定）— transcript を持たないため
+/// - codex: replay log（[`replay_log::load_conversation`]、project_id・会話鍵指定）— transcript を持たないため
 ///
 /// replay は disk read のみ。Codex の設定候補は別プロセスで問い合わせる（会話は生成しない）。
 /// replay event も **attach 先 project_id の
@@ -1457,76 +1412,6 @@ async fn echoes_attach(
 
 /// create_project: 新規プロジェクトを作り、そのまま attach する（SPEC §4.1）。
 ///
-/// `projects/<uuid>/` + project.json（cad-core Project）+ echoes.json を作る。cwd は GFP 所有
-/// `case_dir` があれば `<案件>/GFP/project.json` が作られ、cwd もそこになる（§4.1）。
-/// 作成直後は会話が無いので attach は ReplayStart のみを流す（空ペイン）。
-/// engine は不変属性としてここで確定する。
-async fn echoes_create_project(
-    name: String,
-    engine: Option<String>,
-    case_dir: Option<String>,
-    runtime: &Arc<tokio::sync::Mutex<EchoesRuntime>>,
-    store: &Arc<std::sync::Mutex<ProjectStore>>,
-    proxy: &EventLoopProxy<UserEvent>,
-) {
-    // engine 文字列を語彙で検証（不明値は無視 = claude へ倒す）。
-    let engine = engine.as_deref().and_then(|s| {
-        if EngineKind::parse(s).is_none() {
-            tracing::warn!(target: "echoes", "create_project: 未知の engine を無視: {s}");
-            None
-        } else {
-            Some(s.to_string())
-        }
-    });
-    let engine = match engine {
-        Some(engine) => Some(engine),
-        None => Some(runtime.lock().await.preferences.engine.as_str().into()),
-    };
-    let name = if name.trim().is_empty() {
-        "無題のプロジェクト".to_string()
-    } else {
-        name
-    };
-    // 案件フォルダ（`docs/PROJECT-LAYOUT.md` §4.1）。空文字は未指定と同じ扱い。
-    let case_dir = case_dir
-        .filter(|s| !s.trim().is_empty())
-        .map(std::path::PathBuf::from);
-    let project_id = if let Some(path) = case_dir {
-        let prepared = crate::box_case::Prepared {
-            name: name.clone(),
-            path,
-            reused: false,
-        };
-        match store
-            .lock()
-            .map_err(|_| "案件情報を読めません。".to_owned())
-            .and_then(|mut store| {
-                prepared.register(&mut store, engine.as_deref().unwrap_or("claude"))
-            }) {
-            Ok(id) => id,
-            Err(error) => {
-                let detail = serde_json::json!({"error":error});
-                let _ = proxy.send_event(UserEvent::Eval(format!(
-                    "window.dispatchEvent(new CustomEvent('gfp:case-open',{{detail:{detail}}}));"
-                )));
-                return;
-            }
-        }
-    } else {
-        let Ok(mut store) = store.lock() else {
-            return;
-        };
-        store.create(&name, engine.as_deref(), None)
-    };
-    tracing::info!(
-        target: "echoes",
-        "create_project: {name} → {project_id} (engine={})",
-        engine.as_deref().unwrap_or("claude")
-    );
-    // 作成したプロジェクトへ attach（active 切替 + 空会話の ReplayStart）。
-    echoes_attach(project_id, runtime, store, proxy).await;
-}
-
 /// rename: プロジェクトの表示名を変更し、一覧を再発火する（SPEC §4.1）。identity は不変。
 async fn echoes_rename(
     project_id: String,
@@ -2107,10 +1992,10 @@ fn emit_agy_config(
         "request_id": request_id,
         "config": view,
     });
-    let detail = serde_json::to_string(&detail).unwrap_or_else(|_| "null".to_string());
-    let js =
-        format!("window.dispatchEvent(new CustomEvent(\"gfp:agy-config\",{{detail:{detail}}}));");
-    let _ = proxy.send_event(UserEvent::Eval(js));
+    let _ = proxy.send_event(UserEvent::Eval(appearance_window::event_js(
+        "gfp:agy-config",
+        &detail,
+    )));
 }
 
 /// Gemini (`agy`) の設定項目 1 軸を切り替える（design 44）。
@@ -2153,8 +2038,7 @@ fn echoes_mcp_auth_to_js(
         "local_version_ok": mcp_local::version_ok(local_version),
         "local_plan_binary": local_plan_binary,
     });
-    let detail = serde_json::to_string(&detail).unwrap_or_else(|_| "null".to_string());
-    format!("window.dispatchEvent(new CustomEvent(\"gfp:echoes-mcp-auth\",{{detail:{detail}}}));")
+    appearance_window::event_js("gfp:echoes-mcp-auth", &detail)
 }
 
 /// 現在のローカル MCP 解決状態を更新して GUI へ送る。

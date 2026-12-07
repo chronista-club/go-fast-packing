@@ -73,11 +73,6 @@ pub enum VolumeRatioTarget {
 }
 
 impl VolumeRatioTarget {
-    /// 容積率の対象に算入するかどうか
-    pub fn is_included_in_volume_ratio(&self) -> bool {
-        matches!(self, Self::Included)
-    }
-
     /// 算入しない場合の限度（1/N）
     ///
     /// 令第2条第3項に基づく制限。None の場合は限度なし。

@@ -113,11 +113,6 @@ pub struct EchoesState {
     /// **消さず**「見つからない」として一覧に出す（オフライン / 外付け未接続の可能性）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub case_dir: Option<PathBuf>,
-    /// 旧 `data_dirs`（`--add-dir` への投影）。**L2 で廃止**（§4.4）— `--add-dir` を渡すと
-    /// 承認レイヤが素通りになるため（§1.5 ②）。旧 JSON を読んでも落ちないよう受けるだけで、
-    /// 書き戻さない。
-    #[serde(default, skip_serializing)]
-    pub data_dirs: Vec<PathBuf>,
     /// セッション列（current = `sessions[0]`）。
     #[serde(default)]
     pub sessions: Vec<SessionMeta>,

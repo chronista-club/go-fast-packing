@@ -268,20 +268,15 @@ mod tests {
 
     // 設計記録: 読めない保存先を「まだ積算していない」と表示しない。
     #[test]
-    fn unreadable_sessions_are_reported_in_both_views() {
+    fn unreadable_sessions_are_reported() {
         let tmp = tempfile::tempdir().unwrap();
         let path = workspace::case_estimate_dir(tmp.path()).join("sessions.json");
         // PermissionDenied は実行ユーザーに左右されるため、ディレクトリで読取失敗を作る。
         std::fs::create_dir_all(&path).unwrap();
         let facts = gather(tmp.path());
-        let estimate = crate::estimate::gather(tmp.path());
         assert!(
             facts.store_error.is_some(),
             "工程: 読取失敗を空案件にしない"
-        );
-        assert!(
-            estimate.store_error.is_some(),
-            "明細: 読取失敗を空案件にしない"
         );
         assert!(path.is_dir(), "読取は保存先を変更しない");
     }

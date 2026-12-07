@@ -6,7 +6,7 @@ use club_kdl::{KdlDeserialize, KdlSerialize};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::area_zone::{AreaZone, AreaZoneKind, VolumeRatioTarget};
+use crate::area_zone::{AreaZone, AreaZoneKind};
 use crate::ceiling::Ceiling;
 use crate::column::Column;
 use crate::fire_compartment::{FireCompartment, SmokeZone};
@@ -104,18 +104,6 @@ impl Floor {
             .sum()
     }
 
-    /// 容積率算定用の床面積 (sqm) — 不算入部分を除外
-    pub fn taxable_floor_area(&self) -> f64 {
-        self.area_zones
-            .iter()
-            .filter(|z| {
-                matches!(z.kind, AreaZoneKind::FloorArea)
-                    && matches!(z.volume_ratio_target, VolumeRatioTarget::Included)
-            })
-            .map(|z| z.area())
-            .sum()
-    }
-
     /// 用途別床面積の集計 (sqm)
     pub fn floor_area_by_use(&self) -> std::collections::HashMap<String, f64> {
         let mut result = std::collections::HashMap::new();
@@ -126,16 +114,6 @@ impl Floor {
             *result
                 .entry(space.use_type.display_name().to_string())
                 .or_insert(0.0) += space.floor_area();
-        }
-        result
-    }
-
-    /// 壁の総延長 (mm) — 外壁・内壁別に集計
-    pub fn wall_length_by_kind(&self) -> std::collections::HashMap<String, f64> {
-        let mut result = std::collections::HashMap::new();
-        for wall in &self.walls {
-            let key = format!("{:?}", wall.kind);
-            *result.entry(key).or_insert(0.0) += wall.length();
         }
         result
     }

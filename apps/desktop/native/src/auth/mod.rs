@@ -35,10 +35,6 @@ pub enum IpcMessage {
     Echoes {
         cmd: EchoesCommand,
     },
-    /// Box 案件フォルダ一覧の読取。
-    Box {
-        request_id: String,
-    },
     CaseOpen {
         #[serde(flatten)]
         request: crate::case_setup::OpenRequest,
@@ -56,10 +52,6 @@ pub enum IpcMessage {
         request_id: String,
         project_id: String,
         action: crate::creo::Action,
-    },
-    BoxOpen {
-        request_id: String,
-        folder_id: String,
     },
     BoxReveal {
         item_id: String,
@@ -355,18 +347,6 @@ pub enum EchoesCommand {
     Remove {
         project_id: String,
     },
-    /// 新規プロジェクトを作る → attach する（`docs/PROJECT-LAYOUT.md` §3.1）。
-    ///
-    /// `case_dir` = 案件フォルダ。指定されると `<案件>/GFP/project.json` が作られ、cwd も
-    /// そこになる（§4.1）。**未指定は「見つからない」状態のレコードになる**ため、UI は
-    /// フォルダ選択を先に踏ませる（picker は L2b）。`name` は表示名、`engine` は不変属性。
-    CreateProject {
-        name: String,
-        #[serde(default)]
-        engine: Option<String>,
-        #[serde(default)]
-        case_dir: Option<String>,
-    },
     /// プロジェクトの表示名を変更する（cad-core Project.name。identity は不変）。
     Rename {
         project_id: String,
@@ -379,11 +359,8 @@ pub enum EchoesCommand {
     SetCaseDir {
         project_id: String,
     },
-    /// **プロジェクト作成前**に案件フォルダを選ぶ（`docs/PROJECT-SOURCES.md` §3.1 の 1 段目）。
-    ///
-    /// `SetCaseDir` と違い project_id を取らない — まだプロジェクトが無い。選んだパスと
-    /// フォルダ名（名前欄の placeholder 用）を `gfp:case-dir-picked` で GUI に返し、GUI が
-    /// `CreateProject.case_dir` に載せて送り返す。picker は main thread 必須なので委譲する。
+    /// **プロジェクト作成前**に案件フォルダを選ぶ。選んだパスとフォルダ名を
+    /// `gfp:case-dir-picked` で GUI に返す。picker は main thread 必須なので委譲する。
     PickCaseDir,
     /// 資料台帳を今すぐ作り直す（`docs/PROJECT-SOURCES.md` §3.2、R2）。
     ///
@@ -604,15 +581,6 @@ mod tests {
         ));
     }
 
-    #[test]
-    fn parses_box_case_open_request() {
-        assert!(
-            IpcMessage::parse(r#"{"kind":"boxopen","request_id":"open-1","folder_id":"100002"}"#)
-                .is_some()
-        );
-        assert!(IpcMessage::parse(r#"{"kind":"boxopen","request_id":"open-1"}"#).is_none());
-    }
-
     // 設計記録: ツールの操作は案件と要求に紐づく。
     #[test]
     fn parses_project_workflow_request() {
@@ -620,12 +588,6 @@ mod tests {
         assert!(IpcMessage::parse(request).is_some());
         assert!(IpcMessage::parse(&request.replace("\"project_id\":\"p1\",", "")).is_none());
         assert!(IpcMessage::parse(&request.replace("\"request_id\":\"r1\",", "")).is_none());
-    }
-
-    #[test]
-    fn parses_box_folder_request() {
-        assert!(IpcMessage::parse(r#"{"kind":"box","request_id":"collections-1"}"#).is_some());
-        assert!(IpcMessage::parse(r#"{"kind":"box"}"#).is_none());
     }
 
     #[test]
@@ -776,36 +738,6 @@ mod tests {
     }
 
     #[test]
-    fn parses_echoes_create_project() {
-        // engine 省略（claude 既定）。
-        let create = IpcMessage::parse(
-            r#"{"kind":"echoes","cmd":{"type":"create_project","name":"サンプル施設"}}"#,
-        )
-        .expect("should parse create_project");
-        match create {
-            IpcMessage::Echoes {
-                cmd: EchoesCommand::CreateProject { name, engine, .. },
-            } => {
-                assert_eq!(name, "サンプル施設");
-                assert_eq!(engine, None);
-            }
-            _ => panic!("expected echoes create_project"),
-        }
-
-        // engine 付き（不変属性 codex）。
-        let create_codex = IpcMessage::parse(
-            r#"{"kind":"echoes","cmd":{"type":"create_project","name":"p","engine":"codex"}}"#,
-        )
-        .expect("should parse create_project engine");
-        match create_codex {
-            IpcMessage::Echoes {
-                cmd: EchoesCommand::CreateProject { engine, .. },
-            } => assert_eq!(engine.as_deref(), Some("codex")),
-            _ => panic!("expected echoes create_project engine"),
-        }
-    }
-
-    #[test]
     fn parses_echoes_rename_and_set_case_dir() {
         let rename = IpcMessage::parse(
             r#"{"kind":"echoes","cmd":{"type":"rename","project_id":"0198","name":"新名"}}"#,
@@ -832,7 +764,7 @@ mod tests {
             _ => panic!("expected echoes set_case_dir"),
         }
 
-        // pick_case_dir（project_id を取らない = 作成前に呼ぶ、PROJECT-SOURCES §3.1）。
+        // pick_case_dir（project_id を取らない = 作成前に呼ぶ）。
         let pick = IpcMessage::parse(r#"{"kind":"echoes","cmd":{"type":"pick_case_dir"}}"#)
             .expect("should parse pick_case_dir");
         assert!(matches!(
@@ -841,18 +773,6 @@ mod tests {
                 cmd: EchoesCommand::PickCaseDir
             }
         ));
-
-        // create_project に case_dir を載せる（GUI が picker の結果を送り返す形）。
-        let create = IpcMessage::parse(
-            r#"{"kind":"echoes","cmd":{"type":"create_project","name":"第4工場","case_dir":"/Users/x/Box/案件"}}"#,
-        )
-        .expect("should parse create_project with case_dir");
-        match create {
-            IpcMessage::Echoes {
-                cmd: EchoesCommand::CreateProject { case_dir, .. },
-            } => assert_eq!(case_dir.as_deref(), Some("/Users/x/Box/案件")),
-            _ => panic!("expected echoes create_project"),
-        }
     }
 
     #[test]

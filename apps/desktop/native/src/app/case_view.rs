@@ -1,9 +1,10 @@
 //! 案件表示のnative adapter。資料・工程・図面のI/OとUI通知をまとめる。
 use super::UserEvent;
+use crate::appearance_window::event_js;
 use crate::auth::PaneCommand;
 use crate::echoes::{ProjectStore, workspace};
 use crate::sources::SourcesLedger;
-use crate::{estimate, pages, phases, sources};
+use crate::{pages, phases, sources};
 use std::sync::Arc;
 use tao::event_loop::EventLoopProxy;
 
@@ -41,7 +42,7 @@ impl ViewHost {
                 }).await.map_err(|e| e.to_string()).and_then(|r| r.map_err(|e| e.to_string()));
                 let error = outcome.err();
                 let detail = serde_json::json!({ "project_id": write.project_id, "request_id": write.request_id, "error": error });
-                let _ = writer_proxy.send_event(UserEvent::Eval(format!("window.dispatchEvent(new CustomEvent(\"gfp:pane-saved\",{{detail:{detail}}}));")));
+                let _ = writer_proxy.send_event(UserEvent::Eval(event_js("gfp:pane-saved", &detail)));
             }
         });
         Self {
@@ -102,20 +103,37 @@ impl ViewHost {
                         let permit = gate.acquire_owned().await.map_err(|e| e.to_string())?;
                         tokio::task::spawn_blocking(move || {
                             let _permit = permit;
-                            let store = store.lock().map_err(|_| anyhow::anyhow!("案件情報を読めません"))?;
-                            let root = store.view(&selected.project_id).and_then(|v| v.case_dir).ok_or_else(|| anyhow::anyhow!("案件フォルダがありません"))?;
+                            let store = store
+                                .lock()
+                                .map_err(|_| anyhow::anyhow!("案件情報を読めません"))?;
+                            let root = store
+                                .view(&selected.project_id)
+                                .and_then(|v| v.case_dir)
+                                .ok_or_else(|| anyhow::anyhow!("案件フォルダがありません"))?;
                             // 同じ案件リンクを保ったまま、対象照合とprivate copyまで完了する。
                             let pdf = crate::estimate_documents::prepare_pdf(&root, &selected)?;
                             drop(store);
                             crate::estimate_documents::render_prepared(&pdf, selected.page)
-                        }).await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())
-                    }.await;
-                    let mut detail = serde_json::to_value(&request).expect("document request is serializable");
-                    match result {
-                        Ok(value) => detail.as_object_mut().unwrap().extend(value.as_object().unwrap().clone()),
-                        Err(error) => { detail["error"] = error.into(); detail["png"] = serde_json::Value::Null; }
+                        })
+                        .await
+                        .map_err(|e| e.to_string())?
+                        .map_err(|e| e.to_string())
                     }
-                    let _ = proxy.send_event(UserEvent::Eval(format!("window.dispatchEvent(new CustomEvent(\"gfp:estimate-document\",{{detail:{detail}}}));")));
+                    .await;
+                    let mut detail =
+                        serde_json::to_value(&request).expect("document request is serializable");
+                    match result {
+                        Ok(value) => detail
+                            .as_object_mut()
+                            .unwrap()
+                            .extend(value.as_object().unwrap().clone()),
+                        Err(error) => {
+                            detail["error"] = error.into();
+                            detail["png"] = serde_json::Value::Null;
+                        }
+                    }
+                    let _ = proxy
+                        .send_event(UserEvent::Eval(event_js("gfp:estimate-document", &detail)));
                 });
             }
             PaneCommand::ConfirmationUpdate {
@@ -136,7 +154,7 @@ impl ViewHost {
                     }).await.map_err(|e| e.to_string()).and_then(|r| r.map_err(|e| e.to_string()));
                     let (receipt, error) = match outcome { Ok(receipt) => (Some(receipt),None), Err(error) => (None,Some(error)) };
                     let detail = serde_json::json!({"project_id":project_id,"session_id":session_id,"request_id":request_id,"operation_id":operation_id,"receipt":receipt,"error":error});
-                    let _ = proxy.send_event(UserEvent::Eval(format!("window.dispatchEvent(new CustomEvent(\"gfp:confirmation-saved\",{{detail:{detail}}}));")));
+                    let _ = proxy.send_event(UserEvent::Eval(event_js("gfp:confirmation-saved", &detail)));
                 });
             }
             PaneCommand::PremiseUpdate {
@@ -157,7 +175,7 @@ impl ViewHost {
                     }).await.map_err(|e| e.to_string()).and_then(|r| r.map_err(|e| e.to_string()));
                     let (receipt, error) = match outcome { Ok(receipt) => (Some(receipt),None), Err(error) => (None,Some(error)) };
                     let detail = serde_json::json!({"project_id":project_id,"session_id":session_id,"request_id":request_id,"operation_id":operation_id,"receipt":receipt,"error":error});
-                    let _ = proxy.send_event(UserEvent::Eval(format!("window.dispatchEvent(new CustomEvent(\"gfp:premise-saved\",{{detail:{detail}}}));")));
+                    let _ = proxy.send_event(UserEvent::Eval(event_js("gfp:premise-saved", &detail)));
                 });
             }
             PaneCommand::StrategyUpdate {
@@ -178,7 +196,7 @@ impl ViewHost {
                     }).await.map_err(|e| e.to_string()).and_then(|r| r.map_err(|e| e.to_string()));
                     let (receipt, error) = match outcome { Ok(receipt) => (Some(receipt),None), Err(error) => (None,Some(error)) };
                     let detail = serde_json::json!({"project_id":project_id,"session_id":session_id,"request_id":request_id,"operation_id":operation_id,"receipt":receipt,"error":error});
-                    let _ = proxy.send_event(UserEvent::Eval(format!("window.dispatchEvent(new CustomEvent(\"gfp:strategy-saved\",{{detail:{detail}}}));")));
+                    let _ = proxy.send_event(UserEvent::Eval(event_js("gfp:strategy-saved", &detail)));
                 });
             }
             PaneCommand::ReviewRead {
@@ -197,7 +215,7 @@ impl ViewHost {
                     }).await.map_err(|e|e.to_string()).and_then(|r|r.map_err(|e|e.to_string()));
                     let (state,error)=match outcome{Ok(v)=>(Some(v),None),Err(e)=>(None,Some(e))};
                     let detail=serde_json::json!({"project_id":project_id,"session_id":session_id,"request_id":request_id,"state":state,"error":error});
-                    let _=proxy.send_event(UserEvent::Eval(format!("window.dispatchEvent(new CustomEvent(\"gfp:review-read\",{{detail:{detail}}}));")));
+                    let _=proxy.send_event(UserEvent::Eval(event_js("gfp:review-read",&detail)));
                 });
             }
             PaneCommand::ReviewUpdate {
@@ -215,7 +233,7 @@ impl ViewHost {
                     }).await.map_err(|e|e.to_string()).and_then(|r|r.map_err(|e|e.to_string()));
                     let (receipt,error)=match outcome{Ok(v)=>(Some(v),None),Err(e)=>(None,Some(e))};
                     let detail=serde_json::json!({"project_id":project_id,"session_id":session_id,"request_id":request_id,"operation_id":operation_id,"receipt":receipt,"error":error});
-                    let _=proxy.send_event(UserEvent::Eval(format!("window.dispatchEvent(new CustomEvent(\"gfp:review-saved\",{{detail:{detail}}}));")));
+                    let _=proxy.send_event(UserEvent::Eval(event_js("gfp:review-saved",&detail)));
                 });
             }
             PaneCommand::ReviewExport {
@@ -234,7 +252,7 @@ impl ViewHost {
                     }).await.map_err(|e|e.to_string()).and_then(|r|r.map_err(|e|e.to_string()));
                     let (receipt,error)=match outcome{Ok(v)=>(Some(v),None),Err(e)=>(None,Some(e))};
                     let detail=serde_json::json!({"project_id":project_id,"session_id":session_id,"request_id":request_id,"version_id":version_id,"receipt":receipt,"error":error});
-                    let _=proxy.send_event(UserEvent::Eval(format!("window.dispatchEvent(new CustomEvent(\"gfp:review-exported\",{{detail:{detail}}}));")));
+                    let _=proxy.send_event(UserEvent::Eval(event_js("gfp:review-exported",&detail)));
                 });
             }
             PaneCommand::CostingUpdate {
@@ -255,7 +273,7 @@ impl ViewHost {
                     }).await.map_err(|e| e.to_string()).and_then(|r| r.map_err(|e| e.to_string()));
                     let (receipt, error) = match outcome { Ok(receipt) => (Some(receipt),None), Err(error) => (None,Some(error)) };
                     let detail = serde_json::json!({"project_id":project_id,"session_id":session_id,"request_id":request_id,"operation_id":operation_id,"receipt":receipt,"error":error});
-                    let _ = proxy.send_event(UserEvent::Eval(format!("window.dispatchEvent(new CustomEvent(\"gfp:costing-saved\",{{detail:{detail}}}));")));
+                    let _ = proxy.send_event(UserEvent::Eval(event_js("gfp:costing-saved", &detail)));
                 });
             }
             PaneCommand::CostingPreview {
@@ -274,7 +292,7 @@ impl ViewHost {
                     }).await.map_err(|e|e.to_string()).and_then(|r|r.map_err(|e|e.to_string()));
                     let (state,error)=match outcome {Ok(s)=>(Some(s),None),Err(e)=>(None,Some(e))};
                     let detail=serde_json::json!({"project_id":project_id,"session_id":session_id,"request_id":request_id,"state":state,"error":error});
-                    let _=proxy.send_event(UserEvent::Eval(format!("window.dispatchEvent(new CustomEvent(\"gfp:costing-preview\",{{detail:{detail}}}));")));
+                    let _=proxy.send_event(UserEvent::Eval(event_js("gfp:costing-preview",&detail)));
                 });
             }
             PaneCommand::QuantityCalculationUpdate {
@@ -295,7 +313,7 @@ impl ViewHost {
                     }).await.map_err(|e| e.to_string()).and_then(|r| r.map_err(|e| e.to_string()));
                     let (receipt, error) = match outcome { Ok(receipt) => (Some(receipt),None), Err(error) => (None,Some(error)) };
                     let detail = serde_json::json!({"project_id":project_id,"session_id":session_id,"request_id":request_id,"operation_id":operation_id,"receipt":receipt,"error":error});
-                    let _ = proxy.send_event(UserEvent::Eval(format!("window.dispatchEvent(new CustomEvent(\"gfp:quantity-calculation-saved\",{{detail:{detail}}}));")));
+                    let _ = proxy.send_event(UserEvent::Eval(event_js("gfp:quantity-calculation-saved", &detail)));
                 });
             }
             PaneCommand::EstimateRead {
@@ -322,7 +340,7 @@ impl ViewHost {
                     }).await.map_err(|e| e.to_string()).and_then(|value| value);
                     let view = outcome.unwrap_or_else(|error| crate::estimate_workspace::WorkspaceView { error: Some(error), ..Default::default() });
                     let detail = serde_json::json!({"project_id":project_id,"request_id":request_id,"session_id":session_id,"revision":revision,"compare_revision":compare_revision,"view":view});
-                    let _ = proxy.send_event(UserEvent::Eval(format!("window.dispatchEvent(new CustomEvent(\"gfp:estimate-workspace\",{{detail:{detail}}}));")));
+                    let _ = proxy.send_event(UserEvent::Eval(event_js("gfp:estimate-workspace", &detail)));
                 });
             }
             PaneCommand::Workflow {
@@ -344,7 +362,7 @@ impl ViewHost {
                         Ok(data) => serde_json::json!({"project_id":project_id,"request_id":request_id,"data":data,"error":null}),
                         Err(error) => serde_json::json!({"project_id":project_id,"request_id":request_id,"data":null,"error":error}),
                     };
-                    let _ = proxy.send_event(UserEvent::Eval(format!("window.dispatchEvent(new CustomEvent(\"gfp:workflow\",{{detail:{detail}}}));")));
+                    let _ = proxy.send_event(UserEvent::Eval(event_js("gfp:workflow", &detail)));
                 });
             }
             PaneCommand::PlanPreview {
@@ -479,9 +497,8 @@ impl ViewHost {
                         "path": saved_path,
                         "error": error,
                     });
-                    let _ = proxy.send_event(UserEvent::Eval(format!(
-                        "window.dispatchEvent(new CustomEvent(\"gfp:sketch-imported\",{{detail:{detail}}}));"
-                    )));
+                    let _ =
+                        proxy.send_event(UserEvent::Eval(event_js("gfp:sketch-imported", &detail)));
                 });
             }
         }
@@ -512,8 +529,7 @@ fn echoes_sources_event_js(
         "scanning": scanning,
         "error": error,
     });
-    let detail = serde_json::to_string(&detail).unwrap_or_else(|_| "null".to_string());
-    format!("window.dispatchEvent(new CustomEvent(\"gfp:sources\",{{detail:{detail}}}));")
+    event_js("gfp:sources", &detail)
 }
 
 /// 画面 state を GUI へ返す JS（S2、`docs/PANE-MECHANISM.md` §4）。attach 時の復元だけに使う
@@ -522,24 +538,26 @@ pub(super) fn pane_state_to_js(
     project_id: &str,
     pane: Option<&crate::echoes::store::PaneState>,
 ) -> String {
-    let detail = serde_json::json!({ "project_id": project_id, "pane": pane });
-    let detail = serde_json::to_string(&detail).unwrap_or_else(|_| "null".to_string());
-    format!("window.dispatchEvent(new CustomEvent(\"gfp:pane-state\",{{detail:{detail}}}));")
+    event_js(
+        "gfp:pane-state",
+        &serde_json::json!({ "project_id": project_id, "pane": pane }),
+    )
 }
 
 /// 工程の事実を GUI へ配る JS（S2、§6）。判定（現在地・完了）は GUI の純関数。
 fn phases_to_js(project_id: &str, facts: &phases::PhaseFacts, seq: u64) -> String {
-    let detail = serde_json::json!({ "project_id": project_id, "facts": facts, "seq": seq });
-    let detail = serde_json::to_string(&detail).unwrap_or_else(|_| "null".to_string());
-    format!("window.dispatchEvent(new CustomEvent(\"gfp:phases\",{{detail:{detail}}}));")
+    event_js(
+        "gfp:phases",
+        &serde_json::json!({ "project_id": project_id, "facts": facts, "seq": seq }),
+    )
 }
 
-/// 積算 Screen の材料（S3、[`estimate::gather`]）を GUI へ配る JS。現在のセッションの全量（明細 + flags +
-/// 資料）。表示（工事種別の束ね・小計・発光）は GUI の純関数。
-fn estimate_to_js(project_id: &str, view: &estimate::EstimateView, seq: u64) -> String {
-    let detail = serde_json::json!({ "project_id": project_id, "view": view, "seq": seq });
-    let detail = serde_json::to_string(&detail).unwrap_or_else(|_| "null".to_string());
-    format!("window.dispatchEvent(new CustomEvent(\"gfp:estimate\",{{detail:{detail}}}));")
+/// 積算正本の変更通知を GUI へ配る JS（`EstimateWorkspace` / `DeliveryScreen` の再読込きっかけ）。
+fn estimate_to_js(project_id: &str, seq: u64) -> String {
+    event_js(
+        "gfp:estimate",
+        &serde_json::json!({ "project_id": project_id, "seq": seq }),
+    )
 }
 
 /// 図面文書の事実（design 16、[`crate::plan_view::gather`]）を GUI へ配る JS。CadTool の図面パネルが描く。
@@ -547,10 +565,8 @@ fn plan_to_js(project_id: &str, view: &crate::plan_view::PlanView, seq: u64) -> 
     crate::plan_view::to_js(project_id, view, seq)
 }
 
-/// 案件フォルダの事実（工程 [`phases::gather`] + 積算 Screen [`estimate::gather`] + 図面文書）を集めて配る:
-/// attach / スキャン完了 / 受領セットの確定 / turn 完了 / 積算 MCP の変更系 tool の結果（S3）。
-/// 案件フォルダが無いときは空の事実。sessions.json の読取失敗は store_error で知らせる。読むのは手元の小さな
-/// 3 ファイルだけなので毎 turn / 毎 tool で呼んでも安い（blocking pool で読む）。
+/// 案件フォルダの事実（工程 [`phases::gather`] + 積算変更通知 + 図面文書）を集めて配る:
+/// attach / スキャン完了 / 受領セットの確定 / turn 完了 / 積算 MCP の変更系 tool の結果。
 pub(super) async fn echoes_emit_facts(
     project_id: &str,
     store: &Arc<std::sync::Mutex<ProjectStore>>,
@@ -560,10 +576,7 @@ pub(super) async fn echoes_emit_facts(
     let (seq, outcome) = crate::plan_view::numbered(async {
         match case_dir_of(project_id, store) {
             Ok(Some(dir)) => tokio::task::spawn_blocking(move || {
-                (
-                    crate::session_snapshot::gather(&dir),
-                    crate::plan_view::gather(&dir),
-                )
+                (crate::phases::gather(&dir), crate::plan_view::gather(&dir))
             })
             .await
             .map_err(|error| format!("案件情報の読取処理に失敗: {error}")),
@@ -572,8 +585,8 @@ pub(super) async fn echoes_emit_facts(
         }
     })
     .await;
-    let (snapshot, plan) = match outcome {
-        Ok((snapshot, plan)) => (Ok(snapshot), plan),
+    let (facts, plan) = match outcome {
+        Ok((facts, plan)) => (Ok(facts), plan),
         Err(error) => (
             Err(error.clone()),
             crate::plan_view::PlanView {
@@ -582,27 +595,17 @@ pub(super) async fn echoes_emit_facts(
             },
         ),
     };
-    let (facts, view) = facts_result(snapshot);
+    let facts = facts_result(facts);
     // 3 つの配信に同じ番号を付ける（同じ集めで読んだもの）。画面は種類ごとに、この番号より古い配信を捨てる。
     let _ = proxy.send_event(UserEvent::Eval(phases_to_js(project_id, &facts, seq)));
-    let _ = proxy.send_event(UserEvent::Eval(estimate_to_js(project_id, &view, seq)));
+    let _ = proxy.send_event(UserEvent::Eval(estimate_to_js(project_id, seq)));
     let _ = proxy.send_event(UserEvent::Eval(plan_to_js(project_id, &plan, seq)));
 }
 
-fn facts_result(
-    result: Result<(phases::PhaseFacts, estimate::EstimateView), String>,
-) -> (phases::PhaseFacts, estimate::EstimateView) {
-    result.unwrap_or_else(|error| {
-        (
-            phases::PhaseFacts {
-                store_error: Some(error.clone()),
-                ..Default::default()
-            },
-            estimate::EstimateView {
-                store_error: Some(error),
-                ..Default::default()
-            },
-        )
+fn facts_result(result: Result<phases::PhaseFacts, String>) -> phases::PhaseFacts {
+    result.unwrap_or_else(|error| phases::PhaseFacts {
+        store_error: Some(error),
+        ..Default::default()
     })
 }
 
@@ -986,8 +989,7 @@ fn page_to_js(
             "error": e,
         }),
     };
-    let detail = serde_json::to_string(&detail).unwrap_or_else(|_| "null".to_string());
-    format!("window.dispatchEvent(new CustomEvent(\"gfp:page\",{{detail:{detail}}}));")
+    event_js("gfp:page", &detail)
 }
 
 /// 資料スキャンと人による確定の入口。永続化はsources::service、UI通知はここが担当する。
@@ -1197,10 +1199,9 @@ mod pane_event_tests {
 
     // 設計記録: workerの失敗を正常な空案件に変換しない。
     #[test]
-    fn facts_task_failure_is_visible_in_both_views() {
-        let (facts, view) = facts_result(Err("worker failed".into()));
+    fn facts_task_failure_is_visible() {
+        let facts = facts_result(Err("worker failed".into()));
         assert_eq!(facts.store_error.as_deref(), Some("worker failed"));
-        assert_eq!(view.store_error.as_deref(), Some("worker failed"));
     }
 
     fn detail_of(js: &str) -> serde_json::Value {
@@ -1242,20 +1243,11 @@ mod pane_event_tests {
         assert!(d["facts"].get("store_error").is_none());
     }
 
-    /// S3: 積算 Screen の材料は `{project_id, view: {session, store_error?}, seq}`。
+    /// 積算変更通知は軽量な `{project_id, seq}`。
     #[test]
-    fn estimate_event_carries_view() {
-        let d = detail_of(&estimate_to_js("p1", &estimate::EstimateView::default(), 7));
-        assert_eq!(d["project_id"], "p1");
-        assert!(d["view"]["session"].is_null());
-        assert_eq!(d["seq"], 7);
-        assert!(d["view"].get("store_error").is_none());
-        let v = estimate::EstimateView {
-            session: None,
-            store_error: Some("版が新しい".into()),
-        };
-        let d = detail_of(&estimate_to_js("p1", &v, 8));
-        assert_eq!(d["view"]["store_error"], "版が新しい");
+    fn estimate_event_carries_project_and_seq() {
+        let d = detail_of(&estimate_to_js("p1", 7));
+        assert_eq!(d, serde_json::json!({ "project_id": "p1", "seq": 7 }));
     }
 
     /// S3: 図面ページは `{project_id, file, page, pages, dpi, png: data URL | null, error}`。

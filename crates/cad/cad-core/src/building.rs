@@ -112,11 +112,6 @@ impl Building {
         self.floors.iter().map(|f| f.floor_area_from_zones()).sum()
     }
 
-    /// 容積率算定用の延べ面積 (sqm) — 不算入部分を除外
-    pub fn taxable_total_floor_area(&self) -> f64 {
-        self.floors.iter().map(|f| f.taxable_floor_area()).sum()
-    }
-
     /// 建物の高さ (mm) — 各階のFL + 階高の最大
     pub fn max_height(&self) -> f64 {
         self.floors
@@ -128,11 +123,6 @@ impl Building {
     /// 階名で検索
     pub fn find_floor(&self, name: &str) -> Option<&Floor> {
         self.floors.iter().find(|f| f.name == name)
-    }
-
-    /// 階名で検索（可変）
-    pub fn find_floor_mut(&mut self, name: &str) -> Option<&mut Floor> {
-        self.floors.iter_mut().find(|f| f.name == name)
     }
 
     /// 指定 Space 名のペアを繋ぐ Connector を検索 (順序非依存)

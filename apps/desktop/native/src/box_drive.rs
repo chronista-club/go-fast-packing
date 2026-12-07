@@ -108,7 +108,6 @@ impl Drive {
                     .modified()
                     .ok()
                     .map(|time| chrono::DateTime::<chrono::Utc>::from(time).to_rfc3339()),
-                file_version: None,
             });
         }
         items.sort_by(|a, b| (a.kind != "folder", &a.name).cmp(&(b.kind != "folder", &b.name)));

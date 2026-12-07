@@ -82,7 +82,6 @@ import {
   type ShellState,
 } from "./apps/estimate/phases";
 import {
-  type EstimateEvent,
   type PageEvent,
 } from "./apps/estimate/estimate";
 import { EMPTY_PLAN, currentDocument, type PlanEvent, type PlanView } from "./apps/cad/plan";
@@ -96,7 +95,6 @@ import {
   forgetProject,
   beginPage,
   emptyProjectView,
-  receiveEstimate,
   receiveFacts,
   receivePlan,
   receivePage,
@@ -434,7 +432,6 @@ export default function App() {
       }
     });
     listen<PhasesEvent>("gfp:phases", (event) => setViewState((state) => receiveFacts(state, event)));
-    listen<EstimateEvent>("gfp:estimate", (event) => setViewState((state) => receiveEstimate(state, event)));
     listen<PlanEvent>("gfp:plan", (event) => setViewState((state) => receivePlan(state, event)));
     listen<PageEvent>("gfp:page", (event) => setViewState((state) => receivePage(state, event)));
     listen<PaneSavedEvent>("gfp:pane-saved", (event) => setViewState((state) => receivePaneSaved(state, event)));

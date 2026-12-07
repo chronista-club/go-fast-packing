@@ -165,14 +165,6 @@ impl AccuracyReport {
             .collect::<Vec<_>>()
             .join(", ")
     }
-
-    /// 全メトリクスが許容範囲内か
-    pub fn is_pass(&self, tolerance_percent: f64) -> bool {
-        self.building_area.within(tolerance_percent)
-            && self.floor_area.within(tolerance_percent)
-            && self.wall_count.meets_minimum()
-            && self.space_count.meets_minimum()
-    }
 }
 
 /// Markdown テーブルヘッダ

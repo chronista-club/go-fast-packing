@@ -413,9 +413,10 @@ pub async fn numbered<F: std::future::Future>(read: F) -> (u64, F::Output) {
 
 /// GUI へ配る JS（`CustomEvent("gfp:plan", {detail: {project_id, view, seq}})`、純関数）。`seq` は [`next_seq`] で集め始める前に取った番号
 pub fn to_js(project_id: &str, view: &PlanView, seq: u64) -> String {
-    let detail = serde_json::json!({ "project_id": project_id, "view": view, "seq": seq });
-    let detail = serde_json::to_string(&detail).unwrap_or_else(|_| "null".to_string());
-    format!("window.dispatchEvent(new CustomEvent(\"gfp:plan\",{{detail:{detail}}}));")
+    crate::appearance_window::event_js(
+        "gfp:plan",
+        &serde_json::json!({ "project_id": project_id, "view": view, "seq": seq }),
+    )
 }
 
 #[cfg(test)]

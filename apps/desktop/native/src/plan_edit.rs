@@ -168,7 +168,7 @@ pub fn preview_to_js(
             serde_json::json!({"project_id":project_id,"request_id":request_id,"error":error,"preview":null})
         }
     };
-    format!("window.dispatchEvent(new CustomEvent(\"gfp:plan-preview\",{{detail:{detail}}}));")
+    crate::appearance_window::event_js("gfp:plan-preview", &detail)
 }
 
 /// 採用・取り消し・やり直しの結果を GUI へ配る JS（`CustomEvent("gfp:plan-edit")`、純関数）。
@@ -181,7 +181,7 @@ pub fn edit_to_js(project_id: &str, request_id: &str, result: &Result<(), Failur
             serde_json::json!({"project_id":project_id,"request_id":request_id,"error":failure.message,"conflict":failure.conflict})
         }
     };
-    format!("window.dispatchEvent(new CustomEvent(\"gfp:plan-edit\",{{detail:{detail}}}));")
+    crate::appearance_window::event_js("gfp:plan-edit", &detail)
 }
 
 #[cfg(test)]

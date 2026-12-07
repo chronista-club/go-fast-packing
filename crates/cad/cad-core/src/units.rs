@@ -35,11 +35,6 @@ impl Point2D {
     pub fn sub(&self, other: &Self) -> Self {
         Self::new(self.x - other.x, self.y - other.y)
     }
-
-    /// ベクトルの長さ (mm)
-    pub fn magnitude(&self) -> f64 {
-        (self.x.powi(2) + self.y.powi(2)).sqrt()
-    }
 }
 
 /// 3D 座標 (mm)
@@ -59,10 +54,6 @@ impl Point3D {
 
     pub fn new(x: f64, y: f64, z: f64) -> Self {
         Self { x, y, z }
-    }
-
-    pub fn to_2d(&self) -> Point2D {
-        Point2D::new(self.x, self.y)
     }
 }
 

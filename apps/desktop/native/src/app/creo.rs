@@ -42,8 +42,8 @@ pub(super) async fn handle(
     };
     let detail = serde_json::json!({"request_id":request_id,"project_id":project_id,
         "connected":view.connected,"atlases":view.atlases,"selected":view.selected,"error":view.error,"case_error":view.case_error});
-    let _ = proxy.send_event(UserEvent::Eval(format!(
-        "window.dispatchEvent(new CustomEvent('gfp:creo',{{detail:{detail}}}));"
+    let _ = proxy.send_event(UserEvent::Eval(crate::appearance_window::event_js(
+        "gfp:creo", &detail,
     )));
 }
 
