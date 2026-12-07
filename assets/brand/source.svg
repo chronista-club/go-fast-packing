@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 1280" role="img" aria-labelledby="gfp-title gfp-description">
+  <title id="gfp-title">GFP — 形を作る</title>
+  <desc id="gfp-description">60°・120°で面を揃え、上面だけに厚みを持たせた、3つの面による開いたG。</desc>
+  <metadata id="gfp-logo-model">
+{"version":2,"parameters":{"topThickness":{"label":"天板の厚み","type":"number","min":0,"max":100,"step":1,"value":51},"openingGap":{"label":"開口部の隙間","type":"number","min":4,"max":56,"step":1,"value":32},"topColor":{"label":"上面","type":"color","value":"#c3dfcc"},"leftColor":{"label":"左の面","type":"color","value":"#6f9f7c"},"lowerColor":{"label":"下の面","type":"color","value":"#ffd877"}},"geometry":{"coordinateSystem":"isometric","origin":[640,0],"top":[[-210,350],[-20,160],[210,390],[20,580]],"left":[[-210,350],[-60,500],[-60,1040],[-210,890]],"lower":[[-60,840],[80,700],[80,600],[210,730],[210,850],[-20,1080],[-60,1040]]},"render3d":{"version":1,"grainStrength":0.22,"grainScale":125,"roughness":0.82,"lightAzimuth":-31,"lightElevation":67,"lightIntensity":1.4,"fillIntensity":0.8,"theme":"light","wordmark":"Go Fast Packing","tagline":"GFPと形を作る。","showWordmark":true}}
+  </metadata>
+  <g id="gfp-symbol" transform="matrix(1.7320508075688772 0 0 1 640 0)">
+    <polygon id="gfp-lower" points="-60,840 80,700 80,603 210,733 210,850 -20,1080 -60,1040" fill="#ffd877"/>
+    <polygon id="gfp-top-left-edge" points="-60,500 20,580 20,631 -60,551" fill="#96ac9d"/>
+    <polygon id="gfp-top-right-edge" points="20,580 210,390 210,441 20,631" fill="#a6bead"/>
+    <polygon id="gfp-left" points="-210,350 -60,500 -60,1040 -210,890" fill="#6f9f7c"/>
+    <polygon id="gfp-top" points="-210,350 -20,160 210,390 20,580" fill="#c3dfcc"/>
+  </g>
+</svg>

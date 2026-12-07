@@ -1,0 +1,98 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12480 12480" width="1248" height="1248" font-family="sans-serif">
+<rect width="100%" height="100%" fill="white"/>
+<g data-layer="rooms">
+<polygon data-kind="room" data-name="LDK" points="2600.0,9880.0 6240.0,9880.0 6240.0,5330.0 2600.0,5330.0" fill="#f6f3e8" stroke="none"/>
+<text x="4420.0" y="7543.8" font-size="340" text-anchor="middle" fill="#222">LDK</text>
+<text x="4420.0" y="7885.8" font-size="240" text-anchor="middle" fill="#555">16.56 ㎡</text>
+<polygon data-kind="room" data-name="和室" points="6240.0,9880.0 9880.0,9880.0 9880.0,5330.0 6240.0,5330.0" fill="#f6f3e8" stroke="none"/>
+<text x="8060.0" y="7543.8" font-size="340" text-anchor="middle" fill="#222">和室</text>
+<text x="8060.0" y="7885.8" font-size="240" text-anchor="middle" fill="#555">16.56 ㎡</text>
+<polygon data-kind="room" data-name="水回り" points="2600.0,5330.0 9880.0,5330.0 9880.0,2600.0 2600.0,2600.0" fill="#f6f3e8" stroke="none"/>
+<text x="6240.0" y="3903.8" font-size="340" text-anchor="middle" fill="#222">水回り</text>
+<text x="6240.0" y="4245.8" font-size="240" text-anchor="middle" fill="#555">19.87 ㎡</text>
+</g>
+<g data-layer="grid" stroke="#9aa" stroke-width="10" stroke-dasharray="300 150 60 150" fill="none">
+<line x1="2600.0" y1="1300.0" x2="2600.0" y2="10580.0"/>
+<circle cx="2600.0" cy="950.0" r="320" fill="white" stroke="#777" stroke-width="12" stroke-dasharray="none"/>
+<text x="2600.0" y="1055.0" font-size="300" text-anchor="middle" fill="#333" stroke="none">X1</text>
+<line x1="4420.0" y1="1300.0" x2="4420.0" y2="10580.0"/>
+<circle cx="4420.0" cy="950.0" r="320" fill="white" stroke="#777" stroke-width="12" stroke-dasharray="none"/>
+<text x="4420.0" y="1055.0" font-size="300" text-anchor="middle" fill="#333" stroke="none">X2</text>
+<line x1="6240.0" y1="1300.0" x2="6240.0" y2="10580.0"/>
+<circle cx="6240.0" cy="950.0" r="320" fill="white" stroke="#777" stroke-width="12" stroke-dasharray="none"/>
+<text x="6240.0" y="1055.0" font-size="300" text-anchor="middle" fill="#333" stroke="none">X3</text>
+<line x1="8060.0" y1="1300.0" x2="8060.0" y2="10580.0"/>
+<circle cx="8060.0" cy="950.0" r="320" fill="white" stroke="#777" stroke-width="12" stroke-dasharray="none"/>
+<text x="8060.0" y="1055.0" font-size="300" text-anchor="middle" fill="#333" stroke="none">X4</text>
+<line x1="9880.0" y1="1300.0" x2="9880.0" y2="10580.0"/>
+<circle cx="9880.0" cy="950.0" r="320" fill="white" stroke="#777" stroke-width="12" stroke-dasharray="none"/>
+<text x="9880.0" y="1055.0" font-size="300" text-anchor="middle" fill="#333" stroke="none">X5</text>
+<line x1="1300.0" y1="9880.0" x2="10580.0" y2="9880.0"/>
+<circle cx="950.0" cy="9880.0" r="320" fill="white" stroke="#777" stroke-width="12" stroke-dasharray="none"/>
+<text x="950.0" y="9985.0" font-size="300" text-anchor="middle" fill="#333" stroke="none">Y1</text>
+<line x1="1300.0" y1="7150.0" x2="10580.0" y2="7150.0"/>
+<circle cx="950.0" cy="7150.0" r="320" fill="white" stroke="#777" stroke-width="12" stroke-dasharray="none"/>
+<text x="950.0" y="7255.0" font-size="300" text-anchor="middle" fill="#333" stroke="none">Y2</text>
+<line x1="1300.0" y1="5330.0" x2="10580.0" y2="5330.0"/>
+<circle cx="950.0" cy="5330.0" r="320" fill="white" stroke="#777" stroke-width="12" stroke-dasharray="none"/>
+<text x="950.0" y="5435.0" font-size="300" text-anchor="middle" fill="#333" stroke="none">Y3</text>
+<line x1="1300.0" y1="2600.0" x2="10580.0" y2="2600.0"/>
+<circle cx="950.0" cy="2600.0" r="320" fill="white" stroke="#777" stroke-width="12" stroke-dasharray="none"/>
+<text x="950.0" y="2705.0" font-size="300" text-anchor="middle" fill="#333" stroke="none">Y4</text>
+</g>
+<g data-layer="sketch" stroke="#1d6fd1" fill="none">
+</g>
+<g data-layer="walls">
+<polygon data-kind="wall" data-name="EW-S" points="2600.0,9805.0 9880.0,9805.0 9880.0,9955.0 2600.0,9955.0" fill="#3a3a3a"/>
+<polygon data-kind="wall" data-name="EW-E" points="9805.0,9880.0 9805.0,2600.0 9955.0,2600.0 9955.0,9880.0" fill="#3a3a3a"/>
+<polygon data-kind="wall" data-name="EW-N" points="9880.0,2675.0 2600.0,2675.0 2600.0,2525.0 9880.0,2525.0" fill="#3a3a3a"/>
+<polygon data-kind="wall" data-name="EW-W" points="2675.0,2600.0 2675.0,9880.0 2525.0,9880.0 2525.0,2600.0" fill="#3a3a3a"/>
+<polygon data-kind="wall" data-name="W1" points="6180.0,9880.0 6180.0,5330.0 6300.0,5330.0 6300.0,9880.0" fill="#8a8a8a"/>
+<polygon data-kind="wall" data-name="W2" points="2600.0,5270.0 9880.0,5270.0 9880.0,5390.0 2600.0,5390.0" fill="#8a8a8a"/>
+</g>
+<g data-layer="openings">
+<polygon data-kind="door" data-name="D1" data-opening="sliding" points="6178.0,8905.0 6178.0,8125.0 6302.0,8125.0 6302.0,8905.0" fill="white"/>
+<line x1="6220.0" y1="8905.0" x2="6220.0" y2="8515.0" stroke="#222" stroke-width="25"/>
+<line x1="6260.0" y1="8515.0" x2="6260.0" y2="8125.0" stroke="#222" stroke-width="25"/>
+<polygon data-kind="window" data-name="AW1" points="3595.0,9803.0 5245.0,9803.0 5245.0,9957.0 3595.0,9957.0" fill="white"/>
+<line x1="3595.0" y1="9905.0" x2="5245.0" y2="9905.0" stroke="#222" stroke-width="18"/>
+<line x1="3595.0" y1="9855.0" x2="5245.0" y2="9855.0" stroke="#222" stroke-width="18"/>
+</g>
+<g data-layer="dims" stroke="#333" stroke-width="12" fill="#333" font-size="260">
+<line x1="2600.0" y1="11580.0" x2="4420.0" y2="11580.0"/>
+<circle cx="2600.0" cy="11580.0" r="40"/>
+<circle cx="4420.0" cy="11580.0" r="40"/>
+<text x="3510.0" y="11430.0" text-anchor="middle" stroke="none" transform="rotate(-0.0 3510.0 11430.0)">1820</text>
+<line x1="4420.0" y1="11580.0" x2="6240.0" y2="11580.0"/>
+<circle cx="4420.0" cy="11580.0" r="40"/>
+<circle cx="6240.0" cy="11580.0" r="40"/>
+<text x="5330.0" y="11430.0" text-anchor="middle" stroke="none" transform="rotate(-0.0 5330.0 11430.0)">1820</text>
+<line x1="6240.0" y1="11580.0" x2="8060.0" y2="11580.0"/>
+<circle cx="6240.0" cy="11580.0" r="40"/>
+<circle cx="8060.0" cy="11580.0" r="40"/>
+<text x="7150.0" y="11430.0" text-anchor="middle" stroke="none" transform="rotate(-0.0 7150.0 11430.0)">1820</text>
+<line x1="8060.0" y1="11580.0" x2="9880.0" y2="11580.0"/>
+<circle cx="8060.0" cy="11580.0" r="40"/>
+<circle cx="9880.0" cy="11580.0" r="40"/>
+<text x="8970.0" y="11430.0" text-anchor="middle" stroke="none" transform="rotate(-0.0 8970.0 11430.0)">1820</text>
+<line x1="11580.0" y1="9880.0" x2="11580.0" y2="7150.0"/>
+<circle cx="11580.0" cy="9880.0" r="40"/>
+<circle cx="11580.0" cy="7150.0" r="40"/>
+<text x="11430.0" y="8515.0" text-anchor="middle" stroke="none" transform="rotate(-90.0 11430.0 8515.0)">2730</text>
+<line x1="11580.0" y1="7150.0" x2="11580.0" y2="5330.0"/>
+<circle cx="11580.0" cy="7150.0" r="40"/>
+<circle cx="11580.0" cy="5330.0" r="40"/>
+<text x="11430.0" y="6240.0" text-anchor="middle" stroke="none" transform="rotate(-90.0 11430.0 6240.0)">1820</text>
+<line x1="11580.0" y1="5330.0" x2="11580.0" y2="2600.0"/>
+<circle cx="11580.0" cy="5330.0" r="40"/>
+<circle cx="11580.0" cy="2600.0" r="40"/>
+<text x="11430.0" y="3965.0" text-anchor="middle" stroke="none" transform="rotate(-90.0 11430.0 3965.0)">2730</text>
+<line x1="2600.0" y1="11080.0" x2="9880.0" y2="11080.0"/>
+<line x1="2600.0" y1="9880.0" x2="2600.0" y2="11080.0" stroke-dasharray="none" stroke-width="6"/>
+<line x1="9880.0" y1="9880.0" x2="9880.0" y2="11080.0" stroke-dasharray="none" stroke-width="6"/>
+<circle cx="2600.0" cy="11080.0" r="40"/>
+<circle cx="9880.0" cy="11080.0" r="40"/>
+<text x="6240.0" y="10930.0" text-anchor="middle" stroke="none" transform="rotate(-0.0 6240.0 10930.0)">7280</text>
+</g>
+<text x="300.0" y="500.0" font-size="360" fill="#222">青葉邸 1F  部屋合計 53.00 ㎡</text>
+</svg>

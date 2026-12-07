@@ -1,0 +1,51 @@
+protocol "gfp-app-control" version="0.4.0" {
+    namespace "works.gfp.app"
+
+    channel "control" from="client" lifetime="persistent" {
+        request "Status" description="起動中の GFP.app のアクティブ案件・実行状態・登録案件一覧を返す。" {
+            returns "AppStatus" {
+                field "active_project_id" type="string" required=#true
+                field "projects" type="json" required=#true
+            }
+        }
+
+        request "OpenCase" description="案件フォルダを登録（または既存案件を再利用）してアクティブに切り替え、資料台帳スキャンを開始する。" {
+            field "case_dir" type="string" required=#true
+            field "name" type="string"
+            field "engine" type="string"
+            returns "CaseOpened" {
+                field "project_id" type="string" required=#true
+                field "reused" type="bool" required=#true
+            }
+        }
+
+        request "Attach" description="指定した project_id をアクティブ案件に切り替える。" {
+            field "project_id" type="string" required=#true
+            returns "Attached" {
+                field "project_id" type="string" required=#true
+            }
+        }
+
+        request "Navigate" description="画面（screen）および CAD / 積算の STEP・対象積算案を切り替える。" {
+            field "project_id" type="string"
+            field "screen" type="string"
+            field "estimate_step" type="string"
+            field "estimate_session_id" type="string"
+            field "cad_step" type="string"
+            field "companion_open" type="bool"
+            returns "Navigated" {
+                field "project_id" type="string" required=#true
+                field "pane" type="json" required=#true
+            }
+        }
+
+        request "Submit" description="チャットパネルにユーザー指示を投入して Agent のターンを開始する。" {
+            field "project_id" type="string"
+            field "text" type="string" required=#true
+            returns "Submitted" {
+                field "project_id" type="string" required=#true
+                field "accepted" type="bool" required=#true
+            }
+        }
+    }
+}

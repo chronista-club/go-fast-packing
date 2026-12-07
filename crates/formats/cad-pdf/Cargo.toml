@@ -1,0 +1,34 @@
+[package]
+name = "cad-pdf"
+version.workspace = true
+license.workspace = true
+edition = "2024"
+description = "PDF図面から cad-core Building モデルを抽出"
+
+[features]
+default = []
+# 独自実装の PDF 抽出器 (Phase 2: 開発中、lopdf + 自作 content stream パーサ)
+native-extractor = ["dep:lopdf"]
+
+[dependencies]
+cad-core = { path = "../../cad/cad-core" }
+pdf_oxide = "0.3"
+regex = "1"
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+uuid = { workspace = true }
+chrono = { workspace = true }
+toml = "0.8"
+tempfile = "3"
+pulldown-cmark = "0.10"
+reqwest = { version = "0.12", features = ["json", "rustls-tls"], default-features = false }
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+futures = "0.3"
+# 独自実装用 (Phase 2、feature ゲート付き)
+lopdf = { version = "0.36", optional = true }
+
+[[bin]]
+name = "gfp-audit"
+path = "src/bin/audit.rs"

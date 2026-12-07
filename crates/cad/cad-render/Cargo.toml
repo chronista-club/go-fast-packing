@@ -1,0 +1,26 @@
+[package]
+name = "cad-render"
+version.workspace = true
+license.workspace = true
+edition = "2024"
+description = "平面図の表示リストを wgpu で描く。線・塗り・文字を層ごとにまとめて描画する (docs/spec/41, docs/design/41)"
+
+[dependencies]
+# 図面の表示リスト。読むのは adapter だけ（描画の本体は cad-plan を知らない）
+cad-plan = { path = "../cad-plan" }
+thiserror = { workspace = true }
+# GPU。今は Mac の Metal だけ。Windows が追随するときに dx12 などを足す（依存を先に増やさない）
+wgpu = { version = "30", default-features = false, features = ["std", "parking_lot", "wgsl", "metal"] }
+# derive は、頂点の型を GPU へそのまま送れると示す印を、unsafe を書かずに付けるため（bytemuck_derive は依存の中に既に居る）。
+bytemuck = { version = "1", features = ["derive"] }
+# 画面に出さない描画（検査・例）で、GPU の準備を待つのに使う
+pollster = "0.4"
+# 多角形・円を三角形に割る
+lyon_tessellation = "1"
+# 文字: OS のフォントを探し、輪郭を読む（どちらも resvg 経由で既に入っている版）
+fontdb = "0.23"
+ttf-parser = "0.25"
+
+[dev-dependencies]
+# 見比べ用の PNG を書く
+resvg = "0.47"

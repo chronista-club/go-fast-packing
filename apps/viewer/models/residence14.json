@@ -1,0 +1,883 @@
+{
+  "id": "01a04cd6-0b39-7b11-a0fd-ad6c9250d471",
+  "name": "住宅14",
+  "grid": {
+    "x_axes": [],
+    "y_axes": []
+  },
+  "floors": [
+    {
+      "id": "01a04cd6-0b3a-7880-b9f0-1b1001b7a670",
+      "name": "1F",
+      "symbol": "1F",
+      "level": 0.0,
+      "height": 2900.0,
+      "ceiling_height": 2400.0,
+      "walls": [
+        {
+          "id": "01a04cd6-0b3a-7880-b9f0-1b23f37360ef",
+          "symbol": "EW-S",
+          "start": {
+            "x": 0.0,
+            "y": 0.0
+          },
+          "end": {
+            "x": 8190.0,
+            "y": 0.0
+          },
+          "thickness": 150.0,
+          "height": null,
+          "kind": "Exterior",
+          "material": "LGS",
+          "finish_interior": null,
+          "finish_exterior": null,
+          "fire_resistance_minutes": null,
+          "opening_ids": []
+        },
+        {
+          "id": "01a04cd6-0b3a-7880-b9f0-1b319343aa08",
+          "symbol": "EW-E",
+          "start": {
+            "x": 8190.0,
+            "y": 0.0
+          },
+          "end": {
+            "x": 8190.0,
+            "y": 9100.0
+          },
+          "thickness": 150.0,
+          "height": null,
+          "kind": "Exterior",
+          "material": "LGS",
+          "finish_interior": null,
+          "finish_exterior": null,
+          "fire_resistance_minutes": null,
+          "opening_ids": []
+        },
+        {
+          "id": "01a04cd6-0b3a-7880-b9f0-1b412b92b4b3",
+          "symbol": "EW-N",
+          "start": {
+            "x": 8190.0,
+            "y": 9100.0
+          },
+          "end": {
+            "x": 0.0,
+            "y": 9100.0
+          },
+          "thickness": 150.0,
+          "height": null,
+          "kind": "Exterior",
+          "material": "LGS",
+          "finish_interior": null,
+          "finish_exterior": null,
+          "fire_resistance_minutes": null,
+          "opening_ids": []
+        },
+        {
+          "id": "01a04cd6-0b3a-7880-b9f0-1b5eb47f5771",
+          "symbol": "EW-W",
+          "start": {
+            "x": 0.0,
+            "y": 9100.0
+          },
+          "end": {
+            "x": 0.0,
+            "y": 0.0
+          },
+          "thickness": 150.0,
+          "height": null,
+          "kind": "Exterior",
+          "material": "LGS",
+          "finish_interior": null,
+          "finish_exterior": null,
+          "fire_resistance_minutes": null,
+          "opening_ids": []
+        },
+        {
+          "id": "01a04cd6-0b3a-7880-b9f0-1b6498c77e01",
+          "symbol": "IW-01",
+          "start": {
+            "x": 0.0,
+            "y": 4550.0
+          },
+          "end": {
+            "x": 2730.0,
+            "y": 4550.0
+          },
+          "thickness": 100.0,
+          "height": null,
+          "kind": "Partition",
+          "material": "LGS",
+          "finish_interior": null,
+          "finish_exterior": null,
+          "fire_resistance_minutes": null,
+          "opening_ids": []
+        },
+        {
+          "id": "01a04cd6-0b3a-7880-b9f0-1b713a0d8471",
+          "symbol": "IW-02",
+          "start": {
+            "x": 2730.0,
+            "y": 4550.0
+          },
+          "end": {
+            "x": 2730.0,
+            "y": 9100.0
+          },
+          "thickness": 100.0,
+          "height": null,
+          "kind": "Partition",
+          "material": "LGS",
+          "finish_interior": null,
+          "finish_exterior": null,
+          "fire_resistance_minutes": null,
+          "opening_ids": []
+        },
+        {
+          "id": "01a04cd6-0b3a-7880-b9f0-1b8c48eba638",
+          "symbol": "IW-03",
+          "start": {
+            "x": 0.0,
+            "y": 6825.0
+          },
+          "end": {
+            "x": 1820.0,
+            "y": 6825.0
+          },
+          "thickness": 100.0,
+          "height": null,
+          "kind": "Partition",
+          "material": "LGS",
+          "finish_interior": null,
+          "finish_exterior": null,
+          "fire_resistance_minutes": null,
+          "opening_ids": []
+        },
+        {
+          "id": "01a04cd6-0b3a-7880-b9f0-1b9b768f682d",
+          "symbol": "IW-04",
+          "start": {
+            "x": 1820.0,
+            "y": 4550.0
+          },
+          "end": {
+            "x": 1820.0,
+            "y": 6825.0
+          },
+          "thickness": 100.0,
+          "height": null,
+          "kind": "Partition",
+          "material": "LGS",
+          "finish_interior": null,
+          "finish_exterior": null,
+          "fire_resistance_minutes": null,
+          "opening_ids": []
+        },
+        {
+          "id": "01a04cd6-0b3a-7880-b9f0-1ba2560de935",
+          "symbol": "IW-05",
+          "start": {
+            "x": 2730.0,
+            "y": 6825.0
+          },
+          "end": {
+            "x": 4550.0,
+            "y": 6825.0
+          },
+          "thickness": 100.0,
+          "height": null,
+          "kind": "Partition",
+          "material": "LGS",
+          "finish_interior": null,
+          "finish_exterior": null,
+          "fire_resistance_minutes": null,
+          "opening_ids": []
+        },
+        {
+          "id": "01a04cd6-0b3a-7880-b9f0-1bba0cd7cd55",
+          "symbol": "IW-06",
+          "start": {
+            "x": 4550.0,
+            "y": 4550.0
+          },
+          "end": {
+            "x": 4550.0,
+            "y": 9100.0
+          },
+          "thickness": 100.0,
+          "height": null,
+          "kind": "Partition",
+          "material": "LGS",
+          "finish_interior": null,
+          "finish_exterior": null,
+          "fire_resistance_minutes": null,
+          "opening_ids": []
+        },
+        {
+          "id": "01a04cd6-0b3a-7880-b9f0-1bce580ad6b4",
+          "symbol": "IW-07",
+          "start": {
+            "x": 4550.0,
+            "y": 6825.0
+          },
+          "end": {
+            "x": 5460.0,
+            "y": 6825.0
+          },
+          "thickness": 100.0,
+          "height": null,
+          "kind": "Partition",
+          "material": "LGS",
+          "finish_interior": null,
+          "finish_exterior": null,
+          "fire_resistance_minutes": null,
+          "opening_ids": []
+        },
+        {
+          "id": "01a04cd6-0b3a-7880-b9f0-1bd8e25bf64e",
+          "symbol": "IW-08",
+          "start": {
+            "x": 5460.0,
+            "y": 6825.0
+          },
+          "end": {
+            "x": 5460.0,
+            "y": 9100.0
+          },
+          "thickness": 100.0,
+          "height": null,
+          "kind": "Partition",
+          "material": "LGS",
+          "finish_interior": null,
+          "finish_exterior": null,
+          "fire_resistance_minutes": null,
+          "opening_ids": []
+        },
+        {
+          "id": "01a04cd6-0b3a-7880-b9f0-1be29b917efe",
+          "symbol": "IW-09",
+          "start": {
+            "x": 2730.0,
+            "y": 4550.0
+          },
+          "end": {
+            "x": 2730.0,
+            "y": 2275.0
+          },
+          "thickness": 100.0,
+          "height": null,
+          "kind": "Partition",
+          "material": "LGS",
+          "finish_interior": null,
+          "finish_exterior": null,
+          "fire_resistance_minutes": null,
+          "opening_ids": []
+        },
+        {
+          "id": "01a04cd6-0b3a-7880-b9f0-1bf225d7d9bf",
+          "symbol": "IW-10",
+          "start": {
+            "x": 2730.0,
+            "y": 2275.0
+          },
+          "end": {
+            "x": 4550.0,
+            "y": 2275.0
+          },
+          "thickness": 100.0,
+          "height": null,
+          "kind": "Partition",
+          "material": "LGS",
+          "finish_interior": null,
+          "finish_exterior": null,
+          "fire_resistance_minutes": null,
+          "opening_ids": []
+        },
+        {
+          "id": "01a04cd6-0b3a-7880-b9f0-1c05f9fd1e48",
+          "symbol": "IW-11",
+          "start": {
+            "x": 4550.0,
+            "y": 2275.0
+          },
+          "end": {
+            "x": 4550.0,
+            "y": 4550.0
+          },
+          "thickness": 100.0,
+          "height": null,
+          "kind": "Partition",
+          "material": "LGS",
+          "finish_interior": null,
+          "finish_exterior": null,
+          "fire_resistance_minutes": null,
+          "opening_ids": []
+        },
+        {
+          "id": "01a04cd6-0b3a-7880-b9f0-1c113a4f8df8",
+          "symbol": "IW-12",
+          "start": {
+            "x": 6370.0,
+            "y": 9100.0
+          },
+          "end": {
+            "x": 6370.0,
+            "y": 4550.0
+          },
+          "thickness": 100.0,
+          "height": null,
+          "kind": "Partition",
+          "material": "LGS",
+          "finish_interior": null,
+          "finish_exterior": null,
+          "fire_resistance_minutes": null,
+          "opening_ids": []
+        },
+        {
+          "id": "01a04cd6-0b3a-7880-b9f0-1c26fd871556",
+          "symbol": "IW-13",
+          "start": {
+            "x": 6370.0,
+            "y": 7280.0
+          },
+          "end": {
+            "x": 8190.0,
+            "y": 7280.0
+          },
+          "thickness": 100.0,
+          "height": null,
+          "kind": "Partition",
+          "material": "LGS",
+          "finish_interior": null,
+          "finish_exterior": null,
+          "fire_resistance_minutes": null,
+          "opening_ids": []
+        },
+        {
+          "id": "01a04cd6-0b3a-7880-b9f0-1c3a7c383916",
+          "symbol": "IW-14",
+          "start": {
+            "x": 6370.0,
+            "y": 5460.0
+          },
+          "end": {
+            "x": 8190.0,
+            "y": 5460.0
+          },
+          "thickness": 100.0,
+          "height": null,
+          "kind": "Partition",
+          "material": "LGS",
+          "finish_interior": null,
+          "finish_exterior": null,
+          "fire_resistance_minutes": null,
+          "opening_ids": []
+        }
+      ],
+      "columns": [],
+      "slabs": [],
+      "ceilings": [],
+      "openings": [],
+      "railings": [],
+      "spaces": [
+        {
+          "id": "01a04cd6-0b3a-7880-b9f0-1c4df639203f",
+          "name": "LDK",
+          "symbol": "",
+          "boundary": [
+            {
+              "x": 2730.0,
+              "y": 0.0
+            },
+            {
+              "x": 6370.0,
+              "y": 0.0
+            },
+            {
+              "x": 6370.0,
+              "y": 4550.0
+            },
+            {
+              "x": 2730.0,
+              "y": 4550.0
+            }
+          ],
+          "use_type": "LivingRoom",
+          "is_habitable": true,
+          "ceiling_height": null,
+          "level_range": null,
+          "interior_fire_restriction": "None",
+          "finishes": {
+            "floor": null,
+            "wall": null,
+            "ceiling": null
+          },
+          "smoke_exhaust": null,
+          "evacuation_distance": null,
+          "floor_substrate": null,
+          "wall_ids": []
+        },
+        {
+          "id": "01a04cd6-0b3a-7880-b9f0-1c5370ca7215",
+          "name": "キッチン",
+          "symbol": "",
+          "boundary": [
+            {
+              "x": 2730.0,
+              "y": 2275.0
+            },
+            {
+              "x": 4550.0,
+              "y": 2275.0
+            },
+            {
+              "x": 4550.0,
+              "y": 4550.0
+            },
+            {
+              "x": 2730.0,
+              "y": 4550.0
+            }
+          ],
+          "use_type": "Kitchen",
+          "is_habitable": true,
+          "ceiling_height": null,
+          "level_range": null,
+          "interior_fire_restriction": "None",
+          "finishes": {
+            "floor": null,
+            "wall": null,
+            "ceiling": null
+          },
+          "smoke_exhaust": null,
+          "evacuation_distance": null,
+          "floor_substrate": null,
+          "wall_ids": []
+        },
+        {
+          "id": "01a04cd6-0b3a-7880-b9f0-1c6d556d5370",
+          "name": "浴室",
+          "symbol": "",
+          "boundary": [
+            {
+              "x": 0.0,
+              "y": 4550.0
+            },
+            {
+              "x": 1820.0,
+              "y": 4550.0
+            },
+            {
+              "x": 1820.0,
+              "y": 6825.0
+            },
+            {
+              "x": 0.0,
+              "y": 6825.0
+            }
+          ],
+          "use_type": "Bathroom",
+          "is_habitable": false,
+          "ceiling_height": null,
+          "level_range": null,
+          "interior_fire_restriction": "None",
+          "finishes": {
+            "floor": null,
+            "wall": null,
+            "ceiling": null
+          },
+          "smoke_exhaust": null,
+          "evacuation_distance": null,
+          "floor_substrate": null,
+          "wall_ids": []
+        },
+        {
+          "id": "01a04cd6-0b3a-7880-b9f0-1c76da73979f",
+          "name": "洗面ランドリー",
+          "symbol": "",
+          "boundary": [
+            {
+              "x": 1820.0,
+              "y": 4550.0
+            },
+            {
+              "x": 2730.0,
+              "y": 4550.0
+            },
+            {
+              "x": 2730.0,
+              "y": 6825.0
+            },
+            {
+              "x": 1820.0,
+              "y": 6825.0
+            }
+          ],
+          "use_type": "Washroom",
+          "is_habitable": false,
+          "ceiling_height": null,
+          "level_range": null,
+          "interior_fire_restriction": "None",
+          "finishes": {
+            "floor": null,
+            "wall": null,
+            "ceiling": null
+          },
+          "smoke_exhaust": null,
+          "evacuation_distance": null,
+          "floor_substrate": null,
+          "wall_ids": []
+        },
+        {
+          "id": "01a04cd6-0b3a-7880-b9f0-1c80c4520120",
+          "name": "パントリー",
+          "symbol": "",
+          "boundary": [
+            {
+              "x": 0.0,
+              "y": 6825.0
+            },
+            {
+              "x": 1820.0,
+              "y": 6825.0
+            },
+            {
+              "x": 1820.0,
+              "y": 9100.0
+            },
+            {
+              "x": 0.0,
+              "y": 9100.0
+            }
+          ],
+          "use_type": "Storage",
+          "is_habitable": false,
+          "ceiling_height": null,
+          "level_range": null,
+          "interior_fire_restriction": "None",
+          "finishes": {
+            "floor": null,
+            "wall": null,
+            "ceiling": null
+          },
+          "smoke_exhaust": null,
+          "evacuation_distance": null,
+          "floor_substrate": null,
+          "wall_ids": []
+        },
+        {
+          "id": "01a04cd6-0b3a-7880-b9f0-1c95f4048eea",
+          "name": "WC",
+          "symbol": "",
+          "boundary": [
+            {
+              "x": 1820.0,
+              "y": 6825.0
+            },
+            {
+              "x": 2730.0,
+              "y": 6825.0
+            },
+            {
+              "x": 2730.0,
+              "y": 9100.0
+            },
+            {
+              "x": 1820.0,
+              "y": 9100.0
+            }
+          ],
+          "use_type": "Toilet",
+          "is_habitable": false,
+          "ceiling_height": null,
+          "level_range": null,
+          "interior_fire_restriction": "None",
+          "finishes": {
+            "floor": null,
+            "wall": null,
+            "ceiling": null
+          },
+          "smoke_exhaust": null,
+          "evacuation_distance": null,
+          "floor_substrate": null,
+          "wall_ids": []
+        },
+        {
+          "id": "01a04cd6-0b3a-7880-b9f0-1ca98b46b568",
+          "name": "ホール",
+          "symbol": "",
+          "boundary": [
+            {
+              "x": 2730.0,
+              "y": 6825.0
+            },
+            {
+              "x": 4550.0,
+              "y": 6825.0
+            },
+            {
+              "x": 4550.0,
+              "y": 9100.0
+            },
+            {
+              "x": 2730.0,
+              "y": 9100.0
+            }
+          ],
+          "use_type": "Hallway",
+          "is_habitable": false,
+          "ceiling_height": null,
+          "level_range": null,
+          "interior_fire_restriction": "None",
+          "finishes": {
+            "floor": null,
+            "wall": null,
+            "ceiling": null
+          },
+          "smoke_exhaust": null,
+          "evacuation_distance": null,
+          "floor_substrate": null,
+          "wall_ids": []
+        },
+        {
+          "id": "01a04cd6-0b3a-7880-b9f0-1cbc6305c5fb",
+          "name": "玄関",
+          "symbol": "",
+          "boundary": [
+            {
+              "x": 4550.0,
+              "y": 6825.0
+            },
+            {
+              "x": 5460.0,
+              "y": 6825.0
+            },
+            {
+              "x": 5460.0,
+              "y": 9100.0
+            },
+            {
+              "x": 4550.0,
+              "y": 9100.0
+            }
+          ],
+          "use_type": "Entrance",
+          "is_habitable": false,
+          "ceiling_height": null,
+          "level_range": null,
+          "interior_fire_restriction": "None",
+          "finishes": {
+            "floor": null,
+            "wall": null,
+            "ceiling": null
+          },
+          "smoke_exhaust": null,
+          "evacuation_distance": null,
+          "floor_substrate": null,
+          "wall_ids": []
+        },
+        {
+          "id": "01a04cd6-0b3a-7880-b9f0-1cc7cd1945b8",
+          "name": "SIC",
+          "symbol": "",
+          "boundary": [
+            {
+              "x": 5460.0,
+              "y": 6825.0
+            },
+            {
+              "x": 6370.0,
+              "y": 6825.0
+            },
+            {
+              "x": 6370.0,
+              "y": 9100.0
+            },
+            {
+              "x": 5460.0,
+              "y": 9100.0
+            }
+          ],
+          "use_type": "Storage",
+          "is_habitable": false,
+          "ceiling_height": null,
+          "level_range": null,
+          "interior_fire_restriction": "None",
+          "finishes": {
+            "floor": null,
+            "wall": null,
+            "ceiling": null
+          },
+          "smoke_exhaust": null,
+          "evacuation_distance": null,
+          "floor_substrate": null,
+          "wall_ids": []
+        },
+        {
+          "id": "01a04cd6-0b3a-7880-b9f0-1cd80ab8703c",
+          "name": "畳コーナー",
+          "symbol": "",
+          "boundary": [
+            {
+              "x": 4550.0,
+              "y": 2275.0
+            },
+            {
+              "x": 6370.0,
+              "y": 2275.0
+            },
+            {
+              "x": 6370.0,
+              "y": 4550.0
+            },
+            {
+              "x": 4550.0,
+              "y": 4550.0
+            }
+          ],
+          "use_type": "LivingRoom",
+          "is_habitable": true,
+          "ceiling_height": null,
+          "level_range": null,
+          "interior_fire_restriction": "None",
+          "finishes": {
+            "floor": null,
+            "wall": null,
+            "ceiling": null
+          },
+          "smoke_exhaust": null,
+          "evacuation_distance": null,
+          "floor_substrate": null,
+          "wall_ids": []
+        },
+        {
+          "id": "01a04cd6-0b3a-7880-b9f0-1ce3423b9b68",
+          "name": "収納",
+          "symbol": "",
+          "boundary": [
+            {
+              "x": 6370.0,
+              "y": 7280.0
+            },
+            {
+              "x": 8190.0,
+              "y": 7280.0
+            },
+            {
+              "x": 8190.0,
+              "y": 9100.0
+            },
+            {
+              "x": 6370.0,
+              "y": 9100.0
+            }
+          ],
+          "use_type": "Storage",
+          "is_habitable": false,
+          "ceiling_height": null,
+          "level_range": null,
+          "interior_fire_restriction": "None",
+          "finishes": {
+            "floor": null,
+            "wall": null,
+            "ceiling": null
+          },
+          "smoke_exhaust": null,
+          "evacuation_distance": null,
+          "floor_substrate": null,
+          "wall_ids": []
+        },
+        {
+          "id": "01a04cd6-0b3a-7880-b9f0-1cf2f7186084",
+          "name": "主寝室",
+          "symbol": "",
+          "boundary": [
+            {
+              "x": 6370.0,
+              "y": 0.0
+            },
+            {
+              "x": 8190.0,
+              "y": 0.0
+            },
+            {
+              "x": 8190.0,
+              "y": 5460.0
+            },
+            {
+              "x": 6370.0,
+              "y": 5460.0
+            }
+          ],
+          "use_type": "Bedroom",
+          "is_habitable": true,
+          "ceiling_height": null,
+          "level_range": null,
+          "interior_fire_restriction": "None",
+          "finishes": {
+            "floor": null,
+            "wall": null,
+            "ceiling": null
+          },
+          "smoke_exhaust": null,
+          "evacuation_distance": null,
+          "floor_substrate": null,
+          "wall_ids": []
+        },
+        {
+          "id": "01a04cd6-0b3a-7880-b9f0-1d0410ea4067",
+          "name": "廊下収納",
+          "symbol": "",
+          "boundary": [
+            {
+              "x": 6370.0,
+              "y": 5460.0
+            },
+            {
+              "x": 8190.0,
+              "y": 5460.0
+            },
+            {
+              "x": 8190.0,
+              "y": 7280.0
+            },
+            {
+              "x": 6370.0,
+              "y": 7280.0
+            }
+          ],
+          "use_type": "Hallway",
+          "is_habitable": false,
+          "ceiling_height": null,
+          "level_range": null,
+          "interior_fire_restriction": "None",
+          "finishes": {
+            "floor": null,
+            "wall": null,
+            "ceiling": null
+          },
+          "smoke_exhaust": null,
+          "evacuation_distance": null,
+          "floor_substrate": null,
+          "wall_ids": []
+        }
+      ],
+      "area_zones": [],
+      "fire_compartments": [],
+      "smoke_zones": []
+    }
+  ],
+  "building_area_zones": [],
+  "connectors": [],
+  "metadata": {
+    "primary_use": null,
+    "structure": null,
+    "stories_above_ground": null,
+    "stories_below_ground": null,
+    "max_height": null,
+    "max_eave_height": null,
+    "application_date": null,
+    "primary_material": null
+  }
+}

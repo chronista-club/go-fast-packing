@@ -1,0 +1,162 @@
+# GFP — mise tasks。`mise run <task>` または `mise <task>` で実行。
+#
+# 開発フロー:
+#   日常       : nightly に PR merge (→ GitHub Actions CI が回る)
+#   ローカル検証: mise run check (gfp-app + desktop UI) / mise run ci-local (全クレート + UI)
+
+[tools]
+# bump 用 (cargo set-version)。未導入なら `mise run setup` で入れる。
+# rust 自体は別途 stable を使用 (rust-toolchain 固定はしない方針)。
+
+# ───────────────────────── release ─────────────────────────
+[tasks.release]
+description = "main から vX.Y.Z をリリース"
+usage = '''
+arg "<version>" "新バージョン (例: 0.6.0)"
+'''
+run = '''
+set -euo pipefail
+VERSION="${usage_version:?バージョンを指定してください (例: mise run release 0.6.0)}"
+
+if ! git diff --quiet || ! git diff --cached --quiet; then
+  echo "❌ working tree に未コミットの変更があります。先に commit/stash してください。"; exit 1
+fi
+
+git fetch origin --quiet
+git checkout main
+git merge --ff-only nightly
+cargo set-version "$VERSION"
+git commit -am "chore(release): v${VERSION}"
+git tag "v${VERSION}"
+git checkout nightly
+git merge --ff-only main
+git push origin nightly main "v${VERSION}"
+
+echo "✅ released v${VERSION} from main"
+'''
+
+[tasks.portal-image]
+description = "公開サイト (gfp.works) のコンテナ image archive を生成する"
+run = '''
+set -euo pipefail
+if [ -n "$(git status --porcelain -- apps/portal)" ]; then
+  echo "apps/portal に未コミットの変更があります。commit してから作ってください" >&2
+  exit 1
+fi
+REV=$(git rev-parse HEAD)
+SHORT=$(git rev-parse --short HEAD)
+OUT="${GFP_PORTAL_HANDOFF_DIR:-$HOME/.cache/gfp-portal-image}"
+FILE="$OUT/gfp-portal-${SHORT}-linux-amd64.tar"
+(cd apps/portal && bun install --frozen-lockfile && bun test)
+mkdir -p "$OUT"
+podman build --platform linux/amd64 \
+  --label "org.opencontainers.image.revision=${REV}" \
+  --label "org.opencontainers.image.source=https://github.com/chronista-club/go-fast-packing" \
+  -t "localhost/gfp-portal:${SHORT}" apps/portal
+rm -f "$FILE"
+podman save --format docker-archive -o "$FILE" "localhost/gfp-portal:${SHORT}"
+(cd "$OUT" && shasum -a 256 "$(basename "$FILE")" > SHA256SUMS)
+echo "file:           $FILE"
+echo "archive sha256: $(cut -d' ' -f1 "$OUT/SHA256SUMS")"
+echo "image ID:       $(podman images --no-trunc --quiet "localhost/gfp-portal:${SHORT}" | head -1 | sed 's/^sha256://')"
+echo "revision:       ${REV}"
+'''
+
+[tasks.build-ui]
+description = "WebView の埋込 HTML を生成する"
+dir = "apps/desktop/ui"
+run = "bun install --frozen-lockfile && bun run build"
+
+[tasks.app]
+depends = ["build-ui"]
+description = "gfp-app と同梱ローカル MCP 群を build → 署名 → 起動"
+# Apple Development 等の実証明書で identifier を works.gfp.app に固定する場合:
+#   GFP_CODESIGN_IDENTITY='Apple Development: you@example.com (TEAMID)' mise run app
+# 未設定なら ad-hoc（'-'）で署名する。
+run = '''
+set -euo pipefail
+# gfp-app は隣の target/debug/{gfp-estimate,gfp-plan,gfp-law} を stdio MCP として注入する。
+# 個別に cargo build を呼ぶことで feature 統合による再コンパイルを避け、既存キャッシュを効かせる。
+cargo build -p gfp-app
+cargo build -p gfp-estimate
+cargo build -p cad-plan --bin gfp-plan
+cargo build -p gfp-law --bin gfp-law
+codesign -s "${GFP_CODESIGN_IDENTITY:--}" --identifier works.gfp.app --force target/debug/gfp-app
+codesign -dv target/debug/gfp-app 2>&1 | grep -E '^(Identifier|Authority=Apple Dev|Signature=adhoc)' | sed 's/^/  署名: /'
+exec ./target/debug/gfp-app
+'''
+
+# ───────────────────────── setup ─────────────────────────
+[tasks.check]
+depends = ["build-ui"]
+description = "手元検証: gfp-app (Rust) + apps/desktop/ui (TS)。CI は gfp-app を見ないので手元が唯一の砦"
+# 対象は Mac / Win（Linux デスクトップ GUI は非対象）。gfp-app は tao/wry のネイティブ GUI アプリのため、
+# 通常 PR の Linux CI には載せていない。よって **gfp-app を触ったら必ず手元でこれを回す**。
+run = '''
+set -e
+echo "── gfp-app (Rust) ─────────────────────────"
+cargo test -p gfp-app
+cargo clippy -p gfp-app --all-targets -- -D warnings
+echo "── apps/desktop/ui (TS) ────────────────────────"
+cd apps/desktop/ui
+bunx tsc --noEmit
+bun test
+echo ""
+echo "✅ 手元検証を通過"
+'''
+
+[tasks.ci-local]
+description = "GitHub CI の検証と macOS アプリ検証をローカルで実行"
+run = "mise run check && mise run ci-rust && mise run ci-web"
+
+[tasks.ci-rust]
+description = ".github/workflows/ci.yml の Rust 検証（手元の OS / toolchain を使用）"
+run = '''
+set -eu
+# 和文 PDF の検証にはシステムフォントが必要（macOS: Hiragino、Ubuntu: fonts-noto-cjk）。
+# CI と同じく全体の整形は警告、共有積算 core の整形は必須。
+cargo fmt --all -- --check
+cargo fmt -p gfp-estimate-core -p gfp-case-format -p gfp-case-store -- --check
+cargo test -p gfp-estimate-core
+cargo test -p gfp-case-format -p gfp-case-store
+cargo test -p cad-pdf --lib
+cargo test -p cad-plan
+cargo clippy -p cad-plan --all-targets -- -D warnings
+cargo test -p cad-render
+cargo clippy -p cad-render --all-targets -- -D warnings
+cargo test -p gfp-law
+cargo build --release -p gfp-estimate
+cargo test -p gfp-estimate
+cargo test -p cad-core
+cargo test -p gfp-program
+cargo build -p cad-core -p cad-gltf -p cad-dxf
+# 更新用の環境変数を引き継がず、固定した出力バイトを検証する。
+env -u UPDATE_GOLDEN cargo test -p cad-gltf -p cad-dxf --test golden
+'''
+
+[tasks.ci-web]
+description = ".github/workflows/ci.yml の Web 検証"
+run = '''
+set -eu
+cd apps/portal
+bun install --frozen-lockfile
+bun test
+cd ../desktop/ui
+bun install --frozen-lockfile
+bun run build
+bunx tsc --noEmit
+bun test
+cd ../../..
+if python3 -c "import tomllib" >/dev/null 2>&1; then
+  python3 -m unittest discover -s scripts/release/tests
+elif command -v uv >/dev/null 2>&1; then
+  uv run --no-project --python 3.12 python -m unittest discover -s scripts/release/tests
+else
+  echo "❌ Python 3.11+（tomllib 対応）または uv が必要です（例: brew install python または brew install uv）" >&2
+  exit 1
+fi
+'''
+
+[tasks.setup]
+description = "リリースに必要な cargo ツールを導入"
+run = "cargo install cargo-edit  # cargo set-version を提供"

@@ -1,0 +1,11 @@
+[package]
+name = "gfp-case-format"
+version.workspace = true
+license.workspace = true
+edition = "2024"
+description = "案件正本のKDL表現と版契約。ファイルI/Oを持たない"
+
+[dependencies]
+anyhow.workspace = true
+club-kdl.workspace = true
+serde_json.workspace = true

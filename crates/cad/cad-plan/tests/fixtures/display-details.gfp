@@ -1,0 +1,26 @@
+gfp version=1
+building "斜め&小数<家>" {
+    floor "1F" level=0 height=2900 {
+        point "A&始" x=-100.255 y=-50.755
+        point "B" x=1234.565 y=2000.125
+        point "C" x=-500.885 y=2020.225
+        point "D" x=-400.885 y=2000.125
+        wall "斜め&壁" from="A&始" to="B" kind="partition" thickness=123.455
+        wall "戻る壁" from="C" to="D" kind="exterior" thickness=150
+        door "開き戸" wall="斜め&壁" at=500.255 width=333.335 height=2000
+        door "引き戸" wall="斜め&壁" at=1500.255 width=333.335 height=2000 kind="sliding"
+        window "窓" wall="斜め&壁" at=2100.255 width=300.755 height=1000
+        room "小さな部屋の長い名前&<文字>" { corners "A&始" "B" "C" }
+        dim from="B" to="A&始" offset=999.555
+        dim from="C" to="D" offset=-888.555
+        sketch { line x1=-2400.444 y1=-1000.556 x2=5000.111 y2=4567.899 thickness=123.456; }
+    }
+    floor "2F" level=2900 height=2900 {
+        point "P" x=0.0001 y=-0.0001
+        point "Q" x=0.5001 y=-0.0001
+        dim from="P" to="Q" offset=0
+        wall "未解決" from="P" to="missing" kind="exterior" thickness=150
+        window "未解決窓" wall="未解決" at=0 width=1000 height=1000
+        room "未解決室" { corners "P" "Q" "missing" }
+    }
+}

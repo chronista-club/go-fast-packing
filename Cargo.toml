@@ -1,0 +1,91 @@
+[workspace]
+members = [
+    # Layer 2: Core (SSOT)
+    "crates/cad/cad-core",
+    # Layer 0: Ingest
+    "crates/formats/cad-pdf",
+    # Layer 1: Derivations (Project → snapshot 派生物)
+    "crates/formats/cad-dxf",
+    "crates/formats/cad-gltf",
+    "crates/formats/gfp-case-format", # 案件正本の表現と版契約
+    "crates/integrations/gfp-case-store", # 案件正本のKDL・移行・ファイル境界
+    # 建築 CAD: 点を共有する KDL 文書 + 検証 + SVG + stdio MCP (spec/design 16)
+    "crates/cad/cad-plan",
+    # 平面図の表示リストを wgpu で描く (spec/design 41)
+    "crates/cad/cad-render",
+    "crates/estimate/gfp-estimate-core", # 積算の共通ドメイン
+    "crates/estimate/gfp-estimate",  # ローカル積算 MCP サーバ
+    "crates/law", # 日本法令コーパス (houritsu) × PageIndex 階層ツリー探索 + stdio MCP (spec/design 45)
+    # Layer 1: Pre-domain (design-spec → cad-core 翻訳、solver 前段)
+    "crates/cad/gfp-program",  # KDL parse + cad-core thin translate
+    # Layer 4: Native shell
+    "apps/desktop/native",  # tao + wry + 埋込み apps/desktop/ui
+]
+
+resolver = "2"
+# vendor/agent-chat は自前の workspace を持つ submodule（design 11）。ディレクトリ内の path 依存が
+# この workspace のメンバーに自動で入らないよう除外する。
+exclude = ["vendor"]
+
+# 全 member 共通の package metadata (version は単一真実、リリース時は cargo set-version で一括 bump)
+[workspace.package]
+version = "0.5.2"
+license = "Apache-2.0"
+repository = "https://github.com/chronista-club/go-fast-packing"
+homepage = "https://gfp.works"
+
+[workspace.dependencies]
+anyhow = "1.0"
+chrono = { version = "0.4", features = ["serde"] }
+dotenvy = "0.15.7"
+tokio = { version = "1.0", features = ["macros", "rt-multi-thread"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+thiserror = "2.0"
+uuid = { version = "1.16", features = ["v4", "v7", "serde", "js"] }
+reqwest = { version = "0.12", features = ["json", "rustls-tls"], default-features = false }
+glam = { version = "0.29", features = ["serde"] }
+# chronista-club naming convention v3 (2026-05-15 設計記録):
+#   - external repo / dir / crates.io package = club- prefix
+#   - lib name は元の名前据置 (unison は use unison::、 club-kdl のみ例外で use club_kdl::)
+# crates.io 公開版を参照 (path 依存を撤廃 → CI の clone/stub ハック不要・再現性確保)。
+# GFP の Blueprint / 案件正本は club-kdl 0.17。compose / edit は利用箇所で必要になった時に有効化する。
+unison = { version = "2.5.0", package = "club-unison" }
+club-kdl = "0.17"
+# kdl 6.6.0 (#151) 以降は v2_parser::base_node が子ブロック直後の空白（`} }` の間の空白等）を
+# before_terminator に保持せず破棄するため、cad-plan::edit の原文無損失往復（doc.to_string() == text）が壊れる。
+# 上流で修正されるまで 6.5.0 に固定する。
+kdl = "=6.5.0"
+rmcp = { version = "3.5", features = ["server", "macros", "transport-io"] }
+
+# 平面図の png (cad-plan: resvg / tiny-skia)。下図 (頁の画像) を埋めた図は debug だと描画に 20〜40 秒
+# かかる (release は 0.5 秒。2026-10-23 実測、A3 100 dpi)。gfp-app の dogfood は debug の gfp-plan を
+# 使うので、描画系の依存だけ最適化する (他のクレートの debug は変えない)。
+[profile.dev.package.tiny-skia]
+opt-level = 3
+[profile.dev.package.tiny-skia-path]
+opt-level = 3
+[profile.dev.package.resvg]
+opt-level = 3
+[profile.dev.package.usvg]
+opt-level = 3
+[profile.dev.package.png]
+opt-level = 3
+[profile.dev.package.fdeflate]
+opt-level = 3
+[profile.dev.package.miniz_oxide]
+opt-level = 3
+[profile.dev.package.zune-jpeg]
+opt-level = 3
+[profile.dev.package.heic-decoder]
+opt-level = 3
+
+# ── 局所開発用 escape hatch (default OFF) ───────────────────────────
+# club-unison / club-kdl を手元で co-develop する時だけ下を uncomment し、
+# ローカル checkout を指す。CI / fresh clone では registry 版を使うので、
+# commit 前に必ず再コメントアウトすること (path が無いと resolve 失敗する)。
+# [patch.crates-io]
+# club-unison = { path = "../club-unison/crates/unison-protocol" }
+# club-kdl    = { path = "../club-kdl" }

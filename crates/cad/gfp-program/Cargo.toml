@@ -1,0 +1,36 @@
+[package]
+name = "gfp-program"
+version.workspace = true
+license.workspace = true
+edition = "2024"
+description = "GFP design-spec (KDL) → cad-core BIM thin 翻訳層 (solver の前段、v0.2.0 P1)"
+
+[lib]
+name = "gfp_program"
+path = "src/lib.rs"
+
+[dependencies]
+# KDL parser (workspace で既に declared、club-kdl 経由で使用中)
+kdl = { workspace = true }
+
+# 後段 BIM model (path dep、同 workspace)
+cad-core = { path = "../cad-core" }
+
+# Error handling
+thiserror = { workspace = true }
+anyhow = { workspace = true }
+
+# Serde (DesignSpec の serde 化、JSON dump 用)
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+# Logging (warning emit に使用)
+tracing = { workspace = true }
+
+# UUID (Space.id 等の生成、cad-core と同 version)
+uuid = { workspace = true }
+
+[dev-dependencies]
+cad-dxf = { path = "../../formats/cad-dxf" }
+cad-gltf = { path = "../../formats/cad-gltf" }
+club-kdl = { workspace = true }

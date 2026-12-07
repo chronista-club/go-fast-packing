@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<!-- GFP 公開トップ (gfp.works /)。シネマティック・ヒーロー。
+     実物 .glb を Three.js で直読みし、稜線だけの線画で描く (隠線処理、Wasm 非依存)。
+     3D が出ない環境でも 暗背景 + コピーで成立する (graceful degrade)。
+     モデルはこのサイト自身が配る (/models/)。他のコンテナのパスを参照しない (portal.test.ts)。 -->
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#0a0b0e">
+<meta name="robots" content="noindex, nofollow">
+<title>GFP — Go Fast Packing</title>
+<style>
+  :root { color-scheme: dark; }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { height: 100%; background: #0a0b0e; overflow: hidden;
+    font-family: "Hiragino Sans", "Noto Sans JP", system-ui, sans-serif; }
+  #stage { position: fixed; inset: 0; }
+  canvas { display: block; }
+  /* 背景の薄明グラデ (canvas 透過の下に敷く) */
+  #bg { position: fixed; inset: 0; z-index: -1;
+    background:
+      radial-gradient(120% 90% at 72% 18%, #1b2230 0%, #0e1117 45%, #07080b 100%); }
+  /* ビネット */
+  #vignette { position: fixed; inset: 0; pointer-events: none;
+    box-shadow: inset 0 0 240px 60px rgba(0,0,0,.65); }
+  /* オーバーレイ コピー */
+  .overlay { position: fixed; inset: 0; pointer-events: none;
+    display: flex; flex-direction: column; justify-content: center;
+    padding: 0 8vw; }
+  .kicker { font-size: 12px; letter-spacing: .28em; color: #8aa0c0;
+    text-transform: uppercase; margin-bottom: 18px; }
+  h1 { font-size: clamp(30px, 5vw, 62px); font-weight: 600; line-height: 1.18;
+    color: #f2f5fa; letter-spacing: .01em; max-width: 16em;
+    text-shadow: 0 2px 40px rgba(0,0,0,.6); }
+  .sub { margin-top: 18px; font-size: clamp(13px,1.4vw,17px); color: #aab6c8;
+    max-width: 44em; line-height: 1.7; }
+  .ctas { margin-top: 34px; display: flex; gap: 14px; pointer-events: auto; }
+  /* 現在できること (実装・実証済みのみ、淡々と) */
+  .caps { margin-top: 30px; display: flex; flex-wrap: wrap; gap: 8px 10px;
+    max-width: 46em; pointer-events: auto; }
+  /* 背景は不透明寄りにする。後ろを通る 3D の線が透けると、小さな文字が読みにくくなる */
+  .cap { font-size: 12px; letter-spacing: .04em; color: #9fb0c6;
+    padding: 7px 14px; border-radius: 999px;
+    background: rgba(19,22,29,.9); border: 1px solid #263042;
+    white-space: nowrap; }
+  /* 提供形態の表示。押すものではないので、ボタンに見せない */
+  .availability { display: inline-flex; align-items: baseline; gap: 7px; flex-wrap: wrap;
+    font-size: 14px; padding: 12px 22px; border-radius: 10px;
+    color: #9aa6b8; background: rgba(18,21,27,.9);
+    border: 1px solid #283140; }
+  .availability .note { font-size: 12px; color: #6f7a8c; letter-spacing: .04em; }
+  .brand { position: fixed; top: 26px; left: 8vw; font-size: 15px;
+    letter-spacing: .18em; color: #cdd7e4; z-index: 2; }
+  .badge { position: fixed; top: 26px; right: 8vw; font-size: 11px;
+    letter-spacing: .12em; color: #7d8aa0; }
+  #hint { position: fixed; bottom: 22px; left: 50%; transform: translateX(-50%);
+    font-size: 11px; letter-spacing: .1em; color: #5a6678; }
+</style>
+</head>
+<body>
+<div id="bg"></div>
+<div id="stage"></div>
+<div id="vignette"></div>
+
+<div class="brand">GO FAST PACKING</div>
+<div class="badge">Desktop · macOS</div>
+
+<div class="overlay">
+  <div>
+    <div class="kicker">建築家のための AI 積算</div>
+    <h1>図面から、見積書のドラフトまで。</h1>
+    <p class="sub">AI が、積算書のドラフトを用意する。<br>
+      あなたは数量と単価を確認して、自分の名前で見積書を出す。</p>
+    <div class="ctas">
+      <span class="availability">macOS デスクトップアプリ<span class="note">（現在、一般配布はしていません）</span></span>
+    </div>
+    <div class="caps" aria-label="現在できること">
+      <span class="cap">案件フォルダの図面・資料を読む</span>
+      <span class="cap">AI 積算ドラフト</span>
+      <span class="cap">決定論クロスチェック（坪単価・面積整合）</span>
+      <span class="cap">明細の確認・修正 → 見積 CSV</span>
+      <span class="cap">AI 積算士 — 自分の Claude / Codex を使う</span>
+      <span class="cap">文字の壊れた図面 PDF も画像として読解</span>
+      <a class="cap" href="/docs/" style="color:#b9c8dd">使い方 →</a>
+    </div>
+  </div>
+</div>
+<div id="hint">drag to orbit · scroll to zoom</div>
+
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.161.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.161.0/examples/jsm/"
+}}
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
+import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
+import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
+
+const stage = document.getElementById('stage');
+const W = () => window.innerWidth, H = () => window.innerHeight;
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(W(), H());
+stage.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(38, W()/H(), 0.1, 1000);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.dampingFactor = 0.06;
+controls.enablePan = false;
+controls.autoRotate = true;
+controls.autoRotateSpeed = 0.55;
+controls.minPolarAngle = 0.6;
+controls.maxPolarAngle = 1.45;
+
+// ── 線画 ──
+// 面は塗らない。奥行きだけを書いて色を出さないので、背景がそのまま透け、上に載る文字が読める。
+// 稜線だけを描き、奥の線は手前の面に隠れる（隠線処理）。形は線で伝える。
+// cad-gltf の .glb は法線を持たないが、稜線は頂点の位置だけから求まるので光も法線も要らない。
+const faces = new THREE.MeshBasicMaterial({
+  colorWrite: false, side: THREE.DoubleSide, // 壁は薄板・屋根なしのため両面
+  polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1, // 面の上の稜線が面に負けないように
+});
+// 線の太さは画面の px で決める（WebGL の標準の線は機器の 1px 固定で、高精細の画面では細すぎる）
+const lines = new LineMaterial({ color: 0xb9c8dd, linewidth: 1.2, transparent: true, opacity: 0.8, fog: true });
+lines.resolution.set(W(), H());
+
+// 建物の全体が画面に収まる距離に置く。横に広い画面（aspect > 1.2）では右下へ寄せて、左の文字と重ねない。
+// それ以外の画面では文字の後ろに来るので、下へ寄せ、線を淡くして文字を優先する。
+let radius = 0;                 // 建物を包む球の半径（読み込み後に入る）
+const look = new THREE.Vector3(0.70, 0.52, 0.56).normalize(); // 見る向き（やや上から、3/4）
+function frame() {
+  camera.aspect = W()/H();
+  const wide = camera.aspect > 1.2;
+  camera.setViewOffset(W(), H(), wide ? -W()*0.22 : 0, wide ? -H()*0.05 : -H()*0.14, W(), H());
+  camera.updateProjectionMatrix();
+  lines.opacity = wide ? 0.8 : 0.38;
+  if (!radius) return;
+  const half = THREE.MathUtils.degToRad(camera.fov) / 2;
+  // 縦と横の狭い方に合わせる。横長でない画面は下へ寄せるので、縦は寄せた残り（1 - 2 × 0.14）に収める
+  const fit = Math.min(wide ? half : Math.atan(Math.tan(half) * 0.72), Math.atan(Math.tan(half) * camera.aspect));
+  const reach = radius / Math.sin(fit) / (wide ? 0.58 : 0.9);              // 画面に占める大きさ
+  // 回した向き（方位）は保ち、高さと距離だけ決め直す
+  const turn = Math.atan2(camera.position.x - controls.target.x, camera.position.z - controls.target.z);
+  const flat = Math.hypot(look.x, look.z);
+  camera.position.set(Math.sin(turn) * flat, look.y, Math.cos(turn) * flat).multiplyScalar(reach).add(controls.target);
+  controls.minDistance = reach * 0.5;
+  controls.maxDistance = reach * 1.6;
+  controls.update();
+}
+
+// 奥の線ほど背景に溶かして、手前と奥を見分けやすくする。範囲は今の距離から毎フレーム決める
+// （置いたときの距離で固定すると、引いたときに建物の全体が霧の向こうへ出て見えなくなる）。
+scene.fog = new THREE.Fog(0x0a0b0e, 1, 2);
+function depthCue() {
+  const distance = camera.position.distanceTo(controls.target);
+  scene.fog.near = distance - radius * 0.6;
+  scene.fog.far = distance + radius * 2.2;
+}
+
+const loader = new GLTFLoader();
+// モデルはこのサイト自身が配る (public/models/)。別のコンテナのパスにすると、そちらを止めたときに出なくなる
+loader.load('/models/residence14.glb', (gltf) => {
+  const model = gltf.scene;
+
+  // cad-gltf は Y-up・Y=高さ。回転は不要
+  const box = new THREE.Box3().setFromObject(model);
+  const size = box.getSize(new THREE.Vector3());
+  const center = box.getCenter(new THREE.Vector3());
+
+  // 基礎を y=0 に、x/z 中心を原点へ
+  model.position.x -= center.x;
+  model.position.z -= center.z;
+  model.position.y -= box.min.y;
+
+  const meshes = [];
+  model.traverse((o) => { if (o.isMesh) meshes.push(o); });
+  for (const mesh of meshes) {
+    mesh.material = faces;
+    const edges = new LineSegmentsGeometry().fromEdgesGeometry(new THREE.EdgesGeometry(mesh.geometry));
+    mesh.add(new LineSegments2(edges, lines));
+  }
+  scene.add(model);
+
+  radius = size.length() / 2;
+  controls.target.set(0, size.y * 0.5, 0);
+  camera.position.copy(controls.target).add(look); // 向きだけ決めておき、距離は frame() が決める
+  frame();
+}, undefined, (err) => {
+  console.error('glb load failed', err);
+  // 3D が出なくても 暗背景 + コピーで成立するため hint だけ消す
+  document.getElementById('hint').style.display = 'none';
+});
+
+addEventListener('resize', () => {
+  renderer.setSize(W(), H());
+  lines.resolution.set(W(), H());
+  frame();
+});
+
+renderer.setAnimationLoop(() => { controls.update(); depthCue(); renderer.render(scene, camera); });
+</script>
+</body>
+</html>

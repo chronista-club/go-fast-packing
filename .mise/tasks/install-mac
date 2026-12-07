@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+#MISE description="生成済み GFP.app を検証 → ~/Applications へ配置 → 起動（旧版は退避）"
+set -euo pipefail
+cd "${MISE_PROJECT_ROOT:?}"
+if command -v uv >/dev/null 2>&1; then
+  exec uv run --no-project --python 3.12 python scripts/release/mac.py install "$@"
+else
+  exec python3 scripts/release/mac.py install "$@"
+fi

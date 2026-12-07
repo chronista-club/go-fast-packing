@@ -1,0 +1,12 @@
+gfp version=1
+
+// 架空の 2 m × 3 m の輪郭。親床・外壁・開口を持たず、用途だけを比較する。
+building "用途の対照" {
+    floor "1F" level=0 height=2400 {
+        point "A" x=0 y=0
+        point "B" x=2000 y=0
+        point "C" x=2000 y=3000
+        point "D" x=0 y=3000
+        room "Patch" use="void" { corners "A" "B" "C" "D" }
+    }
+}

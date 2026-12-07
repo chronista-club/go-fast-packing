@@ -1,0 +1,10 @@
+{
+  "name": "gfp-portal",
+  "version": "0.0.1",
+  "description": "GFP portal + docs (static, Caddy-served)",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@chronista-club/creo-ui": "^0.30.0"
+  }
+}

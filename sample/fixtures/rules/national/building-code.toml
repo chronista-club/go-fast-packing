@@ -1,0 +1,98 @@
+# 建築基準法 基本チェック (国層)
+#
+# 法令の中で「BIMモデルから自動検証可能」な項目を集約。
+# より詳細な規則は inspector 層・authority 層で追記する。
+
+layer = "national"
+id = "building-code"
+title = "建築基準法 基本ルール"
+source = "建築基準法・同施行令・同施行規則 (e-Gov 法令検索)"
+updated = "2026-04-17"
+
+# === 廊下 (法第35条、令第119条) ===
+
+[[rules]]
+id = "corridor-width-both-sides-habitable"
+title = "両側に居室がある廊下の幅"
+law = "令第119条第1項"
+check = "corridor.width_mm >= 1600"
+severity = "error"
+applicable_to = ["commercial", "residential-multi"]
+
+[[rules]]
+id = "corridor-width-other"
+title = "その他の廊下の幅"
+law = "令第119条第1項"
+check = "corridor.width_mm >= 1200"
+severity = "error"
+
+# === 階段 (法第36条、令第23〜25条) ===
+
+[[rules]]
+id = "stair-tread-depth"
+title = "階段の踏面"
+law = "令第23条第1項(3)"
+check = "stair.tread_mm >= 240"
+severity = "error"
+
+[[rules]]
+id = "stair-riser-height"
+title = "階段の蹴上"
+law = "令第23条第1項(3)"
+check = "stair.riser_mm <= 200"
+severity = "error"
+
+# === 手すり (令第126条第1項) ===
+
+[[rules]]
+id = "railing-height"
+title = "屋上広場等の手すり高さ"
+law = "令第126条第1項"
+check = "railing.height_mm >= 1100"
+severity = "error"
+
+# === 採光 (法第28条、令第19-20条) ===
+
+[[rules]]
+id = "daylight-ratio-housing"
+title = "住宅の居室の採光 (1/7)"
+law = "令第19条第3項"
+check = "space.daylight_effective_area_sqm >= space.floor_area_sqm / 7"
+severity = "error"
+applicable_to = ["residential"]
+
+# === 換気 (法第28条第2項、令第20条の2) ===
+
+[[rules]]
+id = "ventilation-ratio"
+title = "居室の換気 (1/20 以上)"
+law = "法第28条第2項"
+check = "space.ventilation_effective_area_sqm >= space.floor_area_sqm / 20"
+severity = "error"
+
+# === 排煙 (令第126条の2) ===
+
+[[rules]]
+id = "smoke-exhaust-ratio"
+title = "居室の排煙有効面積 (1/50 以上)"
+law = "令第126条の2"
+check = "space.smoke_exhaust_effective_area_sqm >= space.floor_area_sqm / 50"
+severity = "error"
+
+# === 防火区画 面積区画 (令第112条) ===
+
+[[rules]]
+id = "fire-compartment-max-area"
+title = "主要構造部が耐火構造の建築物の面積区画"
+law = "令第112条第1項"
+check = "fire_compartment.area_sqm <= 1500"
+severity = "error"
+
+# === 防煙区画 (令第126条の2第1項) ===
+
+[[rules]]
+id = "smoke-zone-max-area"
+title = "防煙区画面積の上限"
+law = "令第126条の2第1項"
+check = "smoke_zone.area_sqm <= 500"
+severity = "error"

@@ -1,0 +1,76 @@
+# BIM 図面審査 入出力基準 チェック項目 (国層)
+#
+# 「BIM図面審査における入出力基準 (令和8年3月24日版)」の意匠分野 (意-001〜019)
+# の必須属性有無チェック。
+
+layer = "national"
+id = "bim-review"
+title = "BIM 図面審査 入出力基準 (意匠分野)"
+source = "建築 BIM 推進会議 審査TF (国土交通省)"
+updated = "2026-03-24"
+
+[[rules]]
+id = "ext-001-site-boundary"
+title = "意-001: 敷地境界線の形状・種別"
+check = "site.boundaries.len() > 0"
+severity = "error"
+
+[[rules]]
+id = "ext-002-ground-level"
+title = "意-002: 地盤面・平均地盤面の設定"
+check = "site.ground_level.average_elevation.is_some()"
+severity = "warning"
+
+[[rules]]
+id = "ext-003-north"
+title = "意-003: 方位の入力"
+check = "site.north_direction_deg.is_finite()"
+severity = "error"
+
+[[rules]]
+id = "ext-004-grid"
+title = "意-004: 通り芯 (符号・寸法)"
+check = "building.grid.x_axes.len() >= 2 || building.grid.y_axes.len() >= 2"
+severity = "warning"
+
+[[rules]]
+id = "ext-005-floor-level"
+title = "意-005: 各階基準線"
+check = "building.floors.len() > 0"
+severity = "error"
+
+[[rules]]
+id = "ext-006-exterior-wall"
+title = "意-006: 外壁 (WallKind::Exterior)"
+check = "floor.walls.any(|w| w.kind == Exterior)"
+severity = "error"
+
+[[rules]]
+id = "ext-011-opening"
+title = "意-011: 開口部 (開閉方法属性)"
+check = "floor.openings.len() > 0"
+severity = "warning"
+
+[[rules]]
+id = "ext-012-space-use-type"
+title = "意-012: 各室の用途 (室名)"
+check = "floor.spaces.all(|s| !s.name.is_empty())"
+severity = "error"
+
+[[rules]]
+id = "ext-013-building-area"
+title = "意-013: 建築面積求積"
+check = "building.building_area_zones.len() > 0"
+severity = "error"
+
+[[rules]]
+id = "ext-014-floor-area"
+title = "意-014: 床面積求積"
+check = "floor.area_zones.len() > 0"
+severity = "error"
+
+[[rules]]
+id = "ext-015-fire-compartment"
+title = "意-015: 防火区画等"
+check = "floor.fire_compartments.len() > 0 if applicable"
+severity = "info"

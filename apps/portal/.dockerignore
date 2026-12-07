@@ -1,0 +1,5 @@
+# build context は apps/portal。image に入るのは public/ と Caddyfile だけ。
+*
+!public
+!Caddyfile
+**/.DS_Store

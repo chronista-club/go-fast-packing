@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="ja" data-theme="mint-dark" style="color-scheme: dark;">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#0a0a0a" />
+    <meta name="robots" content="noindex, nofollow" />
+    <title>GFP — 使い方</title>
+    <link rel="stylesheet" href="/assets/tokens.css" />
+    <link rel="stylesheet" href="/assets/portal.css" />
+    <script src="/assets/theme-init.js"></script>
+  </head>
+  <body>
+    <div class="container">
+      <p><a href="/">← home</a></p>
+      <h1>GFP — 使い方</h1>
+      <p>
+        GFP は、建築図面から見積書のドラフトを作るデスクトップアプリです。
+        AI がドラフトを用意し、あなたが数量と単価を確認して、自分の名前で見積書を出します。
+        見積書を出す判断は、あなたが行います。
+      </p>
+      <p>
+        <span class="pill pill--subtle">macOS</span>
+        現在、一般配布はしていません。
+      </p>
+
+      <h2>動作を確認している環境</h2>
+      <ul>
+        <li>Mac（Apple Silicon）</li>
+        <li>自分の Claude Code または Codex の CLI（この Mac への導入とログインを済ませたもの）</li>
+      </ul>
+      <p>開発用の Mac で確認しています。Homebrew の無い Mac では未確認です。</p>
+
+      <h2>使い方の流れ</h2>
+      <ol class="steps">
+        <li><strong>案件フォルダを選ぶ</strong> — 図面 PDF・内訳書などの資料が入ったフォルダを、案件として開く</li>
+        <li><strong>資料を確認</strong> — フォルダの資料が一覧になります。案件を開いたときや再スキャンしたときに、
+          前回から変わっていれば、その時点の一覧を残します</li>
+        <li><strong>チャットで積算を頼む</strong> — アプリ内のチャットから、自分の Claude / Codex が
+          GFP の積算の道具を使って、積算書のドラフトを作成</li>
+        <li><strong>明細の確認・修正</strong> — 数量・単価を確認し、直したい点はチャットで伝える。
+          坪単価レンジ・面積整合などの決定論クロスチェックが乖離を指摘します</li>
+        <li><strong>CSV 納品</strong> — 確認済みの積算書を、案件フォルダへ CSV で書き出し</li>
+      </ol>
+
+      <h2>AI 積算士 — 自分の Claude / Codex を使う</h2>
+      <p>
+        積算の作成と精緻化は、あなた自身の Claude Code または Codex の CLI が、GFP の道具を使って行います。
+        GFP 側に AI は組み込まれていません — 使い慣れた自分の AI が、あなたの積算士になります。
+        GFP は、図面から最初の明細を作る決定論の計算と、積算書を読み書きする道具（MCP）をその AI に渡します。
+      </p>
+      <p>AI が使える操作:</p>
+      <ul>
+        <li><strong>積算書の読み書き</strong> — 積算の一覧・明細の確認・追加・修正・削除。
+          変更はアプリの画面に反映</li>
+        <li><strong>数量根拠の参照</strong> — 図面から抽出した寸法・面積データを読んで数量を導出</li>
+        <li><strong>図面を画像で読む</strong> — 文字の壊れた（文字化けする）図面 PDF も、
+          指定領域をレンダリングした画像として読解。図面目次づくりや寸法の目視確認に</li>
+        <li><strong>表の構造化</strong> — 内訳書・建具表などの表を行×セルに構造化して読み取り</li>
+      </ul>
+
+      <h2>データの置き場所</h2>
+      <p>
+        資料の一覧・積算・納品の記録は、案件フォルダの中（<code>GFP/</code>）に保存します。
+        AI とのやり取りは、あなた自身の Claude / Codex の契約のもとで行われます。
+      </p>
+
+      <h2>問い合わせ</h2>
+      <p>
+        ご質問は
+        <a href="mailto:contact@anycreative.tech">contact@anycreative.tech</a>
+        までご連絡ください。
+      </p>
+    </div>
+    <footer class="footer">
+      © Chronista · <a href="/">GFP</a>
+    </footer>
+    <div id="theme-switcher" style="position:fixed;bottom:14px;right:14px;z-index:1000;"></div>
+    <script src="/assets/theme.js"></script>
+    <script>window.__gfpTheme.mount(document.getElementById('theme-switcher'));</script>
+  </body>
+</html>

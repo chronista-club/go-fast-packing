@@ -1,0 +1,105 @@
+{
+  "version": 1,
+  "extra_roots": [],
+  "snapshots": [
+    {
+      "id": "01992a3c-0000-7000-8000-000000000001",
+      "taken_at": "2026-07-01T09:00:00Z",
+      "received_at": "2026-06-30",
+      "confidence": "assumed",
+      "files": [
+        {
+          "path": "01_意匠図/A-01 配置図.pdf",
+          "kind": "pdf",
+          "size": 120000,
+          "mtime_ms": 1751230000000,
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "status": "indexed"
+        },
+        {
+          "path": "見積依頼書.xlsx",
+          "kind": "office",
+          "size": 30000,
+          "mtime_ms": 1751230000000,
+          "status": "listed"
+        }
+      ],
+      "sheets": [
+        {
+          "file": "01_意匠図/A-01 配置図.pdf",
+          "page": 1,
+          "drawing_no": "A-01",
+          "name": "配置図",
+          "discipline": "意匠",
+          "needs_vision": false
+        }
+      ]
+    },
+    {
+      "id": "01992a3c-0000-7000-8000-000000000002",
+      "taken_at": "2026-07-15T10:00:00Z",
+      "received_at": "2026-07-15",
+      "issuer": "○○設計事務所",
+      "label": "7月15日受領図（構造差替）",
+      "confidence": "confirmed",
+      "files": [
+        {
+          "path": "01_意匠図/A-01 配置図.pdf",
+          "kind": "pdf",
+          "size": 120000,
+          "mtime_ms": 1751230000000,
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "status": "indexed"
+        },
+        {
+          "path": "20260715/S-201 基礎伏図.pdf",
+          "kind": "pdf",
+          "size": 340000,
+          "mtime_ms": 1752540000000,
+          "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "status": "indexed"
+        },
+        {
+          "path": "Box/未ダウンロード.pdf",
+          "kind": "pdf",
+          "size": 1,
+          "mtime_ms": 0,
+          "status": "cloud_placeholder"
+        },
+        {
+          "path": "見積依頼書.xlsx",
+          "kind": "office",
+          "size": 30000,
+          "mtime_ms": 1751230000000,
+          "status": "listed"
+        }
+      ],
+      "sheets": [
+        {
+          "file": "01_意匠図/A-01 配置図.pdf",
+          "page": 1,
+          "drawing_no": "A-01",
+          "name": "配置図",
+          "discipline": "意匠",
+          "needs_vision": false
+        },
+        {
+          "file": "20260715/S-201 基礎伏図.pdf",
+          "page": 1,
+          "drawing_no": "S-201",
+          "name": "基礎伏図",
+          "discipline": "構造",
+          "needs_vision": false
+        },
+        {
+          "file": "20260715/S-201 基礎伏図.pdf",
+          "page": 2,
+          "drawing_no": null,
+          "name": null,
+          "discipline": "構造",
+          "needs_vision": true
+        }
+      ]
+    }
+  ]
+}

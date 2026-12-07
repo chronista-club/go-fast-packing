@@ -1,0 +1,117 @@
+[package]
+name = "gfp-app"
+version.workspace = true
+license.workspace = true
+edition = "2024"
+description = "GFP native shell — wry + tao + WebView (apps/desktop/ui/dist baked-in)"
+build = "build.rs"
+
+[[bin]]
+name = "gfp-app"
+path = "src/main.rs"
+
+[lib]
+name = "gfp_app"
+path = "src/lib.rs"
+
+[dependencies]
+# VP / GFP 共有のチャット基盤（公開リポジトリ chronista-club/agent-chat を vendor/agent-chat に submodule で固定、design 11）。
+agent-chat-acp = { path = "../../../vendor/agent-chat/crates/acp" }
+agent-chat-host = { path = "../../../vendor/agent-chat/crates/host" }
+agent-chat-protocol = { path = "../../../vendor/agent-chat/crates/protocol" }
+agent-client-protocol = "5.6.1"
+tokio-util = { version = "0.7", features = ["compat"] }
+tempfile = "3"
+gfp-estimate-core = { path = "../../../crates/estimate/gfp-estimate-core" }
+gfp-case-store = { path = "../../../crates/integrations/gfp-case-store" }
+unison = { workspace = true }
+# L2 背骨: Project は cad-core が SSOT（project.json = serde(cad_core::Project)）。
+# gfp-app は器を持つだけで、ドメイン型は定義しない。
+cad-core = { path = "../../../crates/cad/cad-core" }
+# 図面文書（plan.gfp）の検証結果を GUI へ配る（design 39 単位2）。書くのは gfp-plan、ここは読むだけ。
+cad-plan = { path = "../../../crates/cad/cad-plan" }
+# 平面図を GPU で描く表示域（design 42）。表示リストから図を作り、wgpu で描く。
+cad-render = { path = "../../../crates/cad/cad-render" }
+# ProjectId = cad_core::Project.id（uuid v7）。
+uuid = { workspace = true }
+# R2 資料台帳（docs/PROJECT-SOURCES.md §2.2）: 案件フォルダの PDF を IndexSheets で目次化する。
+# 実行時依存は poppler-utils（pdfinfo / pdftotext）— 無ければ目次は空のまま台帳だけ作る。
+cad-pdf = { path = "../../../crates/formats/cad-pdf" }
+# スナップショットの taken_at（RFC3339）/ received_at（mtime → 日付）。
+chrono = { workspace = true }
+
+# OS ごとの app support dir 解決（docs/PROJECT-LAYOUT.md §3.2）。
+# wry 経由で既に依存グラフに居るが、直接使うので明示宣言する。
+# **data_local_dir() を使うこと** — data_dir() は Windows で Roaming に落ち、
+# マシン固有であるべき値が AD の移動プロファイルで同期されてしまう。
+dirs = "6"
+
+# パスの NFC 正規化（docs/PROJECT-LAYOUT.md §1.8）。APFS / Google Drive は NFD を返し、
+# Agent が tool 入力に書くパスは NFC。policy の starts_with を揃えるために要る。
+unicode-normalization = "0.1"
+
+# Native window (crossplat: macOS/Windows/Linux)
+tao = "0.34"
+
+# メニューバー (macOS: NSApp menu)。Edit の copy/paste/select_all が無いと
+# WKWebView 内のテキスト入力で Cmd+V が OS レベルで届かない（responder chain が
+# 標準 Edit 項目を要求するため）。PredefinedMenuItem は OS 標準セレクタ直結なので
+# アプリ側のイベント処理は不要。
+muda = "0.19"
+
+# 埋込み apps/desktop/ui を表示する WebView
+# transparent: 平面図の GPU の表示域（design 42）で、WebView の下の描画面を穴から見せるために使う。
+# 有効にするのは `GFP_PLAN_RENDER=gpu` で起動したときだけ（`with_transparent`）。
+wry = { version = "0.54", features = ["devtools", "transparent"] }
+
+# Async runtime（ローカル Agent CLI spawn・MCP 通信・OAuth loopback callback で使用）
+# process: D3 Echoes — headless claude を spawn し stdout を stream 読みする
+tokio = { workspace = true, features = ["net", "time", "sync", "io-util", "process", "rt-multi-thread", "macros"] }
+
+# Error handling
+anyhow = { workspace = true }
+
+# Logging
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+
+# ── 外部連携・OS 資格情報・ユーティリティ（Creo Memories OAuth 等） ─────────────
+# HTTP client (token endpoint。workspace 既定 = rustls-tls + json)。Url も re-export。
+reqwest = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+toml = "0.8.2"
+
+# refresh token を OS の資格情報ストアへ (mac=Keychain / win=Credential Manager /
+# linux=Secret Service)。linux backend は zbus (pure-Rust) 既定なので CI で C 依存なし。
+# apple backend だけ非既定なので明示追加 (platform backend は crate 内で cfg gate)。
+keyring = { version = "4", features = ["apple-native-keyring-store"] }
+
+# システムブラウザで /authorize を開く (mac=open / win=start / linux=xdg-open)
+open = "5"
+
+# D4c フォルダ選択 (open_project): OS ネイティブのフォルダ picker。macOS は NSOpenPanel
+# (main thread 必須) なので UserEvent::PickFolder 経由で main event loop から呼ぶ。
+rfd = "0.15"
+
+# authorize URL 組み立て + loopback callback の query parse
+# (loopback listener は tokio net で自前実装。axum を足さず依存を薄く保つ)
+url = "2"
+
+# PKCE S256 (SHA-256 → base64url) + state/verifier 用の CSPRNG 乱数 (getrandom で OS 直叩き)
+sha2 = "0.10"
+base64 = "0.22"
+getrandom = "0.3"
+# iPhone 既定の HEIC / HEIF 手書き図面写真を純 Rust で展開（irot/imir/clap 回転・切り抜き適用）し JPEG へ変換する
+heic-decoder = "0.1"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif", "bmp", "tiff"] }
+
+# WebView の下に GPU の描画面を差し込む（design 42、Mac だけ）。wry / tao / wgpu 経由で既に依存グラフに居る版を使う。
+# 既定の機能は切り、使う型だけを有効にする（既定のままだと、使わない framework の crate が 5 つ lock に増える）。
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSGraphics", "NSResponder", "NSView", "NSWindow", "objc2-quartz-core"] }
+objc2-quartz-core = { version = "0.3", default-features = false, features = ["std", "CALayer", "CAMetalLayer", "objc2-core-foundation"] }
+
+[dev-dependencies]
+# D3 Echoes — host roundtrip 統合テスト (#[ignore]、要 claude CLI) の作業ディレクトリ

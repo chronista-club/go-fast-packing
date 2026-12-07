@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="ja" data-theme="mint-dark" style="color-scheme: dark;">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GFP サンプル結果 — view.gfp.works</title>
+  <link rel="stylesheet" href="./tokens.css" />
+  <script src="./theme-init.js"></script>
+  <style>
+    /* gallery 固有の半透明カード surface */
+    :root {
+      --bg-card: color-mix(in oklch, var(--color-surface-surface) 88%, transparent);
+      --bg-card-hover: color-mix(in oklch, var(--color-surface-bg-emphasis) 92%, transparent);
+      --warn: var(--color-semantic-warning);
+      --pending: var(--color-text-tertiary);
+      --ok: var(--color-brand-primary);
+      --muted: var(--color-text-tertiary);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "Helvetica Neue", "Hiragino Kaku Gothic ProN", "Yu Gothic", sans-serif;
+      color: var(--color-text-primary);
+      background: var(--color-surface-bg-base);
+      background-image:
+        radial-gradient(ellipse 90% 50% at 10% 0%, rgba(78,161,255,0.08), transparent),
+        radial-gradient(ellipse 60% 40% at 90% 30%, rgba(142,240,178,0.06), transparent);
+      min-height: 100vh;
+    }
+    header {
+      padding: 22px 28px 14px;
+      border-bottom: 1px solid rgba(255,255,255,0.06);
+    }
+    header h1 {
+      margin: 0;
+      font-size: 22px;
+      letter-spacing: 0.02em;
+    }
+    header h1 small {
+      font-size: 12px;
+      color: var(--muted);
+      font-weight: 400;
+      margin-left: 8px;
+    }
+    header .sub {
+      font-size: 12px;
+      color: var(--muted);
+      margin-top: 4px;
+    }
+    .nav { margin-top: 10px; font-size: 12px; }
+    .nav a {
+      color: var(--color-semantic-info);
+      text-decoration: none;
+      margin-right: 14px;
+    }
+    .nav a:hover { text-decoration: underline; }
+    main {
+      padding: 24px 28px 40px;
+      max-width: 1400px;
+      margin: 0 auto;
+    }
+    .summary {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 14px;
+      margin-bottom: 28px;
+    }
+    .summary .box {
+      background: var(--bg-card);
+      border: 1px solid rgba(255,255,255,0.06);
+      border-radius: 8px;
+      padding: 14px 16px;
+    }
+    .summary .label {
+      font-size: 11px;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+    .summary .value {
+      font-size: 24px;
+      font-weight: 600;
+      margin-top: 4px;
+    }
+    .summary .unit {
+      font-size: 12px;
+      color: var(--muted);
+      margin-left: 4px;
+    }
+    .gallery {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+      gap: 18px;
+    }
+    .card {
+      background: var(--bg-card);
+      border: 1px solid rgba(255,255,255,0.08);
+      border-radius: 10px;
+      padding: 18px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      transition: all 0.15s ease;
+    }
+    .card:hover {
+      background: var(--bg-card-hover);
+      border-color: rgba(78,161,255,0.3);
+      transform: translateY(-1px);
+    }
+    .card.pending { opacity: 0.6; }
+    .card-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 10px;
+    }
+    .card-head h2 {
+      margin: 0;
+      font-size: 15px;
+      font-weight: 600;
+    }
+    .card-head .category {
+      font-size: 11px;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+    .badge {
+      display: inline-block;
+      padding: 3px 9px;
+      border-radius: 10px;
+      font-size: 10px;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      white-space: nowrap;
+    }
+    .badge.ok { background: rgba(142,240,178,0.18); color: var(--ok); }
+    .badge.warn { background: rgba(240,192,88,0.15); color: var(--warn); }
+    .badge.pending { background: rgba(106,108,114,0.25); color: var(--muted); }
+    .metrics {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px 14px;
+      font-size: 12px;
+      padding: 10px 0;
+      border-top: 1px dashed rgba(255,255,255,0.08);
+      border-bottom: 1px dashed rgba(255,255,255,0.08);
+    }
+    .metrics .k { color: var(--muted); }
+    .metrics .v { font-weight: 600; text-align: right; }
+    .metrics .v.accent { color: var(--color-brand-primary); }
+    .metrics .v.dim { color: var(--muted); }
+    .scale-line { font-size: 11px; color: var(--muted); }
+    .actions {
+      display: flex;
+      gap: 8px;
+      margin-top: 4px;
+      flex-wrap: wrap;
+    }
+    .actions a, .actions span {
+      flex: 1;
+      min-width: 110px;
+      text-align: center;
+      padding: 8px 10px;
+      border-radius: 6px;
+      font-size: 12px;
+      text-decoration: none;
+      color: var(--color-text-primary);
+      background: rgba(255,255,255,0.04);
+      border: 1px solid rgba(255,255,255,0.08);
+    }
+    .actions a:hover {
+      background: rgba(78,161,255,0.18);
+      border-color: var(--color-semantic-info);
+    }
+    .actions a.primary {
+      background: rgba(78,161,255,0.2);
+      border-color: rgba(78,161,255,0.4);
+    }
+    .actions span.disabled {
+      color: var(--muted);
+      cursor: not-allowed;
+    }
+    .notes {
+      font-size: 11px;
+      color: var(--muted);
+      line-height: 1.5;
+    }
+    .error-indicator {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 11px;
+    }
+    .error-indicator.ok::before {
+      content: '●';
+      color: var(--ok);
+    }
+    .error-indicator.warn::before {
+      content: '●';
+      color: var(--warn);
+    }
+    footer {
+      padding: 20px 28px;
+      border-top: 1px solid rgba(255,255,255,0.06);
+      font-size: 11px;
+      color: var(--muted);
+      text-align: center;
+    }
+    footer a { color: var(--muted); }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>GFP サンプル結果 <small>view.gfp.works / LLM 建築家 × 決定論パイプライン</small></h1>
+    <div class="sub">PDF 図面を LLM 建築家 (Claude Opus 4.7) が解釈し、cad-core 数理モデルに落とし込んだ実証結果</div>
+    <nav class="nav">
+      <a href="./index.html">model-viewer (path A / glb)</a>
+      <a href="./interactive.html">interactive (path B+C / Three.js + Wasm)</a>
+      <a href="https://gfp.works">gfp.works</a>
+    </nav>
+  </header>
+
+  <main>
+    <section class="summary">
+      <div class="box">
+        <div class="label">サンプル完走</div>
+        <div class="value">1<span class="unit">/ 1</span></div>
+      </div>
+      <div class="box">
+        <div class="label">LLM 建築家 誤差平均</div>
+        <div class="value">0.0<span class="unit">%</span></div>
+      </div>
+      <div class="box">
+        <div class="label">建築面積 合計</div>
+        <div class="value">74.5<span class="unit">m²</span></div>
+      </div>
+      <div class="box">
+        <div class="label">壁 / 空間 合計</div>
+        <div class="value">18<span class="unit">/ 13</span></div>
+      </div>
+    </section>
+
+    <section class="gallery">
+      <!-- 住宅14 -->
+      <article class="card">
+        <div class="card-head">
+          <div>
+            <h2>コンパクト住宅 (住宅14)</h2>
+            <div class="category">residential · 1F only · 1:50</div>
+          </div>
+          <span class="badge ok">LLM 完走 + Viewer</span>
+        </div>
+        <div class="scale-line">8,190mm × 9,100mm / 住宅基本設計</div>
+        <div class="metrics">
+          <span class="k">期待 floor area</span><span class="v">74.53 m²</span>
+          <span class="k">LLM 結果</span><span class="v accent">74.53 m²</span>
+          <span class="k">誤差</span>
+          <span class="v"><span class="error-indicator ok">0.0%</span></span>
+          <span class="k">壁 / 空間</span><span class="v">18 / 13</span>
+          <span class="k">検出室名</span><span class="v dim">LDK/寝/浴/WC/畳/玄関</span>
+          <span class="k">決定論 Hull</span><span class="v dim">6.1 m² (-91%)</span>
+        </div>
+        <div class="notes">住宅1階平面図。LLM 建築家が 910mm モジュールと寸法テキスト (8,190/9,100) を検出、LDK+畳コーナー+主寝室+浴室+キッチン+SIC 等 13 室を 910mm グリッドに沿って再構成</div>
+        <div class="actions">
+          <a class="primary" href="./index.html?blueprint=residence14">🏗 GFP Blueprint (.gfp)</a>
+          <a href="./index.html?model=residence14">🎲 3D のみ</a>
+          <a href="./samples/residence14.gfp" target="_blank">📄 .gfp source</a>
+          <a href="./interactive.html">🔬 Interactive (B+C)</a>
+          <a href="./models/residence14.json" target="_blank">📦 JSON</a>
+        </div>
+      </article>
+
+    </section>
+  </main>
+
+  <footer>
+    GFP Blueprint v0.1 (GFP Format: KDL) ·
+    <a href="https://github.com/chronista-club/go-fast-packing">GitHub</a> ·
+    <a href="https://gfp.works">gfp.works</a> ·
+    Generated 2026-04-20
+  </footer>
+  <div id="theme-switcher" style="position:fixed;bottom:14px;right:14px;z-index:1000;"></div>
+  <script src="./theme.js"></script>
+  <script>window.__gfpTheme.mount(document.getElementById('theme-switcher'));</script>
+</body>
+</html>

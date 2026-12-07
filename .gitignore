@@ -1,0 +1,58 @@
+# Rust
+/target
+target/
+*.swp
+*.swo
+
+# macOS
+.DS_Store
+**/.DS_Store
+
+# 環境変数 (.env / .env.* は ignore、ただし *.template は track)
+.env
+.env.*
+!.env.*.template
+!**/.env.*.template
+
+# Node.js / SolidJS / Bun
+node_modules/
+dist/
+
+# Python
+__pycache__/
+*.pyc
+
+# ローカルキャッシュ・セッション履歴
+.cache/
+history.txt
+/approval-proposals.json
+/estimate-sessions.json
+/invites.json
+/roles.json
+
+# Agent ローカル設定・worktree
+.claude/settings.local.json
+.claude/scheduled_tasks.lock
+.claude/worktrees/
+.mcp.json
+.vp/
+
+# 実案件・利用者ローカルデータ（機密資産はリポジトリに置かない）
+user_data/
+/data/
+/sample/*
+!/sample/courtyard-house/
+!/sample/fixtures/
+/sample/fixtures/*
+!/sample/fixtures/manifest.toml
+!/sample/fixtures/pdf/
+!/sample/fixtures/gfp-sources/
+!/sample/fixtures/gfp-sessions/
+!/sample/fixtures/rules/
+
+# mise の手元設定（署名 identity 等。個人環境依存なので追跡しない）
+mise.local.toml
+.mise.local.toml
+
+# ブランド派生物
+/output/brand/

@@ -1,0 +1,241 @@
+// Courtyard Studio House — Synthetic Design Specification
+// GFP (go-fast-packing) programmatic layout solver sample (Apache-2.0)
+
+project "courtyard-studio-house" {
+    metadata {
+        location "Sample Low-Rise Residential District"
+        owner-archetype "designer-creator"
+        design-date "2026-04"
+        target-completion "2028"
+    }
+
+    site {
+        area-tsubo 100
+        area-sqm 330.578
+        dimensions w=18.0 d=18.0 unit="m"
+        zoning "type-1-low-residential"
+        bcr 0.5             // 建ぺい率
+        far 1.0             // 容積率
+        height-limit-m 10.0
+        access-side "north"
+        estimated-land-price-jpy-per-tsubo 2000000
+    }
+
+    // 設計プリンシプル — 10 原則
+    principles {
+        principle "program-heterogeneity"           dna="OMA"
+        principle "floor-as-topography"             dna="OMA+Tane"
+        principle "monolithic-mass"                 dna="HdM"
+        principle "material-reductionism"           dna="HdM"
+        principle "void-purity"                     dna="OMA+Wa"
+        principle "embedded-otherness"              dna="hybrid"
+        principle "time-as-finishing"               dna="Wa"
+        principle "asymmetric-context-response"     dna="HdM"
+        principle "roof-as-landscape-extension"     dna="Tane+Kuma"
+        principle "visual-continuity-as-area"       dna="hybrid"
+    }
+
+    // プログラム配置 — GFP のパッキング対象
+    programs {
+        program "genkan" {
+            level-m 0.0
+            area-tsubo 3
+            wing "north"
+            adjacent-to "ldk"
+            material-floor "mortar-tataki"
+            character "transitional"
+        }
+
+        program "ldk" {
+            level-m 0.0
+            level-end-m 0.6     // LDK 内に段差レンジを許容
+            area-tsubo 20
+            wing "north"
+            ceiling-height-m 4.5
+            facing "courtyard"
+            opening "courtyard" type="full-height-glass"
+            material-floor "solid-wood"
+        }
+
+        program "tea-room" {
+            level-m 0.6
+            area-tsubo 4.5
+            wing "north"
+            character "alien-insertion"
+            style "sukiya"
+            entrance "nijiriguchi"
+            material-floor "tatami"
+            isolation "high"
+        }
+
+        program "bathroom" {
+            level-m 0.0
+            area-tsubo 4
+            wing "west"
+            adjacent-to "tsubo-niwa"
+            material-floor "stone-washout"
+            feature "hinoki-bath"
+        }
+
+        program "bedroom-study" {
+            level-m 0.0
+            area-tsubo 12
+            wing "west"
+            character "quiet-zone"
+        }
+
+        program "atelier" {
+            level-m 0.0
+            area-tsubo 12
+            wing "east"
+            connects-to "studio-basement" via="ramp"
+            character "primary-workspace"
+            features "open-to-courtyard" "natural-light-priority"
+        }
+
+        program "annex" {
+            level-m 0.0
+            area-tsubo 6
+            wing "east"
+            type "guest"
+            access "independent"
+        }
+
+        program "studio-basement" {
+            level-m -4.0
+            area-tsubo 30
+            character "monolith-os"
+            material-walls "concrete-black"
+            material-floor "concrete-black"
+            soundproofing "D-65"
+            isolation "floating-slab"
+            access-from "atelier"
+            access-via "ramp"
+            features "spatial-computing" "equipment-room" "live-recording"
+        }
+    }
+
+    // 中庭 — プログラムではなく純粋ボイド
+    courtyard {
+        topology "valley"
+        center-depth-m -2.5
+        opening-sky-percent 100
+        function "none"
+        viewable-from "all-rooms"
+
+        elements {
+            element "maple-momiji" {
+                position "west"
+                age-years 30
+                strategy "mature-transplant"
+            }
+            element "water-basin" {
+                position "east"
+                size-m w=2.0 d=1.2
+                feature "sound-reflector-to-basement"
+            }
+            element "stepping-stones" {
+                pattern "diagonal"
+                count 7
+            }
+            element "moss-and-gravel" {
+                coverage "full"
+                moss-species "sugi-goke"
+            }
+        }
+
+        sky-light-to-basement #true
+    }
+
+    // 断面戦略 — 階層ではなく地形
+    section {
+        topography "rolling"
+        roof {
+            style "gentle-undulating"
+            material "greened"
+            peak-height-m 5.0
+            base-height-m 3.5
+        }
+        floor {
+            strategy "skip-floor-as-terrain"
+            no-stairs #true
+            gradient-only #true
+            levels-m -4.0 -2.5 0.0 0.6
+        }
+    }
+
+    // 素材戦略
+    materials {
+        primary "cedar-formwork-concrete"
+
+        external-skin {
+            face "north" finish="textured-deep-print"  opening="minimal"
+            face "south" finish="ruled-with-eaves"     opening="full"
+            face "east"  finish="washi-layered"        opening="medium"
+            face "west"  finish="polished-smooth"      opening="medium"
+        }
+
+        internal {
+            wall-base "shikkui-plaster"
+            wall-accent "washi"
+            ceiling "structure-exposed-or-shikkui"
+        }
+
+        details {
+            metal "black-iron" "brass"
+            wood "cedar" "hinoki"
+            paper "washi"
+        }
+
+        floor-by-room {
+            mortar-tataki     rooms="genkan"
+            solid-wood        rooms="ldk" "atelier"
+            tatami            rooms="tea-room"
+            stone-washout     rooms="bathroom"
+            black-concrete    rooms="studio-basement"
+        }
+
+        forbidden {
+            material "siding"
+            material "vinyl"
+            material "aluminum-window-frame"
+            material "white-plastic-fixtures"
+            material "decorative-ceiling"
+        }
+    }
+
+    // 視覚軸
+    visual-axes {
+        axis "east-west"   from="west-wing"  to="east-wing"  passes="courtyard"
+        axis "north-south" from="genkan"     to="south-garden" passes="ldk" "courtyard"
+        axis "diagonal"    from="tea-room"   to="atelier"   passes="courtyard" floor=0.6
+    }
+
+    // 設計スタイル参照（架空サンプル値）
+    references {
+        architect-primary "Courtyard Typology Study"
+        architect-alternates "Timber Pavilion" "Earth-Integrated Studio" "Sukiya Minimal"
+        acoustic-design "Room Acoustics Study"
+        influences "programmatic-packing" "topographic-floor" "wa-modern" "monolithic-void"
+    }
+
+    // 概算予算（架空サンプル値）
+    budget currency="JPY" {
+        land 200000000
+        building 180000000
+        design-fee 25000000
+        landscape 15000000
+        misc 10000000
+        total 430000000
+    }
+
+    // GFP テスト観点
+    test-objectives {
+        objective "multi-level-constraint-handling"
+        objective "alien-program-adjacency"
+        objective "void-as-non-program"
+        objective "ramp-based-level-connection"
+        objective "regulatory-compliance-bcr-far-height"
+        objective "visual-axis-preservation"
+    }
+}

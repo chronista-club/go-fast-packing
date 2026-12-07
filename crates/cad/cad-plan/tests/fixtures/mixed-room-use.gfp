@@ -1,0 +1,16 @@
+gfp version=1
+
+// 吹抜を先に置く。床の除外で後続の通常室や壁まで消えないことを確かめる。
+building "混在用途の対照" {
+    floor "1F" level=0 height=2400 {
+        point "A" x=0 y=0
+        point "B" x=2000 y=0
+        point "C" x=2000 y=3000
+        point "D" x=0 y=3000
+        point "E" x=4000 y=0
+        point "F" x=4000 y=3000
+        room "Void" use="void" { corners "A" "B" "C" "D" }
+        room "Living" use="living" { corners "B" "E" "F" "C" }
+        wall "North" from="D" to="F" kind="partition" thickness=120
+    }
+}

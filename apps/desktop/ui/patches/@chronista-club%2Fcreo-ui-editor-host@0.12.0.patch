@@ -1,0 +1,56 @@
+diff --git a/dist/index.js b/dist/index.js
+index 9edf7551829995dca0b8ed3e4e62f4461dc473f4..d1be73689efd84d0593af1b33ba47ca9c63b52a4 100644
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -118,7 +118,6 @@ function te(e, t, n = "@chronista-club/creo-ui-editor-host") {
+ 		id: e,
+ 		initial: t,
+ 		get: () => {
+-			if (typeof localStorage > "u") return i;
+ 			try {
+ 				let e = localStorage.getItem(r);
+ 				return e === null ? i : JSON.parse(e);
+@@ -127,7 +126,7 @@ function te(e, t, n = "@chronista-club/creo-ui-editor-host") {
+ 			}
+ 		},
+ 		set: (e) => {
+-			if (i = e, !(typeof localStorage > "u")) try {
++			i = e; try {
+ 				localStorage.setItem(r, JSON.stringify(e));
+ 			} catch {}
+ 		}
+@@ -1124,7 +1123,7 @@ function dt(e, t) {
+ 	return `${e}:field:${t}`;
+ }
+ function ft(e, t) {
+-	if (t.persistence === "localStorage" && !(typeof localStorage > "u")) try {
++	if (t.persistence === "localStorage") try {
+ 		let n = localStorage.getItem(dt(e, t.id));
+ 		return n === null ? void 0 : JSON.parse(n);
+ 	} catch {
+@@ -1132,7 +1131,7 @@ function ft(e, t) {
+ 	}
+ }
+ function pt(e, t, n) {
+-	if (t.persistence === "localStorage" && !(typeof localStorage > "u")) try {
++	if (t.persistence === "localStorage") try {
+ 		localStorage.setItem(dt(e, t.id), JSON.stringify(n));
+ 	} catch {}
+ }
+@@ -3596,7 +3595,6 @@ function bi(n = {}) {
+ 		};
+ 	});
+ 	let V, H = `${i.namespace}:layer:panel-pos`, [U, te] = a((() => {
+-		if (typeof localStorage > "u") return null;
+ 		try {
+ 			let e = localStorage.getItem(H);
+ 			if (!e) return null;
+@@ -3609,7 +3607,7 @@ function bi(n = {}) {
+ 			return null;
+ 		}
+ 	})()), [W, ne] = a(!1), re = (e) => {
+-		if (!(typeof localStorage > "u")) try {
++		try {
+ 			localStorage.setItem(H, JSON.stringify(e));
+ 		} catch {}
+ 	}, ie = () => {

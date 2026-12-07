@@ -1,0 +1,168 @@
+/*
+ * GFP portal / docs 共通 CSS
+ *
+ * @chronista-club/creo-ui 0.25.0 の tokens.css を前提。<html data-theme="mint-dark"> で
+ * mint-dark (Creo Design System default) を dark 固定として適用し、
+ * ここには layout + typography baseline のみ置く。
+ *
+ * 0.20.0 token 移行 (2026-07-13): size-{base,sm,lg} → size-{m,s,l} /
+ * size-{2xl,3xl} → display-{xs,s} / spacing-{sm,md,lg} → {s,m,l} /
+ * radius-{sm,md} → {s,m} / brand-accent → brand-secondary。
+ * spacing-2xl は廃止 → calc(var(--spacing-xl) * 2)。
+ */
+
+/* ── Reset (minimal) ── */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background-color: var(--color-surface-bg-base);
+  color: var(--color-text-primary);
+  font-family: var(--typography-family-sans);
+  font-size: var(--typography-size-m);
+  line-height: var(--typography-line-height-relaxed);
+  -webkit-font-smoothing: antialiased;
+}
+
+h1, h2, h3, h4 {
+  margin: 0 0 var(--spacing-m) 0;
+  font-weight: var(--typography-weight-semibold);
+  line-height: var(--typography-line-height-tight);
+  color: var(--color-text-primary);
+}
+
+h1 { font-size: var(--typography-display-s); }
+h2 { font-size: var(--typography-display-xs); }
+h3 { font-size: var(--typography-size-xl); }
+h4 { font-size: var(--typography-size-l); }
+
+p {
+  margin: 0 0 var(--spacing-m) 0;
+  color: var(--color-text-secondary);
+}
+
+a {
+  color: var(--color-brand-primary);
+  text-decoration: none;
+  transition: color 120ms ease;
+}
+a:hover { color: var(--color-brand-primary-hover); }
+
+code, pre {
+  font-family: var(--typography-family-mono);
+  font-size: var(--typography-size-s);
+}
+
+code {
+  padding: 2px 6px;
+  background-color: var(--color-surface-bg-subtle);
+  border-radius: var(--radius-s);
+  color: var(--color-brand-primary);
+}
+
+pre {
+  padding: var(--spacing-m);
+  background-color: var(--color-surface-bg-subtle);
+  border-radius: var(--radius-m);
+  overflow-x: auto;
+}
+
+pre code { padding: 0; background: transparent; }
+
+/* ── Layout ── */
+.container {
+  max-width: 880px;
+  margin: 0 auto;
+  padding: calc(var(--spacing-xl) * 2) var(--spacing-l);
+}
+
+.hero {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: calc(var(--spacing-xl) * 2) var(--spacing-l);
+}
+
+.hero__logo {
+  font-size: 56px;
+  font-weight: var(--typography-weight-bold);
+  letter-spacing: -0.04em;
+  background: linear-gradient(135deg, var(--color-brand-primary), var(--color-brand-secondary));
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  margin-bottom: var(--spacing-m);
+}
+
+.hero__tagline {
+  font-size: var(--typography-size-l);
+  color: var(--color-text-secondary);
+  margin-bottom: var(--spacing-xl);
+  max-width: 560px;
+}
+
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-xs);
+  padding: var(--spacing-xs) var(--spacing-m);
+  background-color: var(--color-brand-primary);
+  color: var(--color-text-inverse);
+  border-radius: var(--radius-full);
+  font-size: var(--typography-size-s);
+  font-weight: var(--typography-weight-semibold);
+}
+
+.pill--subtle {
+  background-color: var(--color-surface-bg-emphasis);
+  color: var(--color-text-primary);
+  border: 1px solid var(--color-surface-border);
+}
+
+.button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-s);
+  padding: var(--spacing-s) var(--spacing-xl);
+  background-color: var(--color-brand-primary);
+  color: var(--color-text-inverse);
+  border: none;
+  border-radius: var(--radius-m);
+  font-family: inherit;
+  font-size: var(--typography-size-m);
+  font-weight: var(--typography-weight-semibold);
+  cursor: pointer;
+  transition: background-color 120ms ease;
+  text-decoration: none;
+}
+.button:hover {
+  background-color: var(--color-brand-primary-hover);
+  color: var(--color-text-inverse);
+}
+
+.footer {
+  padding: var(--spacing-xl) var(--spacing-l);
+  text-align: center;
+  color: var(--color-text-tertiary);
+  font-size: var(--typography-size-xs);
+}
+
+/* ── Docs: 使い方の流れ (ordered steps) ── */
+.steps {
+  margin: 0 0 var(--spacing-m) 0;
+  padding-left: 1.5em;
+}
+.steps li {
+  margin-bottom: var(--spacing-s);
+  color: var(--color-text-secondary);
+}
+.steps li strong { color: var(--color-text-primary); }

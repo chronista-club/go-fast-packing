@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 6200 6200" width="620" height="620" font-family="sans-serif">
+<rect width="100%" height="100%" fill="white"/>
+<g data-layer="rooms">
+</g>
+<g data-layer="grid" stroke="#9aa" stroke-width="10" stroke-dasharray="300 150 60 150" fill="none">
+</g>
+<g data-layer="sketch" stroke="#1d6fd1" fill="none">
+</g>
+<g data-layer="walls">
+</g>
+<g data-layer="openings">
+</g>
+<g data-layer="dims" stroke="#333" stroke-width="12" fill="#333" font-size="260">
+<line x1="2600.0" y1="3600.0" x2="2600.5" y2="3600.0"/>
+<circle cx="2600.0" cy="3600.0" r="40"/>
+<circle cx="2600.5" cy="3600.0" r="40"/>
+<text x="2600.3" y="3450.0" text-anchor="middle" stroke="none" transform="rotate(-0.0 2600.3 3450.0)">1</text>
+</g>
+<text x="300.0" y="500.0" font-size="360" fill="#222">斜め&amp;小数&lt;家&gt; 2F  部屋合計 0.00 ㎡</text>
+</svg>

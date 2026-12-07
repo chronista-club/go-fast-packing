@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+#MISE description="UI・4 バイナリを build → 署名済み dist/GFP.app を作成（配置・起動は別）"
+set -euo pipefail
+cd "${MISE_PROJECT_ROOT:?}"
+if command -v uv >/dev/null 2>&1; then
+  exec uv run --no-project --python 3.12 python scripts/release/mac.py bundle "$@"
+else
+  exec python3 scripts/release/mac.py bundle "$@"
+fi

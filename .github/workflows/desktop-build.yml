@@ -1,0 +1,81 @@
+name: Desktop candidates
+# 正式公開とは分離する。両OSを同じcommitからビルドし、検収用artifactへ保存する。
+#
+# **手動実行だけ**（2026-10-21 裁定）: アプリの配布物は手元の PC でビルドする（docs/guide/desktop-release.md）。
+# PR ごとに走らせると GitHub の macOS / Windows runner が課金枠を大きく使う（private repo で macOS 10x・Windows 2x）。
+# クリーンな runner で確かめたいときに使う。組み立ての契約（scripts/release/tests）は通常の CI が毎回見る。
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            target: aarch64-apple-darwin
+          - os: windows-2022
+            target: x86_64-pc-windows-msvc
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - uses: oven-sh/setup-bun@v2.2.0
+        with:
+          bun-version: 1.4.0
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: desktop-${{ matrix.target }}
+      - name: macOS build prerequisites
+        if: runner.os == 'macOS'
+        run: brew install protobuf
+      - name: Windows build prerequisites
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          choco install protoc innosetup -y --no-progress
+          "C:\Program Files (x86)\Inno Setup 6" >> $env:GITHUB_PATH
+      - name: Embedded UI and packaging contract
+        shell: bash
+        run: |
+          bun install --frozen-lockfile --cwd apps/desktop/ui
+          bun run --cwd apps/desktop/ui build
+          python -m unittest discover -s scripts/release/tests
+      - name: Build both executables from the same revision
+        shell: bash
+        run: |
+          rustup target add '${{ matrix.target }}'
+          cargo build --locked --release --target '${{ matrix.target }}' -p gfp-app
+          cargo build --locked --release --target '${{ matrix.target }}' -p gfp-estimate
+          cargo build --locked --release --target '${{ matrix.target }}' -p cad-plan --bin gfp-plan
+          cargo build --locked --release --target '${{ matrix.target }}' -p gfp-law --bin gfp-law
+      - name: Windows installer candidate (not signed)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: python scripts/release/desktop.py --binaries target/${{ matrix.target }}/release --output dist/desktop --target '${{ matrix.target }}'
+      - name: Windows install / backend / uninstall smoke
+        if: runner.os == 'Windows'
+        shell: pwsh
+        # 手元と同じ確認（インストール → WebView2 → 同梱 Poppler で和文 PDF → アンインストール）
+        run: ./scripts/release/smoke_windows.ps1
+      - name: macOS binaries for local signing and notarization
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          mkdir -p dist/desktop
+          tar -czf dist/desktop/GFP-macos-binaries.tar.gz -C target/${{ matrix.target }}/release gfp-app gfp-estimate gfp-plan gfp-law
+          git rev-parse HEAD > dist/desktop/revision.txt
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: gfp-${{ matrix.target }}-${{ github.sha }}
+          path: dist/desktop/
+          if-no-files-found: error
+          retention-days: 14

@@ -1,0 +1,6 @@
+gfp version=1
+building "NaN候補線" {
+ floor "1F" level=0 height=2900 {
+  sketch { line x1=#nan y1=0 x2=100 y2=100 thickness=100; }
+ }
+}

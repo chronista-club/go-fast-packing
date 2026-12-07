@@ -1,0 +1,40 @@
+[package]
+name = "cad-plan"
+version.workspace = true
+license.workspace = true
+edition = "2024"
+description = "建築 CAD の最初の一切れ: 点を共有する KDL 文書 (plan.gfp) の型・検証・描画 (docs/spec/16, docs/design/16)"
+
+[dependencies]
+club-kdl = { workspace = true }
+# コメント・空白を保った値の変更と、省略された属性の追加（club-kdl edit は追加未対応）
+kdl = { workspace = true }
+thiserror = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+# 平面図の png (vision 用)。SVG はこの crate が自前で書く。0.47 は krilla-svg (PDF) と usvg を共有するため
+resvg = "0.47"
+# 清書の PDF (A3、原寸)。SVG の図をそのままベクタと文字 (書体の埋め込み) で頁にする
+krilla = "0.8"
+krilla-svg = "0.8"
+# cad-core への一方向の橋 → 既存の派生 (dxf / glb) で書き出す
+cad-core = { path = "../cad-core" }
+uuid = { workspace = true }
+cad-dxf = { path = "../../formats/cad-dxf" }
+cad-gltf = { path = "../../formats/cad-gltf" }
+# 下図: PDF の線・文字・縮尺・壁候補 (extract_paths / detect_scale / detect_walls) と頁の描画 (pdftoppm)
+cad-pdf = { path = "../../formats/cad-pdf" }
+base64 = "0.22"
+# 内容アドレスの版と、完成した候補の原子的な公開（既存workspace内で使用済み）
+sha2 = "0.10"
+tempfile = "3"
+# stdio MCP (gfp-plan --mcp-stdio)。gfp-estimate と同じ rmcp
+rmcp = { workspace = true }
+tokio = { workspace = true }
+anyhow = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+
+[[bin]]
+name = "gfp-plan"
+path = "src/bin/gfp-plan.rs"

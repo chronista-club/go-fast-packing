@@ -1,0 +1,20 @@
+[package]
+name = "gfp-estimate-core"
+version.workspace = true
+license.workspace = true
+edition = "2024"
+description = "積算のモデル・数量計算・クロスチェック・CSV・保存形式の共通契約"
+
+[dependencies]
+anyhow.workspace = true
+cad-core = { path = "../../cad/cad-core" }
+gfp-case-format = { path = "../../formats/gfp-case-format" }
+serde.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+uuid.workspace = true
+schemars = "1"
+sha2 = "0.10"
+
+[dev-dependencies]
+rstest = "0.26"

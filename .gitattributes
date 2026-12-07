@@ -1,0 +1,13 @@
+# バイナリアセットは CRLF 変換や diff を抑止し、Git LFS なしでそのまま clone・build できるように保つ。
+*.png binary
+*.ico binary
+*.icns binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.pdf binary
+*.dxf binary
+*.glb binary
+*.gltf binary
+*.zip binary

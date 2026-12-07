@@ -1,0 +1,169 @@
+[
+  {
+    "id": "typography.scale",
+    "label": "文字の倍率",
+    "type": "number",
+    "min": 0.8,
+    "max": 1.2
+  },
+  {
+    "id": "typography.size.xs",
+    "label": "文字サイズ xs",
+    "type": "number",
+    "min": 8,
+    "max": 32
+  },
+  {
+    "id": "typography.size.s",
+    "label": "文字サイズ s",
+    "type": "number",
+    "min": 8,
+    "max": 32
+  },
+  {
+    "id": "typography.size.m",
+    "label": "文字サイズ m",
+    "type": "number",
+    "min": 8,
+    "max": 32
+  },
+  {
+    "id": "typography.size.l",
+    "label": "文字サイズ l",
+    "type": "number",
+    "min": 8,
+    "max": 32
+  },
+  {
+    "id": "typography.size.xl",
+    "label": "文字サイズ xl",
+    "type": "number",
+    "min": 8,
+    "max": 32
+  },
+  {
+    "id": "color.brand.hue",
+    "label": "アクセントの色相",
+    "type": "number",
+    "min": 0,
+    "max": 360
+  },
+  {
+    "id": "color.brand.chroma",
+    "label": "アクセントの鮮やかさ",
+    "type": "number",
+    "min": 0,
+    "max": 2
+  },
+  {
+    "id": "color.surface.hue",
+    "label": "背景の色相",
+    "type": "number",
+    "min": 0,
+    "max": 360
+  },
+  {
+    "id": "color.surface.chroma",
+    "label": "背景の鮮やかさ",
+    "type": "number",
+    "min": 0,
+    "max": 3
+  },
+  {
+    "id": "layout.gap.sibling",
+    "label": "項目間の余白",
+    "type": "number",
+    "min": 0,
+    "max": 48
+  },
+  {
+    "id": "color.surface.bg.base",
+    "label": "画面の背景",
+    "type": "color",
+    "cssVar": "--color-surface-bg-base"
+  },
+  {
+    "id": "color.header.background",
+    "label": "ヘッダの背景",
+    "type": "color",
+    "cssVar": "--gfp-header-background"
+  },
+  {
+    "id": "color.sidebar.background",
+    "label": "サイドバーの背景",
+    "type": "color",
+    "cssVar": "--gfp-sidebar-background"
+  },
+  {
+    "id": "color.surface.bg.subtle",
+    "label": "パネルの背景",
+    "type": "color",
+    "cssVar": "--color-surface-bg-subtle"
+  },
+  {
+    "id": "color.surface.bg.emphasis",
+    "label": "強調する背景",
+    "type": "color",
+    "cssVar": "--color-surface-bg-emphasis"
+  },
+  {
+    "id": "color.surface.surface",
+    "label": "カードの背景",
+    "type": "color",
+    "cssVar": "--color-surface-surface"
+  },
+  {
+    "id": "color.surface.border",
+    "label": "境界線",
+    "type": "color",
+    "cssVar": "--color-surface-border"
+  },
+  {
+    "id": "color.surface.border.subtle",
+    "label": "控えめな境界線",
+    "type": "color",
+    "cssVar": "--color-surface-border-subtle"
+  },
+  {
+    "id": "color.surface.scrim",
+    "label": "背景の覆い",
+    "type": "color",
+    "cssVar": "--color-surface-scrim"
+  },
+  {
+    "id": "color.surface.scrim.modal",
+    "label": "ダイアログの覆い",
+    "type": "color",
+    "cssVar": "--color-surface-scrim-modal"
+  },
+  {
+    "id": "color.text.primary",
+    "label": "本文の色",
+    "type": "color",
+    "cssVar": "--color-text-primary"
+  },
+  {
+    "id": "color.text.secondary",
+    "label": "補足の文字色",
+    "type": "color",
+    "cssVar": "--color-text-secondary"
+  },
+  {
+    "id": "color.text.tertiary",
+    "label": "控えめな文字色",
+    "type": "color",
+    "cssVar": "--color-text-tertiary"
+  },
+  {
+    "id": "color.brand.primary",
+    "label": "主アクセント",
+    "type": "color",
+    "cssVar": "--color-brand-primary"
+  },
+  {
+    "id": "color.brand.secondary",
+    "label": "副アクセント",
+    "type": "color",
+    "cssVar": "--color-brand-secondary"
+  }
+]

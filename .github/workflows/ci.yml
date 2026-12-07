@@ -1,0 +1,92 @@
+name: CI
+
+on:
+  push:
+    branches: [nightly, main]
+  pull_request:
+    branches: [nightly, main, 'review/**', 'refactor/**', 'feat/**']
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+jobs:
+  check:
+    name: fmt / clippy / build / test (gfp-estimate + cad-*)
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Install Rust toolchain (rustup direct)
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+          rustup default stable
+          rustc --version
+          cargo --version
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install protoc, Poppler and Japanese fonts
+        run: sudo apt-get update && sudo apt-get install -y protobuf-compiler poppler-utils fonts-noto-cjk
+
+      - name: Format check
+        run: cargo fmt --all -- --check
+
+      - name: Check shared estimate core
+        run: |
+          cargo fmt -p gfp-estimate-core -p gfp-case-format -p gfp-case-store -- --check
+          cargo test -p gfp-estimate-core
+          cargo test -p gfp-case-format -p gfp-case-store
+
+      - name: Test PDF reader and process limits
+        run: cargo test -p cad-pdf --lib
+
+      - name: Test and lint architectural drawing tools
+        run: |
+          cargo test -p cad-plan
+          cargo clippy -p cad-plan --all-targets -- -D warnings
+          cargo test -p cad-render
+          cargo clippy -p cad-render --all-targets -- -D warnings
+          cargo test -p gfp-law
+
+      - name: Build gfp-estimate
+        run: cargo build --release -p gfp-estimate
+
+      - name: Test gfp-estimate
+        run: cargo test -p gfp-estimate
+
+      - name: Test CAD model and derived golden files
+        run: |
+          cargo test -p cad-core
+          cargo test -p gfp-program
+          cargo build -p cad-core -p cad-gltf -p cad-dxf
+          env -u UPDATE_GOLDEN cargo test -p cad-gltf -p cad-dxf --test golden
+
+  web:
+    name: web build (desktop ui + portal + packaging)
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Install bun
+        uses: oven-sh/setup-bun@v2.2.0
+        with:
+          bun-version: 1.4.0
+
+      - name: Test apps/portal (self-contained)
+        run: cd apps/portal && bun install --frozen-lockfile && bun test
+
+      - name: Build apps/desktop/ui (esbuild)
+        run: cd apps/desktop/ui && bun install --frozen-lockfile && bun run build
+
+      - name: Typecheck + test apps/desktop/ui
+        run: cd apps/desktop/ui && bunx tsc --noEmit && bun test
+
+      - name: Test release packaging scripts
+        run: python3 -m unittest discover -s scripts/release/tests

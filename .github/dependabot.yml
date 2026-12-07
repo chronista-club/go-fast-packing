@@ -1,0 +1,46 @@
+# Dependabot — 依存追随
+#
+# 方針: 公開 UI ライブラリ (@chronista-club/*) と GitHub Actions の最新公開版に追随する。
+# ツールチェーン: npm 禁止・bun.lock が SSOT (CLAUDE.md)。Dependabot は GitHub 管理の
+# bun で bun.lock を更新し、CI (ci.yml) の web job がビルド・テストを検証する。
+version: 2
+updates:
+  - package-ecosystem: "bun"
+    directory: "/apps/portal"
+    schedule:
+      interval: "weekly"
+    allow:
+      - dependency-name: "@chronista-club/*"
+    groups:
+      chronista-club:
+        patterns:
+          - "@chronista-club/*"
+    commit-message:
+      prefix: "chore(deps)"
+    labels:
+      - "dependencies"
+
+  - package-ecosystem: "bun"
+    directory: "/apps/desktop/ui"
+    schedule:
+      interval: "weekly"
+    allow:
+      - dependency-name: "@chronista-club/*"
+    groups:
+      chronista-club:
+        patterns:
+          - "@chronista-club/*"
+    commit-message:
+      prefix: "chore(deps)"
+    labels:
+      - "dependencies"
+
+  # --- GitHub Actions 追随 (version + security、低ノイズ) ---
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "chore(ci)"
+    labels:
+      - "dependencies"

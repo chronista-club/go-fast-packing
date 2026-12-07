@@ -1,0 +1,37 @@
+{
+  "name": "gfp-web-bundle",
+  "version": "0.1.0",
+  "description": "GFP gfp-app WebView 専用 Solid + Creo UI bundle (esbuild → single-file dist/index.html)",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "watch": "node scripts/build.mjs --watch"
+  },
+  "dependencies": {
+    "@chronista-club/agent-chat": "file:../../../vendor/agent-chat/packages/chat",
+    "@chronista-club/creo-ui": "^0.32.0",
+    "@chronista-club/creo-ui-editor-host": "0.12.0",
+    "@phosphor-icons/core": "^2.1.1",
+    "@solidjs/web": "^2.0.4",
+    "culori": "^4.0.2",
+    "dompurify": "^3.4.14",
+    "marked": "^18.0.11",
+    "mermaid": "^11.17.2",
+    "solid-js": "^2.0.4",
+    "three": "^0.186.1"
+  },
+  "devDependencies": {
+    "@ampproject/remapping": "^2.3.0",
+    "@solidjs/compiler": "^2.0.3",
+    "@types/bun": "^1.4.0",
+    "@types/culori": "^4.0.1",
+    "@types/three": "^0.186.0",
+    "esbuild": "^0.25.0",
+    "happy-dom": "^21.0.4",
+    "typescript": "^5.5.0"
+  },
+  "patchedDependencies": {
+    "@chronista-club/creo-ui-editor-host@0.12.0": "patches/@chronista-club%2Fcreo-ui-editor-host@0.12.0.patch"
+  }
+}

@@ -1,0 +1,27 @@
+[package]
+name = "gfp-law"
+version.workspace = true
+license.workspace = true
+edition = "2024"
+description = "日本法令コーパス (houritsu) の PageIndex 型階層ツリー探索エンジンと stdio MCP サーバ (docs/spec/45, docs/design/45)"
+
+[lib]
+name = "gfp_law"
+path = "src/lib.rs"
+
+[[bin]]
+name = "gfp-law"
+path = "src/bin/gfp-law.rs"
+
+[dependencies]
+anyhow = { workspace = true }
+rmcp = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+
+[dev-dependencies]
+tempfile = "3"

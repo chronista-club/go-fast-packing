@@ -1,0 +1,16 @@
+{
+  "name": "gfp-logo-generator",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node serve-studio.mjs",
+    "build": "node build-studio.mjs",
+    "test": "bun test *.test.mjs"
+  },
+  "dependencies": {
+    "three": "0.186.1"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  }
+}

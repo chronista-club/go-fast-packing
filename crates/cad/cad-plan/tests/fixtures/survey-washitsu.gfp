@@ -1,0 +1,35 @@
+// 手描きの実測メモ (和室の東・南・西・北の 4 面) を起こした文書。
+// chain は部屋の内側から壁を見て左からの寸法の列。#null は未記入 (全幅との差引で出す)。
+// guess は書いていない値 (仮置き)、note の check=#true は要確認。
+// 北のふすまは高さを書かず、上の帯 (230) の下端まで (差引)。keep=#true はそのまま残す建具。
+// 何の工事か (finish) はメモに無いので書かない。
+gfp version=1
+
+building "和室改修" {
+    floor "1F" level=0 height=2320 {
+        elevation "和室" height=2320 source="1792719270389.jpg" {
+            face "東" width=2950 {
+                chain #null 830 170 990 70
+                opening span=1 height=1820
+                opening "窓" span=4 height=925 sill=1050 guess="sill"
+                note "パテ？" span=2 check=#true
+                line tick=2
+                note "830 と 170 の境の縦線は柱か見切りか？" check=#true
+            }
+            face "南" width=2820 {
+                note "開口の記載なし"
+            }
+            face "西" {
+                chain 495 1175 110 305 215 570 75
+                opening span=2 height=960 sill=650 guess="sill"
+                column "柱" span=4
+                opening span=6 height=960 sill=650 guess="height sill"
+                note "柱の上の「250 / 250」は何の寸法か" check=#true
+            }
+            face "北" width=2820 {
+                band "上部" depth=230
+                opening "ふすま" span=1 kind="ふすま" keep=#true
+            }
+        }
+    }
+}

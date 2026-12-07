@@ -1,0 +1,54 @@
+[package]
+name = "gfp-estimate"
+version.workspace = true
+license.workspace = true
+edition = "2024"
+description = "GFP ローカル積算 MCP サーバ — 手元の案件資料・図面 PDF から積算セッション・数量根拠・確認版・CSV 出力を扱う stdio MCP エンジン。"
+
+[[bin]]
+name = "gfp-estimate"
+path = "src/main.rs"
+
+[dependencies]
+gfp-estimate-core = { path = "../gfp-estimate-core" }
+gfp-case-store = { path = "../../integrations/gfp-case-store" }
+# --mcp-stdio のデータ置き場を OS ごとに解決する（docs/PROJECT-LAYOUT.md §3.2）。
+# data_dir() ではなく data_local_dir() を使うこと（Windows の Roaming 事故を避ける）。
+dirs = "6"
+# PDF ページ領域のレンダリング・表抽出 (RenderRegion / ExtractTable — 図面集リーダー層)
+cad-pdf = { path = "../../formats/cad-pdf" }
+pdf_oxide = "0.3"
+
+# シリアライズ
+serde.workspace = true
+serde_json.workspace = true
+
+# Async
+tokio = { workspace = true, features = ["time", "fs", "process", "sync", "io-std"] }
+
+# エラーハンドリング・ログ
+anyhow.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+# MCP stdio サーバ
+rmcp = { workspace = true }
+
+# ハッシュ・エンコード・正規化
+base64 = "0.22"
+sha2 = "0.10"
+hex = "0.4"
+unicode-normalization = "0.1"
+
+# ユーティリティ
+uuid.workspace = true
+chrono.workspace = true
+tempfile = "3"
+
+[target.'cfg(unix)'.dependencies]
+# 参照 PDF の各パス要素を案件ディレクトリの fd から辿り、symlink を追わずに開く。
+rustix = { version = "1", features = ["fs"] }
+
+[dev-dependencies]
+rstest = "0.26"

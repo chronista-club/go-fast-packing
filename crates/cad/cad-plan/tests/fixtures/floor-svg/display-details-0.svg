@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12601 10768" width="1260" height="1077" font-family="sans-serif">
+<rect width="100%" height="100%" fill="white"/>
+<g data-layer="rooms">
+<polygon data-kind="room" data-name="小さな部屋の長い名前&amp;&lt;文字&gt;" points="4900.2,7218.7 6235.0,5167.8 4499.6,5147.7" fill="#f6f3e8" stroke="none"/>
+<text x="5211.6" y="5823.1" font-size="120" text-anchor="middle" fill="#222">小さな部屋の長い名前&amp;&lt;文字&gt;</text>
+<text x="5211.6" y="6125.5" font-size="240" text-anchor="middle" fill="#555">1.79 ㎡</text>
+</g>
+<g data-layer="grid" stroke="#9aa" stroke-width="10" stroke-dasharray="300 150 60 150" fill="none">
+</g>
+<g data-layer="sketch" stroke="#1d6fd1" fill="none">
+<polygon points="2562.9,8119.1 9963.4,2550.7 10037.7,2649.3 2637.1,8217.8" fill="#1d6fd1" fill-opacity="0.12" stroke="none"/>
+<line data-kind="sketch" x1="2600.0" y1="8168.5" x2="10000.6" y2="2600.0" stroke-width="14"/>
+</g>
+<g data-layer="walls">
+<polygon data-kind="wall" data-name="斜め&amp;壁" points="4848.5,7185.0 6183.3,5134.1 6286.7,5201.4 4951.9,7252.3" fill="#8a8a8a"/>
+<polygon data-kind="wall" data-name="戻る壁" points="4514.3,5074.1 4614.3,5094.2 4584.8,5241.3 4484.8,5221.2" fill="#3a3a3a"/>
+</g>
+<g data-layer="openings">
+<polygon data-kind="door" data-name="開き戸" data-opening="swing" points="5028.7,6904.3 5210.6,6624.9 5317.4,6694.5 5135.6,6973.8" fill="white"/>
+<line x1="5082.2" y1="6939.1" x2="4802.8" y2="6757.2" stroke="#222" stroke-width="25"/>
+<path d="M 4802.8 6757.2 A 333.3 333.3 0 0 1 5264.0 6659.7" fill="none" stroke="#222" stroke-width="12"/>
+<polygon data-kind="door" data-name="引き戸" data-opening="sliding" points="5574.2,6066.2 5756.1,5786.8 5862.9,5856.3 5681.1,6135.7" fill="white"/>
+<line x1="5610.4" y1="6089.7" x2="5701.3" y2="5950.0" stroke="#222" stroke-width="25"/>
+<line x1="5735.8" y1="5972.5" x2="5826.7" y2="5832.8" stroke="#222" stroke-width="25"/>
+<polygon data-kind="window" data-name="窓" points="5910.4,5549.7 6074.5,5297.6 6181.3,5367.1 6017.2,5619.2" fill="white"/>
+<line x1="5981.1" y1="5595.7" x2="6145.1" y2="5343.6" stroke="#222" stroke-width="18"/>
+<line x1="5946.6" y1="5573.2" x2="6110.6" y2="5321.1" stroke="#222" stroke-width="18"/>
+</g>
+<g data-layer="dims" stroke="#333" stroke-width="12" fill="#333" font-size="260">
+<line x1="7072.8" y1="5713.0" x2="5737.9" y2="7763.9"/>
+<line x1="6235.0" y1="5167.8" x2="7072.8" y2="5713.0" stroke-dasharray="none" stroke-width="6"/>
+<line x1="4900.2" y1="7218.7" x2="5737.9" y2="7763.9" stroke-dasharray="none" stroke-width="6"/>
+<circle cx="7072.8" cy="5713.0" r="40"/>
+<circle cx="5737.9" cy="7763.9" r="40"/>
+<text x="6531.1" y="6820.3" text-anchor="middle" stroke="none" transform="rotate(-56.9 6531.1 6820.3)">2447</text>
+<line x1="4324.5" y1="6018.8" x2="4424.5" y2="6038.9"/>
+<line x1="4499.6" y1="5147.7" x2="4324.5" y2="6018.8" stroke-dasharray="none" stroke-width="6"/>
+<line x1="4599.6" y1="5167.8" x2="4424.5" y2="6038.9" stroke-dasharray="none" stroke-width="6"/>
+<circle cx="4324.5" cy="6018.8" r="40"/>
+<circle cx="4424.5" cy="6038.9" r="40"/>
+<text x="4404.0" y="5881.8" text-anchor="middle" stroke="none" transform="rotate(11.4 4404.0 5881.8)">102</text>
+</g>
+<text x="300.0" y="500.0" font-size="360" fill="#222">斜め&amp;小数&lt;家&gt; 1F  部屋合計 1.79 ㎡</text>
+</svg>

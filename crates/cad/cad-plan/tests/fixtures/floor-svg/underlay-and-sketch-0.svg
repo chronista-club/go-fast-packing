@@ -1,0 +1,102 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 14880 13481" width="1488" height="1348" font-family="sans-serif">
+<rect width="100%" height="100%" fill="white"/>
+<g data-layer="rooms">
+<polygon data-kind="room" data-name="LDK" points="5000.4,9880.0 8640.4,9880.0 8640.4,5330.0 5000.4,5330.0" fill="#f6f3e8" stroke="none"/>
+<text x="6820.4" y="7543.8" font-size="340" text-anchor="middle" fill="#222">LDK</text>
+<text x="6820.4" y="7885.8" font-size="240" text-anchor="middle" fill="#555">16.56 ㎡</text>
+<polygon data-kind="room" data-name="和室" points="8640.4,9880.0 12280.4,9880.0 12280.4,5330.0 8640.4,5330.0" fill="#f6f3e8" stroke="none"/>
+<text x="10460.4" y="7543.8" font-size="340" text-anchor="middle" fill="#222">和室</text>
+<text x="10460.4" y="7885.8" font-size="240" text-anchor="middle" fill="#555">16.56 ㎡</text>
+<polygon data-kind="room" data-name="水回り" points="5000.4,5330.0 12280.4,5330.0 12280.4,2600.0 5000.4,2600.0" fill="#f6f3e8" stroke="none"/>
+<text x="8640.4" y="3903.8" font-size="340" text-anchor="middle" fill="#222">水回り</text>
+<text x="8640.4" y="4245.8" font-size="240" text-anchor="middle" fill="#555">19.87 ㎡</text>
+</g>
+<image data-layer="underlay" x="3985.4" y="8323.3" width="2035.1" height="1042.9" opacity="0.5" preserveAspectRatio="none" href="data:image/png;base64,iVBORw0KGgo="/>
+<g data-layer="grid" stroke="#9aa" stroke-width="10" stroke-dasharray="300 150 60 150" fill="none">
+<line x1="5000.4" y1="1300.0" x2="5000.4" y2="11580.6"/>
+<circle cx="5000.4" cy="950.0" r="320" fill="white" stroke="#777" stroke-width="12" stroke-dasharray="none"/>
+<text x="5000.4" y="1055.0" font-size="300" text-anchor="middle" fill="#333" stroke="none">X1</text>
+<line x1="6820.4" y1="1300.0" x2="6820.4" y2="11580.6"/>
+<circle cx="6820.4" cy="950.0" r="320" fill="white" stroke="#777" stroke-width="12" stroke-dasharray="none"/>
+<text x="6820.4" y="1055.0" font-size="300" text-anchor="middle" fill="#333" stroke="none">X2</text>
+<line x1="8640.4" y1="1300.0" x2="8640.4" y2="11580.6"/>
+<circle cx="8640.4" cy="950.0" r="320" fill="white" stroke="#777" stroke-width="12" stroke-dasharray="none"/>
+<text x="8640.4" y="1055.0" font-size="300" text-anchor="middle" fill="#333" stroke="none">X3</text>
+<line x1="10460.4" y1="1300.0" x2="10460.4" y2="11580.6"/>
+<circle cx="10460.4" cy="950.0" r="320" fill="white" stroke="#777" stroke-width="12" stroke-dasharray="none"/>
+<text x="10460.4" y="1055.0" font-size="300" text-anchor="middle" fill="#333" stroke="none">X4</text>
+<line x1="12280.4" y1="1300.0" x2="12280.4" y2="11580.6"/>
+<circle cx="12280.4" cy="950.0" r="320" fill="white" stroke="#777" stroke-width="12" stroke-dasharray="none"/>
+<text x="12280.4" y="1055.0" font-size="300" text-anchor="middle" fill="#333" stroke="none">X5</text>
+<line x1="1300.0" y1="9880.0" x2="12980.4" y2="9880.0"/>
+<circle cx="950.0" cy="9880.0" r="320" fill="white" stroke="#777" stroke-width="12" stroke-dasharray="none"/>
+<text x="950.0" y="9985.0" font-size="300" text-anchor="middle" fill="#333" stroke="none">Y1</text>
+<line x1="1300.0" y1="7150.0" x2="12980.4" y2="7150.0"/>
+<circle cx="950.0" cy="7150.0" r="320" fill="white" stroke="#777" stroke-width="12" stroke-dasharray="none"/>
+<text x="950.0" y="7255.0" font-size="300" text-anchor="middle" fill="#333" stroke="none">Y2</text>
+<line x1="1300.0" y1="5330.0" x2="12980.4" y2="5330.0"/>
+<circle cx="950.0" cy="5330.0" r="320" fill="white" stroke="#777" stroke-width="12" stroke-dasharray="none"/>
+<text x="950.0" y="5435.0" font-size="300" text-anchor="middle" fill="#333" stroke="none">Y3</text>
+<line x1="1300.0" y1="2600.0" x2="12980.4" y2="2600.0"/>
+<circle cx="950.0" cy="2600.0" r="320" fill="white" stroke="#777" stroke-width="12" stroke-dasharray="none"/>
+<text x="950.0" y="2705.0" font-size="300" text-anchor="middle" fill="#333" stroke="none">Y4</text>
+</g>
+<g data-layer="sketch" stroke="#1d6fd1" fill="none">
+<polygon points="2562.9,10831.2 9963.4,5262.8 10037.7,5361.4 2637.1,10929.9" fill="#1d6fd1" fill-opacity="0.12" stroke="none"/>
+<line data-kind="sketch" x1="2600.0" y1="10880.6" x2="10000.6" y2="5312.1" stroke-width="14"/>
+<line data-kind="sketch" x1="5000.4" y1="9880.0" x2="5000.4" y2="9880.0" stroke-width="14"/>
+</g>
+<g data-layer="walls">
+<polygon data-kind="wall" data-name="EW-S" points="5000.4,9805.0 12280.4,9805.0 12280.4,9955.0 5000.4,9955.0" fill="#3a3a3a"/>
+<polygon data-kind="wall" data-name="EW-E" points="12205.4,9880.0 12205.4,2600.0 12355.4,2600.0 12355.4,9880.0" fill="#3a3a3a"/>
+<polygon data-kind="wall" data-name="EW-N" points="12280.4,2675.0 5000.4,2675.0 5000.4,2525.0 12280.4,2525.0" fill="#3a3a3a"/>
+<polygon data-kind="wall" data-name="EW-W" points="5075.4,2600.0 5075.4,9880.0 4925.4,9880.0 4925.4,2600.0" fill="#3a3a3a"/>
+<polygon data-kind="wall" data-name="W1" points="8580.4,9880.0 8580.4,5330.0 8700.4,5330.0 8700.4,9880.0" fill="#8a8a8a"/>
+<polygon data-kind="wall" data-name="W2" points="5000.4,5270.0 12280.4,5270.0 12280.4,5390.0 5000.4,5390.0" fill="#8a8a8a"/>
+</g>
+<g data-layer="openings">
+<polygon data-kind="door" data-name="D1" data-opening="sliding" points="8578.4,8905.0 8578.4,8125.0 8702.4,8125.0 8702.4,8905.0" fill="white"/>
+<line x1="8620.4" y1="8905.0" x2="8620.4" y2="8515.0" stroke="#222" stroke-width="25"/>
+<line x1="8660.4" y1="8515.0" x2="8660.4" y2="8125.0" stroke="#222" stroke-width="25"/>
+<polygon data-kind="window" data-name="AW1" points="5995.4,9803.0 7645.4,9803.0 7645.4,9957.0 5995.4,9957.0" fill="white"/>
+<line x1="5995.4" y1="9905.0" x2="7645.4" y2="9905.0" stroke="#222" stroke-width="18"/>
+<line x1="5995.4" y1="9855.0" x2="7645.4" y2="9855.0" stroke="#222" stroke-width="18"/>
+</g>
+<g data-layer="dims" stroke="#333" stroke-width="12" fill="#333" font-size="260">
+<line x1="5000.4" y1="12580.6" x2="6820.4" y2="12580.6"/>
+<circle cx="5000.4" cy="12580.6" r="40"/>
+<circle cx="6820.4" cy="12580.6" r="40"/>
+<text x="5910.4" y="12430.6" text-anchor="middle" stroke="none" transform="rotate(-0.0 5910.4 12430.6)">1820</text>
+<line x1="6820.4" y1="12580.6" x2="8640.4" y2="12580.6"/>
+<circle cx="6820.4" cy="12580.6" r="40"/>
+<circle cx="8640.4" cy="12580.6" r="40"/>
+<text x="7730.4" y="12430.6" text-anchor="middle" stroke="none" transform="rotate(-0.0 7730.4 12430.6)">1820</text>
+<line x1="8640.4" y1="12580.6" x2="10460.4" y2="12580.6"/>
+<circle cx="8640.4" cy="12580.6" r="40"/>
+<circle cx="10460.4" cy="12580.6" r="40"/>
+<text x="9550.4" y="12430.6" text-anchor="middle" stroke="none" transform="rotate(-0.0 9550.4 12430.6)">1820</text>
+<line x1="10460.4" y1="12580.6" x2="12280.4" y2="12580.6"/>
+<circle cx="10460.4" cy="12580.6" r="40"/>
+<circle cx="12280.4" cy="12580.6" r="40"/>
+<text x="11370.4" y="12430.6" text-anchor="middle" stroke="none" transform="rotate(-0.0 11370.4 12430.6)">1820</text>
+<line x1="13980.4" y1="9880.0" x2="13980.4" y2="7150.0"/>
+<circle cx="13980.4" cy="9880.0" r="40"/>
+<circle cx="13980.4" cy="7150.0" r="40"/>
+<text x="13830.4" y="8515.0" text-anchor="middle" stroke="none" transform="rotate(-90.0 13830.4 8515.0)">2730</text>
+<line x1="13980.4" y1="7150.0" x2="13980.4" y2="5330.0"/>
+<circle cx="13980.4" cy="7150.0" r="40"/>
+<circle cx="13980.4" cy="5330.0" r="40"/>
+<text x="13830.4" y="6240.0" text-anchor="middle" stroke="none" transform="rotate(-90.0 13830.4 6240.0)">1820</text>
+<line x1="13980.4" y1="5330.0" x2="13980.4" y2="2600.0"/>
+<circle cx="13980.4" cy="5330.0" r="40"/>
+<circle cx="13980.4" cy="2600.0" r="40"/>
+<text x="13830.4" y="3965.0" text-anchor="middle" stroke="none" transform="rotate(-90.0 13830.4 3965.0)">2730</text>
+<line x1="5000.4" y1="11080.0" x2="12280.4" y2="11080.0"/>
+<line x1="5000.4" y1="9880.0" x2="5000.4" y2="11080.0" stroke-dasharray="none" stroke-width="6"/>
+<line x1="12280.4" y1="9880.0" x2="12280.4" y2="11080.0" stroke-dasharray="none" stroke-width="6"/>
+<circle cx="5000.4" cy="11080.0" r="40"/>
+<circle cx="12280.4" cy="11080.0" r="40"/>
+<text x="8640.4" y="10930.0" text-anchor="middle" stroke="none" transform="rotate(-0.0 8640.4 10930.0)">7280</text>
+</g>
+<text x="300.0" y="500.0" font-size="360" fill="#222">青葉邸 1F  部屋合計 53.00 ㎡</text>
+</svg>

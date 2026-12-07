@@ -1,0 +1,20 @@
+# gfp-cad 合成テストフィクスチャ マニフェスト
+#
+# リポジトリには実案件データを一切含めず、合成サンプルのみを収録する。
+# 利用者が手元の図面を検証する場合は gitignore 対象ディレクトリ（sample/fixtures/residential/ 等）に配置できる。
+
+schema_version = "1.0"
+
+[[samples]]
+id = "sample-drawing-ja"
+category = "synthetic"
+title = "A-01 1階平面図（合成テスト用サンプル）"
+primary_pdf = "pdf/sample-drawing-ja.pdf"
+scale = "1:100"
+notes = "日本語文字抽出・表抽出・領域レンダリング検証用の合成 PDF。"
+
+[samples.expected]
+floor_area_sqm = 120.5
+
+[samples.compliance_layers]
+national = ["building-code", "bim-review"]

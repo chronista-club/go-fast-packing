@@ -1,0 +1,38 @@
+gfp version=1
+
+building "青葉邸" use="専用住宅" structure="wood" {
+    grid {
+        x "X1" 0
+        x "X2" 1820
+        x "X3" 3640
+        x "X4" 5460
+        x "X5" 7280
+        y "Y1" 0
+        y "Y2" 2730
+        y "Y3" 4550
+        y "Y4" 7280
+    }
+    floor "1F" level=0 height=2900 {
+        // 通り芯に乗らない点だけ名前を付ける
+        point "P1" x=4550 y=2730
+
+        wall "EW-S" from="X1/Y1" to="X5/Y1" kind="exterior"  thickness=150
+        wall "EW-E" from="X5/Y1" to="X5/Y4" kind="exterior"  thickness=150
+        wall "EW-N" from="X5/Y4" to="X1/Y4" kind="exterior"  thickness=150
+        wall "EW-W" from="X1/Y4" to="X1/Y1" kind="exterior"  thickness=150
+        wall "W1"   from="X3/Y1" to="X3/Y3" kind="partition" thickness=120
+        wall "W2"   from="X1/Y3" to="X5/Y3" kind="partition" thickness=120
+
+        // at = 壁の from からの距離 (開口の中心、mm)
+        door   "D1"  wall="W1"   at=1365 width=780  height=2000 kind="sliding"
+        window "AW1" wall="EW-S" at=1820 width=1650 height=2000 sill=0 kind="sliding"
+
+        // corners は芯の点。面積は芯面積 = 床面積の内訳
+        room "LDK"   use="living"   { corners "X1/Y1" "X3/Y1" "X3/Y3" "X1/Y3" }
+        room "和室"  use="bedroom"  { corners "X3/Y1" "X5/Y1" "X5/Y3" "X3/Y3" }
+        room "水回り" use="washroom" { corners "X1/Y3" "X5/Y3" "X5/Y4" "X1/Y4" }
+
+        // 通り芯のスパン寸法は描画が自動で付ける。任意の寸法だけ書く
+        dim from="X1/Y1" to="X5/Y1" offset=-1200
+    }
+}
