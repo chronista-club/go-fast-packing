@@ -3,7 +3,6 @@ use gfp_estimate_core::estimate;
 mod estimate_session;
 mod extract;
 mod file_boundary;
-mod json_file;
 mod pdf_jobs;
 mod pdf_worker;
 

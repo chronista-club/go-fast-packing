@@ -1,4 +1,5 @@
 """Mac への Poppler 同梱の契約（design 13）。otool / install_name_tool は runner 境界で置換する。"""
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -182,6 +183,61 @@ class StageTests(unittest.TestCase):
             self.assertIsNone(module.default_prefix([root / 'none']))
             prefix = fake_prefix(root)
             self.assertEqual(module.default_prefix([root / 'none', prefix]), prefix)
+
+    def test_stage_collects_spdx_named_licenses_and_mpl_sbom_notice_while_failing_closed_on_gpl(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            prefix = fake_prefix(root)
+            glib = root / 'Cellar/glib/2.90.2'
+            nss = root / 'Cellar/nss/3.134'
+            (glib / 'lib').mkdir(parents=True)
+            (glib / 'lib/libglib-2.0.0.dylib').write_bytes(b'glib')
+            (glib / 'LGPL-2.1-or-later.txt').write_text('GNU LESSER GENERAL PUBLIC LICENSE')
+            (nss / 'lib').mkdir(parents=True)
+            (nss / 'lib/libnss3.dylib').write_bytes(b'nss')
+            (nss / 'sbom.spdx.json').write_text(json.dumps({
+                'packages': [
+                    {
+                        'SPDXID': 'SPDXRef-Archive-nss-src',
+                        'name': 'nss',
+                        'versionInfo': '3.134',
+                        'licenseConcluded': 'MPL-2.0',
+                        'downloadLocation': 'https://ftp.mozilla.org/pub/security/nss/releases/NSS_3_134_RTM/src/nss-3.134.tar.gz',
+                    },
+                ],
+            }), encoding='utf-8')
+            (root / 'opt/glib').symlink_to(glib, target_is_directory=True)
+            (root / 'opt/nss').symlink_to(nss, target_is_directory=True)
+
+            runner = FakeRunner(root)
+            glib_lib = f'{root}/opt/glib/lib/libglib-2.0.0.dylib'
+            nss_lib = f'{root}/opt/nss/lib/libnss3.dylib'
+            runner.deps['libpoppler.165.0.0.dylib'].extend([glib_lib, nss_lib])
+            runner.deps['libglib-2.0.0.dylib'] = [glib_lib, '/usr/lib/libSystem.B.dylib']
+            runner.deps['libnss3.dylib'] = [nss_lib, '/usr/lib/libSystem.B.dylib']
+
+            dest = root / 'out/poppler'
+            module.stage_poppler_mac(prefix, dest, runner)
+            self.assertEqual(
+                (dest / 'licenses/glib-2.90.2/LGPL-2.1-or-later.txt').read_text(encoding='utf-8'),
+                'GNU LESSER GENERAL PUBLIC LICENSE',
+            )
+            nss_notice = (dest / 'licenses/nss-3.134/MPL-2.0-NOTICE.txt').read_text(encoding='utf-8')
+            self.assertIn('MPL-2.0', nss_notice)
+            self.assertIn('https://mozilla.org/MPL/2.0/', nss_notice)
+            self.assertIn('NSS_3_134_RTM/src/nss-3.134.tar.gz', nss_notice)
+
+            # GPL 等で本文同梱が必須な keg にライセンス本文が無い場合は SBOM があっても拒否する
+            (nss / 'sbom.spdx.json').write_text(json.dumps({
+                'packages': [{
+                    'SPDXID': 'SPDXRef-Archive-nss-src',
+                    'name': 'nss',
+                    'licenseConcluded': 'GPL-2.0-or-later',
+                    'downloadLocation': 'https://example.com/src.tar.gz',
+                }],
+            }), encoding='utf-8')
+            with self.assertRaises(FileNotFoundError):
+                module.stage_poppler_mac(prefix, root / 'out/poppler-fail', runner)
 
 
 if __name__ == '__main__':

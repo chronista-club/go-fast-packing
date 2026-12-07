@@ -96,6 +96,7 @@ pub struct DeliveryLedger {
 
 impl DeliveryLedger {
     /// path の親ディレクトリを作って台帳ハンドルを返す（ファイルは初回 record で生成）。
+    #[cfg(test)]
     pub async fn open(path: PathBuf) -> anyhow::Result<Self> {
         Self::open_scoped(path, None).await
     }
