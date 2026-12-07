@@ -127,6 +127,7 @@ cargo clippy -p cad-render --all-targets -- -D warnings
 cargo test -p gfp-law
 cargo build --release -p gfp-estimate
 cargo test -p gfp-estimate
+cargo clippy -p gfp-estimate --all-targets -- -D warnings
 cargo test -p cad-core
 cargo test -p gfp-program
 cargo build -p cad-core -p cad-gltf -p cad-dxf
