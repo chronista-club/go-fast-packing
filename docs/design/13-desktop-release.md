@@ -87,7 +87,7 @@ Macは既存の手元Developer ID証明書を用い、秘密鍵のCI移送を必
     `Contents/Resources/poppler/{bin,lib}` に写し、`install_name_tool` で参照先を bundle の中へ書き換える
     （実行ファイルは `@executable_path/../lib/`、dylib は `@loader_path/` と自分の id）。`sign_mac` が dylib → 実行ファイル →
     自前の3本 → bundle の順に Developer ID + hardened runtime で署名する（同じ Team ID なので library validation に通る）。
-    配る keg ごとの LICENSE / COPYING を `licenses/<formula>-<版>/` に写し、`THIRD-PARTY-NOTICES.txt` と `components.json`
+    配る keg ごとの LICENSE / COPYING（REUSE/SPDX 形式の `LGPL-*.txt` 等および `LICENSES/` 配下を含む。単体 LICENSE ファイルを持たない `MPL-2.0` keg である `nss` / `nspr` は Homebrew `sbom.spdx.json` の上流ソース URL と MPL-2.0 URL から通知文書を生成し、それ以外の本文欠落は fail-closed で拒否）を `licenses/<formula>-<版>/` に写し、`THIRD-PARTY-NOTICES.txt` と `components.json`
     （manifest の `poppler` に入る）を書く。前提は `brew install poppler`（`--poppler-prefix` / `GFP_POPPLER_PREFIX` で場所、
     `--no-poppler` で同梱なし）。
   - Macの fontconfig: Homebrew の fontconfig は既定の設定を `/opt/homebrew/etc/fonts` に探す。同梱一式には macOS のフォントの

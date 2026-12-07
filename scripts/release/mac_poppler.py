@@ -25,7 +25,14 @@ import subprocess
 POPPLER_TOOLS = ('pdfinfo', 'pdftotext', 'pdftoppm')
 # OS が持つライブラリ（同梱しない・参照を書き換えない）
 SYSTEM_PREFIXES = ('/usr/lib/', '/System/')
-LICENSE_GLOBS = ('LICENSE*', 'LICENCE*', 'COPYING*', 'COPYRIGHT*')
+LICENSE_GLOBS = (
+    'LICENSE*', 'LICENCE*', 'COPYING*', 'COPYRIGHT*',
+    'LGPL-*', 'GPL-*', 'AGPL-*', 'MPL-*', 'Apache-*', 'BSD-*',
+)
+# 上流 tarball に単体 LICENSE ファイルが無く、URL 通知で再頒布要件（例: MPL-2.0 §3.2）を満たすライセンスのみ許可
+SBOM_NOTICE_LICENSES = {
+    'MPL-2.0': 'https://mozilla.org/MPL/2.0/',
+}
 HOMEBREW_PREFIXES = (Path('/opt/homebrew/opt/poppler'), Path('/usr/local/opt/poppler'))
 CELLAR_RE = re.compile(r'/Cellar/([^/]+)/([^/]+)/')
 # 同梱 Poppler 用の fontconfig の設定。埋め込まれていないフォントの代わりを macOS のフォントから探す
@@ -134,6 +141,52 @@ def keg_root(path):
     return Path(str(path)[:m.end()]) if m else None
 
 
+def keg_license_entries(formula, version, root):
+    """keg から同梱すべきライセンスの [(相対ファイル名, Path | str)] を返す。見つからなければ空リスト。"""
+    entries = {}
+    for g in LICENSE_GLOBS:
+        for p in root.glob(g):
+            if p.is_file():
+                entries[p.name] = p
+    reuse_dir = root / 'LICENSES'
+    if reuse_dir.is_dir():
+        for p in sorted(reuse_dir.iterdir()):
+            if p.is_file() and p.name not in entries:
+                entries[p.name] = p
+    if entries:
+        return [(name, entries[name]) for name in sorted(entries)]
+
+    sbom_path = root / 'sbom.spdx.json'
+    if not sbom_path.is_file():
+        return []
+    try:
+        sbom = json.loads(sbom_path.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return []
+    archive = next(
+        (
+            pkg for pkg in sbom.get('packages', [])
+            if pkg.get('name') == formula and str(pkg.get('SPDXID', '')).startswith('SPDXRef-Archive-')
+        ),
+        None,
+    )
+    if not archive:
+        return []
+    lic = archive.get('licenseConcluded')
+    src = str(archive.get('downloadLocation', ''))
+    lic_url = SBOM_NOTICE_LICENSES.get(lic)
+    if not lic_url or not src.startswith(('https://', 'http://', 'ftp://')):
+        return []
+    notice = (
+        f'{formula} {version}\n'
+        f'License: {lic} ({lic_url})\n'
+        f'Source Code Form: {src}\n\n'
+        f'This component is distributed in Executable Form under the terms of {lic}.\n'
+        f'You may obtain a copy of the Source Code Form and the License at the URLs above.\n'
+    )
+    return [(f'{lic}-NOTICE.txt', notice)]
+
+
 def mach_o_files(dest):
     """署名する並び: dylib（lib/）→ 実行ファイル（bin/）。"""
     dest = Path(dest)
@@ -187,14 +240,19 @@ def stage_poppler_mac(prefix, dest, runner=subprocess.run):
             kegs[keg] = keg_root(path.resolve())
     components = []
     for (formula, version), root in sorted(kegs.items()):
-        files = sorted({p.name for g in LICENSE_GLOBS for p in root.glob(g) if p.is_file()})
-        if not files:
+        entries = keg_license_entries(formula, version, root)
+        if not entries:
             shutil.rmtree(dest, ignore_errors=True)
             raise FileNotFoundError(f'Homebrew keg にライセンス文書が見つかりません: {formula} {version} ({root})')
-        for f in files:
-            target = dest / 'licenses' / f'{formula}-{version}' / f
+        files = []
+        for name, source in entries:
+            target = dest / 'licenses' / f'{formula}-{version}' / name
             target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(root / f, target)
+            if isinstance(source, Path):
+                shutil.copy2(source, target)
+            else:
+                target.write_text(source, encoding='utf-8')
+            files.append(name)
         components.append(dict(name=formula, version=version, licenses=files))
     poppler_version = next((c['version'] for c in components if c['name'] == 'poppler'), None)
     lines = [
