@@ -232,15 +232,6 @@ impl CodexAgentHost {
         )
         .await
     }
-    pub async fn submit_with_selection(
-        &self,
-        prompt: &str,
-        mode: CodexPermission,
-        selection: Option<CodexSelection>,
-    ) -> anyhow::Result<()> {
-        self.submit_with_images(prompt, &Value::Null, mode, selection)
-            .await
-    }
     pub async fn submit_with_images(
         &self,
         prompt: &str,

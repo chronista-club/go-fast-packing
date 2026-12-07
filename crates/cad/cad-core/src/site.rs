@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::building::Building;
-use crate::units::{Point2D, polygon_area_sqm, polygon_perimeter};
+use crate::units::{Point2D, polygon_area_sqm};
 
 /// 敷地
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -117,16 +117,6 @@ impl Site {
             .flat_map(|b| b.points.iter().copied())
             .collect();
         polygon_area_sqm(&points)
-    }
-
-    /// 敷地の周長 (mm)
-    pub fn site_perimeter(&self) -> f64 {
-        let points: Vec<Point2D> = self
-            .boundaries
-            .iter()
-            .flat_map(|b| b.points.iter().copied())
-            .collect();
-        polygon_perimeter(&points)
     }
 
     /// 道路境界線の総延長 (mm) — 接道長

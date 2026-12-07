@@ -212,11 +212,6 @@ impl SpaceUseType {
         )
     }
 
-    /// 内装制限対象になる用途か（キッチン等の火気使用室）
-    pub fn is_fire_use_room(&self) -> bool {
-        matches!(self, Self::Kitchen | Self::MachineRoom)
-    }
-
     /// 表示用の日本語室名 (未分類は "その他" を返す — Space.name に原ラベル保持)
     pub fn display_name(&self) -> &'static str {
         match self {

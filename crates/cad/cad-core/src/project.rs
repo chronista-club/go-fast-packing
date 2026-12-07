@@ -95,11 +95,6 @@ impl Project {
     pub fn primary_site(&self) -> Option<&Site> {
         self.sites.first()
     }
-
-    /// 最初の敷地（可変参照）
-    pub fn primary_site_mut(&mut self) -> Option<&mut Site> {
-        self.sites.first_mut()
-    }
 }
 
 // ============================================================

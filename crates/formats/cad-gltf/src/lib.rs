@@ -29,9 +29,6 @@ pub fn export_building(bldg: &cad_core::Building) -> (Vec<u8>, MeshStats) {
     glb::meshes_to_glb(&bldg.name, &meshes)
 }
 
-/// 後方互換エイリアス (既存コードからの呼び出し維持)
-pub type ExportStats = MeshStats;
-
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -213,25 +213,6 @@ pub fn remove_file(root: &Path, relative: &Path) -> io::Result<()> {
     }
 }
 
-pub fn rename_file(root: &Path, from: &Path, to: &Path) -> io::Result<()> {
-    let from = components(from)?;
-    let to = components(to)?;
-    #[cfg(unix)]
-    {
-        let from_dir = directory(root, &from[..from.len() - 1], false)?;
-        let to_dir = directory(root, &to[..to.len() - 1], false)?;
-        rustix::fs::renameat(&from_dir, from[from.len() - 1], &to_dir, to[to.len() - 1])?;
-        Ok(())
-    }
-    #[cfg(not(unix))]
-    {
-        std::fs::rename(
-            checked_path(root, &from, false, false)?,
-            checked_path(root, &to, false, false)?,
-        )
-    }
-}
-
 /// 移行中の競合を上書きせず止める。既存ファイル・ディレクトリは置換しない。
 pub fn rename_new(root: &Path, from: &Path, to: &Path) -> io::Result<()> {
     let from = components(from)?;

@@ -40,19 +40,6 @@ impl GridSystem {
     pub fn x_spans(&self) -> Vec<(String, f64)> {
         spans(&self.x_axes)
     }
-
-    /// Y 方向のスパン一覧 (mm)
-    pub fn y_spans(&self) -> Vec<(String, f64)> {
-        spans(&self.y_axes)
-    }
-
-    /// 符号から通り芯を検索（X/Y両方から）
-    pub fn find_axis(&self, symbol: &str) -> Option<&GridAxis> {
-        self.x_axes
-            .iter()
-            .chain(self.y_axes.iter())
-            .find(|a| a.symbol == symbol)
-    }
 }
 
 fn spans(axes: &[GridAxis]) -> Vec<(String, f64)> {

@@ -81,14 +81,6 @@ impl WallKind {
         matches!(self, Self::Exterior)
     }
 
-    /// 防火関連の壁かどうか
-    pub fn is_fire_related(&self) -> bool {
-        matches!(
-            self,
-            Self::PartyWall | Self::FirePartition | Self::SeparationWall
-        )
-    }
-
     /// 外部 API (glb material 名、JS UI ラベル等) 向けの安定文字列表現
     ///
     /// `Debug` ではなく **Display/as_str** を介することで、Rust 側リファクタ

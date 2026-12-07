@@ -32,7 +32,6 @@ pub struct ControlCall {
 }
 
 pub type ControlSender = mpsc::UnboundedSender<ControlCall>;
-pub type ControlReceiver = mpsc::UnboundedReceiver<ControlCall>;
 
 /// `<app_support>/unison-control.addr` のパス。
 pub fn addr_file_path(support_root: &Path) -> PathBuf {

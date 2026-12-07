@@ -168,9 +168,7 @@ pub fn register<'a>(found: impl IntoIterator<Item = &'a Scene>) {
 
 /// GPU の表示が使えるか（`enabled`）を画面へ知らせる JS（`CustomEvent("gfp:plan-gpu")`）。問い合わせへの答え。
 pub fn status_js(enabled: bool) -> String {
-    format!(
-        "window.dispatchEvent(new CustomEvent(\"gfp:plan-gpu\",{{detail:{{enabled:{enabled}}}}}));"
-    )
+    crate::appearance_window::event_js("gfp:plan-gpu", &serde_json::json!({ "enabled": enabled }))
 }
 
 /// 環境変数 `GFP_PLAN_RENDER=gpu` で頼まれたか。今は Mac だけで効く。
@@ -390,12 +388,12 @@ mod tests {
         let no = status_js(false);
         assert!(no.contains(r#"CustomEvent("gfp:plan-gpu""#), "{no}");
         assert!(
-            no.contains("enabled:false") && !no.contains("enabled:true"),
+            no.contains(r#""enabled":false"#) && !no.contains(r#""enabled":true"#),
             "{no}"
         );
         let yes = status_js(true);
         assert!(
-            yes.contains("enabled:true") && !yes.contains("enabled:false"),
+            yes.contains(r#""enabled":true"#) && !yes.contains(r#""enabled":false"#),
             "{yes}"
         );
         // 起動した直後は、使えない状態から始まる（描画面を差し込めたときだけ、使える状態にする）。

@@ -47,12 +47,6 @@ struct Field {
 static FIELDS: LazyLock<Vec<Field>> = LazyLock::new(|| {
     serde_json::from_str(include_str!("../../appearance-fields.json")).expect("外観の登録項目")
 });
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Saved {
-    version: u32,
-    values: Values,
-}
 
 fn valid_color(value: &str) -> bool {
     if let Some(hex) = value.strip_prefix('#') {
@@ -110,41 +104,6 @@ fn validate_values(values: &Values) -> anyhow::Result<()> {
     }
     Ok(())
 }
-pub(crate) fn validate_saved(value: &Value) -> anyhow::Result<()> {
-    let saved: Saved = serde_json::from_value(value.clone())?;
-    ensure!(
-        saved.version == 1,
-        "未対応の外観設定の版: {}",
-        saved.version
-    );
-    validate_values(&saved.values)
-}
-fn file(root: &Path, theme: &str) -> anyhow::Result<CaseFile> {
-    ensure!(
-        matches!(theme, "oldschool" | "mint" | "sora" | "contrast"),
-        "未対応のテーマです"
-    );
-    Ok(CaseFile::new(
-        root.join("appearance").join(format!("{theme}.kdl")),
-        Kind::Appearance,
-    )
-    .with_max_bytes(64 * 1024))
-}
-fn load(root: &Path, theme: &str) -> anyhow::Result<Values> {
-    let Some(value) = file(root, theme)?.read_value()? else {
-        return Ok(Values::new());
-    };
-    validate_saved(&value)?;
-    Ok(serde_json::from_value::<Saved>(value)?.values)
-}
-#[cfg(test)]
-fn save(root: &Path, theme: &str, values: Values) -> anyhow::Result<()> {
-    let file = file(root, theme)?;
-    validate_values(&values)?;
-    // 壊れた値・未知の版・未知の項目は上書きしない。
-    load(root, theme)?;
-    file.save(&serde_json::to_value(Saved { version: 1, values })?)
-}
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Preset {
@@ -171,7 +130,7 @@ fn valid_theme(theme: &str) -> bool {
 fn collection_file(root: &Path) -> CaseFile {
     CaseFile::new(root.join("appearance/presets.kdl"), Kind::Appearance).with_max_bytes(1024 * 1024)
 }
-fn collection(root: &Path, value: Option<Value>, theme: &str) -> anyhow::Result<Presets> {
+fn collection(value: Option<Value>, theme: &str) -> anyhow::Result<Presets> {
     ensure!(valid_theme(theme), "未対応のテーマです");
     if let Some(value) = value {
         let saved: Presets = serde_json::from_value(value)?;
@@ -196,14 +155,9 @@ fn collection(root: &Path, value: Option<Value>, theme: &str) -> anyhow::Result<
         }
         return Ok(saved);
     }
-    // 旧ファイルは読み取るだけ。初回の明示操作で一覧に複製する。
-    let mut themes = BTreeMap::new();
-    for theme in ["oldschool", "mint", "sora", "contrast"] {
-        themes.insert(theme.to_string(), load(root, theme)?);
-    }
     let preset = Preset {
         theme: theme.into(),
-        themes,
+        themes: BTreeMap::new(),
     };
     Ok(Presets {
         version: 1,
@@ -250,10 +204,13 @@ pub(crate) fn execute(root: &Path, command: Command) -> Value {
                 "名前は半角英小文字・数字・ハイフン・アンダースコアで1〜48文字にしてください"
             );
         }
+        if let Command::Create { values, .. } | Command::Save { values, .. } = &command {
+            validate_values(values)?;
+        }
         let file = collection_file(root);
         match command {
             Command::List { .. } | Command::Get { .. } => {
-                let saved = collection(root, file.read_value()?, &theme)?;
+                let saved = collection(file.read_value()?, &theme)?;
                 if preset.is_empty() {
                     return Ok(summary(&saved));
                 }
@@ -266,7 +223,7 @@ pub(crate) fn execute(root: &Path, command: Command) -> Value {
                 )
             }
             command => file.transaction(|value| {
-                let mut saved = collection(root, value, &theme)?;
+                let mut saved = collection(value, &theme)?;
                 match command {
                     Command::Create { values, .. } => {
                         validate_values(&values)?;
@@ -333,10 +290,9 @@ mod tests {
         }
     }
     #[test]
-    fn named_presets_import_legacy_and_roundtrip_independently() {
+    fn named_presets_roundtrip_independently() {
         let dir = tempfile::tempdir().unwrap();
-        save(dir.path(), "oldschool", colors()).unwrap();
-        let old = std::fs::read(dir.path().join("appearance/oldschool.kdl")).unwrap();
+        std::fs::write(dir.path().join("settings.json"), "original Agent settings").unwrap();
         let list = run(
             dir.path(),
             serde_json::json!({"type":"list","theme":"oldschool","request_id":"1"}),
@@ -350,10 +306,12 @@ mod tests {
                 serde_json::json!({"type":"get","preset":name,"theme":"oldschool","request_id":"2"}),
             )
         };
-        assert_eq!(
-            get("fuji")["values"],
-            serde_json::to_value(colors()).unwrap()
+        assert_eq!(get("fuji")["values"], serde_json::json!({}));
+        let fuji_saved = run(
+            dir.path(),
+            serde_json::json!({"type":"save","preset":"fuji","theme":"oldschool","request_id":"2b","values":colors()}),
         );
+        assert!(fuji_saved["error"].is_null(), "{fuji_saved}");
         let made = run(
             dir.path(),
             serde_json::json!({"type":"create","preset":"evening","theme":"oldschool","request_id":"3","values":{"color.surface.bg.base":"#112233"}}),
@@ -386,8 +344,8 @@ mod tests {
         );
         assert_eq!(list["selected"], "default");
         assert_eq!(
-            std::fs::read(dir.path().join("appearance/oldschool.kdl")).unwrap(),
-            old
+            std::fs::read_to_string(dir.path().join("settings.json")).unwrap(),
+            "original Agent settings"
         );
     }
     #[test]
@@ -424,61 +382,23 @@ mod tests {
         serde_json::from_value(serde_json::json!({"color.text.primary":"#f4f1e8", "color.surface.bg.base":"oklch(0.2 0.01 110)", "color.header.background":"#283848", "color.sidebar.background":"#203028", "typography.scale":1.05})).unwrap()
     }
     #[test]
-    fn restart_restores_each_theme_without_touching_ai_settings() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join("settings.json"), "original Agent settings").unwrap();
-        assert!(load(dir.path(), "oldschool").unwrap().is_empty());
-        save(dir.path(), "oldschool", colors()).unwrap();
-        save(dir.path(), "mint", Values::new()).unwrap();
-        assert_eq!(load(dir.path(), "oldschool").unwrap(), colors());
-        assert!(load(dir.path(), "mint").unwrap().is_empty());
-        assert!(dir.path().join("appearance/oldschool.kdl").is_file());
-        assert_eq!(
-            std::fs::read_to_string(dir.path().join("settings.json")).unwrap(),
-            "original Agent settings"
-        );
-    }
-    #[test]
-    fn unreadable_or_newer_appearance_is_not_overwritten() {
-        let dir = tempfile::tempdir().unwrap();
-        save(dir.path(), "oldschool", colors()).unwrap();
-        let path = dir.path().join("appearance/oldschool.kdl");
-        for raw in [
-            "broken".to_string(),
-            gfp_case_store::codec::encode(
-                Kind::Appearance,
-                &serde_json::json!({"version":99,"values":{}}),
-            )
-            .unwrap(),
-            gfp_case_store::codec::encode(
-                Kind::Appearance,
-                &serde_json::json!({"version":1,"values":{"future.field":"#ffffff"}}),
-            )
-            .unwrap(),
-        ] {
-            std::fs::write(&path, &raw).unwrap();
-            assert!(load(dir.path(), "oldschool").is_err());
-            assert!(save(dir.path(), "oldschool", Values::new()).is_err());
-            assert_eq!(std::fs::read_to_string(&path).unwrap(), raw);
-        }
-    }
-    #[test]
     fn invalid_theme_field_or_value_does_not_create_files() {
         let dir = tempfile::tempdir().unwrap();
-        assert!(save(dir.path(), "../settings", colors()).is_err());
+        let bad_theme = run(
+            dir.path(),
+            serde_json::json!({"type":"save","preset":"default","theme":"../settings","request_id":"x","values":colors()}),
+        );
+        assert!(bad_theme["error"].is_string());
         for bad in [
             serde_json::json!({"unknown":"#ffffff"}),
             serde_json::json!({"typography.scale":99}),
             serde_json::json!({"color.text.primary":"url(file:///tmp/image)"}),
         ] {
-            assert!(
-                save(
-                    dir.path(),
-                    "oldschool",
-                    serde_json::from_value(bad).unwrap()
-                )
-                .is_err()
+            let reply = run(
+                dir.path(),
+                serde_json::json!({"type":"save","preset":"default","theme":"oldschool","request_id":"x","values":bad}),
             );
+            assert!(reply["error"].is_string(), "{reply}");
         }
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
     }
@@ -486,7 +406,11 @@ mod tests {
     fn filesystem_failure_is_reported() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("appearance"), "occupied").unwrap();
-        assert!(save(dir.path(), "oldschool", colors()).is_err());
+        let reply = run(
+            dir.path(),
+            serde_json::json!({"type":"save","preset":"default","theme":"oldschool","request_id":"x","values":{}}),
+        );
+        assert!(reply["error"].is_string());
         assert_eq!(
             std::fs::read_to_string(dir.path().join("appearance")).unwrap(),
             "occupied"

@@ -22,7 +22,7 @@
 //! - **Error は書かない**: 一時状態で会話内容ではない（再 attach で蘇ると紛らわしい）
 //! - **Codex 本文は delta も書く**: 停止時は completed が届かない。全文が届いた場合は
 //!   replay の reducer が同じ item の delta を置き換える
-//! - 上限は turn 境界でのみ制御（[`truncate_if_needed`]、末尾側の完全な行を残して先頭から捨てる）
+//! - 上限は turn 境界でのみ制御（[`truncate_conversation`]、末尾側の完全な行を残して先頭から捨てる）
 //! - 書き手 = app.rs の pump tap / user 発話は submit 成功後（`UserMessage`）。
 //!   破棄は project remove に配線
 //!
@@ -36,7 +36,7 @@ use std::sync::Mutex;
 use super::event::EchoesEvent;
 use super::workspace;
 
-/// 1 session あたりのログ上限の目安。turn 境界の [`truncate_if_needed`] でこれを超えた分を
+/// 1 session あたりのログ上限の目安。turn 境界の [`truncate_conversation`] でこれを超えた分を
 /// 古い方（先頭）から捨てる。会話の replay なので直近だけ残れば十分（VP と同値 2MiB）。
 pub const MAX_BYTES: u64 = 2 * 1024 * 1024;
 
@@ -65,17 +65,15 @@ pub fn should_record(event: &EchoesEvent) -> bool {
 
 /// project_id の replay log file path。base（本番 = [`workspace::projects_dir`] 由来）は
 /// [`workspace::replay_log_path`] が計算する。テストは `path_in` で base を注入する。
+#[cfg(test)]
 fn path_in(base: &std::path::Path, project_id: &str) -> PathBuf {
     // テスト用の base 注入形（本番 path と同じ `<base>/<id>/sessions/replay.jsonl` 構造を作る）。
     base.join(project_id).join("sessions").join("replay.jsonl")
 }
 
 /// 1 event を JSONL 1 行として追記する（親 dir 自動作成）。
-pub fn append_in(
-    base: &std::path::Path,
-    project_id: &str,
-    event: &EchoesEvent,
-) -> std::io::Result<()> {
+#[cfg(test)]
+fn append_in(base: &std::path::Path, project_id: &str, event: &EchoesEvent) -> std::io::Result<()> {
     let _guard = WRITE_LOCK.lock().expect("replay log write lock");
     let path = path_in(base, project_id);
     if let Some(dir) = path.parent() {
@@ -94,7 +92,8 @@ pub fn append_in(
 ///
 /// **壊れた行は skip**（JSON parse 不能 / 末尾の書きかけ partial 行）。replay 源が部分破損して
 /// いても、読める分だけで会話を復元する方が「読めないから全滅」より復旧可能性が高い。
-pub fn load_in(base: &std::path::Path, project_id: &str) -> Vec<EchoesEvent> {
+#[cfg(test)]
+fn load_in(base: &std::path::Path, project_id: &str) -> Vec<EchoesEvent> {
     let Ok(content) = std::fs::read_to_string(path_in(base, project_id)) else {
         return Vec::new();
     };
@@ -105,7 +104,8 @@ pub fn load_in(base: &std::path::Path, project_id: &str) -> Vec<EchoesEvent> {
 }
 
 /// ログを消す（file 削除、不在は no-op）。project remove の破棄配線が呼ぶ。
-pub fn clear_in(base: &std::path::Path, project_id: &str) -> std::io::Result<()> {
+#[cfg(test)]
+fn clear_in(base: &std::path::Path, project_id: &str) -> std::io::Result<()> {
     let _guard = WRITE_LOCK.lock().expect("replay log write lock");
     match std::fs::remove_file(path_in(base, project_id)) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -119,7 +119,8 @@ pub fn clear_in(base: &std::path::Path, project_id: &str) -> std::io::Result<()>
 ///   turn 頻度に抑える（append の度に走らせない）
 /// - 切り口は必ず行境界（`\n` の直後）= 半端な JSON 断片を残さない
 /// - 単一行が `max_bytes` を超える極端ケースでも、最低 1 行（最新の完全な行）は残す
-pub fn truncate_if_needed_in(
+#[cfg(test)]
+fn truncate_if_needed_in(
     base: &std::path::Path,
     project_id: &str,
     max_bytes: u64,
@@ -163,11 +164,6 @@ pub fn truncate_if_needed_in(
 // （`path_in`）とは path 構築の起点が違うだけで、file レイアウトは同一。本番 wrapper は
 // workspace の絶対 path を直に使うため、`path_in` を経由せず [`workspace::replay_log_path`] を引く。
 
-/// 本番 base での append（pump tap / submit 成功時の user 発話記録から呼ぶ）。
-pub fn append(project_id: &str, event: &EchoesEvent) -> std::io::Result<()> {
-    append_conversation(project_id, None, event)
-}
-
 fn conversation_path(project: &str, key: Option<&str>) -> std::io::Result<PathBuf> {
     match key {
         None => Ok(workspace::replay_log_path(project)),
@@ -198,11 +194,6 @@ pub fn append_conversation(
     file.write_all(line.as_bytes())
 }
 
-/// 本番 base での load（attach の replay 源読みから呼ぶ）。
-pub fn load(project_id: &str) -> Vec<EchoesEvent> {
-    load_conversation(project_id, None).unwrap_or_default()
-}
-
 pub fn load_conversation(project: &str, key: Option<&str>) -> std::io::Result<Vec<EchoesEvent>> {
     let content = match std::fs::read_to_string(conversation_path(project, key)?) {
         Ok(raw) => raw,
@@ -213,20 +204,6 @@ pub fn load_conversation(project: &str, key: Option<&str>) -> std::io::Result<Ve
         .lines()
         .filter_map(|line| serde_json::from_str(line).ok())
         .collect())
-}
-
-/// 本番 base での clear（project remove から呼ぶ）。
-pub fn clear(project_id: &str) -> std::io::Result<()> {
-    let _guard = WRITE_LOCK.lock().expect("replay log write lock");
-    match std::fs::remove_file(workspace::replay_log_path(project_id)) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        r => r,
-    }
-}
-
-/// 本番 base での truncate（pump tap が TurnCompleted 境界で呼ぶ）。
-pub fn truncate_if_needed(project_id: &str) -> std::io::Result<()> {
-    truncate_conversation(project_id, None)
 }
 
 pub fn truncate_conversation(project: &str, key: Option<&str>) -> std::io::Result<()> {

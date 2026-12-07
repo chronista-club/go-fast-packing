@@ -120,16 +120,6 @@ pub fn normalize_wall(wall: &Wall, cfg: &NormalizeConfig) -> Wall {
     }
 }
 
-/// 正規化のギャップ情報 (1 壁あたり)
-#[derive(Debug, Clone, serde::Serialize)]
-pub struct NormalizationGap {
-    pub symbol: String,
-    /// 始点の raw→normalized 距離 (mm)
-    pub start_gap_mm: f64,
-    /// 終点の raw→normalized 距離 (mm)
-    pub end_gap_mm: f64,
-}
-
 /// 正規化の集計統計 (案件全体)
 #[derive(Debug, Clone, Default, serde::Serialize)]
 pub struct NormalizationStats {

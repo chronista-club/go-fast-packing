@@ -129,20 +129,6 @@ impl OpeningKind {
         )
     }
 
-    /// 窓系かどうか
-    pub fn is_window(&self) -> bool {
-        matches!(
-            self,
-            Self::FixedWindow
-                | Self::SlidingWindow
-                | Self::HungWindow
-                | Self::CasementWindow
-                | Self::AwningWindow
-                | Self::Jalousie
-                | Self::Skylight
-        )
-    }
-
     /// 外部 API 向けの安定文字列表現 (KDL rename と一致)
     pub fn as_str(&self) -> &'static str {
         match self {

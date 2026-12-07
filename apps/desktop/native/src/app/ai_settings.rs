@@ -157,8 +157,8 @@ pub(super) async fn history(
     emit("gfp:conversation-history", body, proxy);
 }
 fn emit(name: &str, detail: serde_json::Value, proxy: &EventLoopProxy<UserEvent>) {
-    let _ = proxy.send_event(UserEvent::Eval(format!(
-        "window.dispatchEvent(new CustomEvent({name:?},{{detail:{detail}}}));"
+    let _ = proxy.send_event(UserEvent::Eval(crate::appearance_window::event_js(
+        name, &detail,
     )));
 }
 
