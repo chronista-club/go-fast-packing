@@ -10,7 +10,6 @@ import {
   receivePage,
   receivePane,
   receiveFacts,
-  receiveEstimate,
   forgetProject,
 } from "./project-view";
 import { DEFAULT_SHELL, EMPTY_FACTS } from "../apps/estimate/phases";
@@ -135,25 +134,20 @@ test("受領図が変わったら同じファイル名でも画像と未完了�
   expect(state.pending.size).toBe(0);
 });
 
-test("工程と積算の配信も、集め始めた順の番号より古いものは捨てる（案件ごと、消したら忘れる）", () => {
+test("工程の配信も、集め始めた順の番号より古いものは捨てる（案件ごと、消したら忘れる）", () => {
   const facts = (error: string) => ({ ...EMPTY_FACTS, store_error: error });
   let state = emptyProjectView();
   state = receiveFacts(state, { project_id: "p1", facts: facts("新"), seq: 7 });
   state = receiveFacts(state, { project_id: "p1", facts: facts("古"), seq: 5 });
   expect(state.facts.get("p1")?.store_error).toBe("新");
-  state = receiveEstimate(state, { project_id: "p1", view: { session: null, store_error: "新" }, seq: 7 });
-  state = receiveEstimate(state, { project_id: "p1", view: { session: null, store_error: "古" }, seq: 5 });
-  expect(state.estimates.get("p1")?.store_error).toBe("新");
   // 同じ集め（同じ番号）は受け取る。別の案件は別に数える。番号の無い配信は今までどおり受け取る。
   state = receiveFacts(state, { project_id: "p1", facts: facts("同"), seq: 7 });
   expect(state.facts.get("p1")?.store_error).toBe("同");
   state = receiveFacts(state, { project_id: "p2", facts: facts("別"), seq: 1 });
   expect(state.facts.get("p2")?.store_error).toBe("別");
-  state = receiveEstimate(state, { project_id: "p1", view: { session: null, store_error: "無" } });
-  expect(state.estimates.get("p1")?.store_error).toBe("無");
+  state = receiveFacts(state, { project_id: "p1", facts: facts("無") });
+  expect(state.facts.get("p1")?.store_error).toBe("無");
   state = forgetProject(state, "p1");
   state = receiveFacts(state, { project_id: "p1", facts: facts("後"), seq: 1 });
-  state = receiveEstimate(state, { project_id: "p1", view: { session: null, store_error: "後" }, seq: 1 });
   expect(state.facts.get("p1")?.store_error).toBe("後");
-  expect(state.estimates.get("p1")?.store_error).toBe("後");
 });

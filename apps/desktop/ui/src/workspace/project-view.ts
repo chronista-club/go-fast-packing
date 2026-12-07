@@ -11,11 +11,8 @@ import {
 } from "../apps/estimate/phases";
 import { mergeSourcesEvent, type SourcesEvent } from "./sources";
 import {
-  mergeEstimateEvent,
   pageKey,
   withPageCapped,
-  type EstimateView,
-  type EstimateEvent,
   type PageEvent,
 } from "../apps/estimate/estimate";
 import type { PlanEvent, PlanView } from "../apps/cad/plan";
@@ -33,15 +30,13 @@ export interface ProjectViewState {
   shell: ShellState;
   facts: Map<string, PhaseFacts>;
   sources: Map<string, SourcesEvent>;
-  estimates: Map<string, EstimateView>;
   pages: Map<string, Map<string, PageEvent | null>>;
   /** 図面文書（`gfp:plan`、design 16）。案件ごと */
   plans: Map<string, PlanView>;
   /** 案件ごとに最後に受け取った `gfp:plan` の番号（集め始めた順）。古い配信を捨てるのに使う */
   planSeq: Map<string, number>;
-  /** 同じく `gfp:phases`（工程の事実）と `gfp:estimate`（積算の材料）の番号。図面文書と同じ集めで同じ番号が付く */
+  /** 同じく `gfp:phases`（工程の事実）の番号。図面文書と同じ集めで同じ番号が付く */
   factsSeq: Map<string, number>;
-  estimateSeq: Map<string, number>;
 }
 
 export function emptyProjectView(): ProjectViewState {
@@ -62,12 +57,10 @@ export function emptyProjectView(): ProjectViewState {
     },
     facts: new Map(),
     sources: new Map(),
-    estimates: new Map(),
     pages: new Map(),
     plans: new Map(),
     planSeq: new Map(),
     factsSeq: new Map(),
-    estimateSeq: new Map(),
   };
 }
 // 人による切替もnative通知による切替も、同じ境界で表示状態を切り替える。
@@ -172,24 +165,6 @@ export function receiveFacts(
   };
 }
 
-export function receiveEstimate(
-  state: ProjectViewState,
-  event: EstimateEvent,
-): ProjectViewState {
-  const estimateSeq = fresh(state.estimateSeq, event);
-  if (!estimateSeq) return state;
-  const estimates = new Map(state.estimates);
-  estimates.set(
-    event.project_id,
-    mergeEstimateEvent(estimates.get(event.project_id), event.view),
-  );
-  return {
-    ...state,
-    estimates,
-    estimateSeq,
-  };
-}
-
 /** `gfp:plan`（図面文書の事実、design 16）を案件ごとに置き換える。 */
 export function receivePlan(
   state: ProjectViewState,
@@ -279,8 +254,6 @@ export function forgetProject(
   facts.delete(id);
   const sources = new Map(state.sources);
   sources.delete(id);
-  const estimates = new Map(state.estimates);
-  estimates.delete(id);
   const pages = new Map(state.pages);
   pages.delete(id);
   const panePending = new Map(state.panePending);
@@ -293,18 +266,14 @@ export function forgetProject(
   planSeq.delete(id);
   const factsSeq = new Map(state.factsSeq);
   factsSeq.delete(id);
-  const estimateSeq = new Map(state.estimateSeq);
-  estimateSeq.delete(id);
   return {
     ...state,
     facts,
     sources,
-    estimates,
     pages,
     plans,
     planSeq,
     factsSeq,
-    estimateSeq,
     panePending,
     paneErrors,
     pending: state.activeId === id ? new Map() : state.pending,

@@ -18,13 +18,10 @@ import {
   headLine,
   toolGroupStatus,
   toolOneLiner,
-  type AgyConfigView,
   type Block,
   type ChatState,
   type EngineId,
-  type ModelAlias,
   type PermissionDecision,
-  type PermissionMode,
   type PlanEntry,
   type ToolBlock,
 } from "../echoes";
@@ -280,35 +277,14 @@ function PlanWidget(props: { entries: Accessor<PlanEntry[]> }) {
 
 interface ChatLogProps {
   readOnly?: boolean;
-  busy?: boolean;
   state: ChatState;
   /** 最下部追従のため App が ref を受け取る（scroll 制御は App が持つ）。 */
   logRef: (el: HTMLDivElement) => void;
   /** active セッションの engine。 */
   engine: EngineId;
-  /** D5c: picker が表示中の alias（明示選択 > 実測 > default）。 */
-  modelValue: ModelAlias;
-  /** D5c: 選択 ≠ 実測（次メッセージから適用）を示すか。 */
-  modelPending: boolean;
-  /** D5c: picker 変更ハンドラ（set_model を送る）。 */
-  onModelChange: (alias: ModelAlias) => void;
-  /** C3: セレクタが表示する承認モード（engine 観測値 or 選択値）。 */
-  codexPermissionPending?: boolean;
-  onCodexPermissionChange?: (mode: import("../echoes").CodexPermission) => void;
-  /** Codex の model / effort の保存（host が `codex_config` を出すときだけ使う）。 */
-  onCodexRefresh?: () => void;
-  onCodexSelection?: (model: string, effort: string) => void;
-  /** Codex のモード（通常 / Plan）の変更。 */
-  onCodexMode?: (mode: string) => void;
-  permissionMode: PermissionMode;
-  /** C3: 承認モード変更ハンドラ（set_permission_mode を送る。即反映）。 */
-  onPermissionModeChange: (mode: PermissionMode) => void;
   /** C3: 承認カードの判断ハンドラ（respond_permission を送り、カードを閉じる）。 */
   onPermissionDecide: (requestId: string, decision: PermissionDecision) => void;
   onCodexRespond?: (requestId: string, response: CodexResponse) => void;
-  /** Gemini (`agy`) の設定面（モデル・思考の深さ・進め方、design 44）。 */
-  agyConfig?: AgyConfigView | null;
-  onAgyConfigChange?: (configId: string, value: string) => void;
 }
 
 export default function ChatLog(props: ChatLogProps) {

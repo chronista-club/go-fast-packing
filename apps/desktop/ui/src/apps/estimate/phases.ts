@@ -9,7 +9,6 @@
  * 各工程に Screen がある: 資料は SourcesScreen、他は工程ビュー（PhaseScreen）。
  */
 import type { CompanionSide } from "../../shell/components/AppShell";
-import { receivedLabel } from "../../workspace/sources";
 import { isEstimateStep, type EstimateStep } from "./workspace";
 import { SCREENS, type EntryScreen } from "../../shell/packages";
 import { isCadStep, type CadStep } from "../cad/workspace";
@@ -28,10 +27,6 @@ export const PHASES: { kind: PhaseKind; label: string }[] = [
 ];
 
 const SCREEN_KINDS: ReadonlySet<string> = new Set(["estimate-tool", ...SCREENS.map(s => s.screen), ...PHASES.map(p => p.kind)]);
-
-export function isPhaseScreen(screen: ScreenKind): screen is PhaseKind {
-  return PHASES.some(p => p.kind === screen);
-}
 
 export function isScreenKind(v: unknown): v is ScreenKind {
   return typeof v === "string" && SCREEN_KINDS.has(v);
@@ -260,104 +255,4 @@ export function currentPhase(states: Record<PhaseKind, PhaseState>): PhaseKind {
 export function defaultScreen(f: PhaseFacts): ScreenKind {
   if (!f.sources && f.sessions.length === 0) return "sources";
   return currentPhase(phaseStates(f));
-}
-
-// ---------------------------------------------------------------------------
-// 工程ビューの文
-// ---------------------------------------------------------------------------
-
-/** ISO 時刻 → `YYYY-MM-DD`（表示用。時刻は要らない）。 */
-const ymd = (iso: string): string => iso.slice(0, 10);
-
-/** 工程ビューに出す事実の行（純関数）。空の工程は「まだ〜ありません」の 1 行。 */
-export function phaseSummary(kind: PhaseKind, f: PhaseFacts): string[] {
-  const s = primary(f);
-  if (kind !== "sources" && f.store_error) {
-    return [`積算セッションを読めません: ${f.store_error}`];
-  }
-  switch (kind) {
-    case "sources": {
-      const src = f.sources;
-      if (!src) return ["案件フォルダの図面がまだ台帳にありません"];
-      const head = receivedLabel({
-        id: "",
-        received_at: src.received_at,
-        label: src.label,
-        confidence: src.confidence,
-      });
-      return [head, `図面 ${src.sheets} 枚 / ファイル ${src.files} / 受領図 ${src.snapshots} セット`];
-    }
-    case "extract": {
-      if (!s) return ["図面を読んだ積算セッションがまだありません"];
-      return [
-        `積算セッション「${s.project_name}」（revision ${s.revision}）`,
-        s.document_count > 0 ? `資料 ${s.document_count} 件を束ねています` : "資料をまだ束ねていません（空案件）",
-        s.snapshot_id ? "受領図に pin 済み" : "受領図に pin されていません（案件フォルダの図面を束ねると付きます）",
-      ];
-    }
-    case "estimate": {
-      if (!s) return ["積算セッションがまだありません"];
-      return [s.item_count > 0 ? `明細 ${s.item_count} 行` : "明細がまだありません"];
-    }
-    case "refine": {
-      if (!s || s.item_count === 0) return ["明細がまだありません"];
-      const confirmed = s.item_count - s.pending_confirmations;
-      if (s.pending_confirmations === 0) return [`全 ${s.item_count} 行が確定`];
-      return [`要確定 ${s.pending_confirmations} 行 / 確定 ${confirmed} 行（明細 ${s.item_count} 行）`];
-    }
-    case "deliver": {
-      const d = latestDelivery(f);
-      if (!s || !d) return ["まだ納品していません"];
-      const lines = [
-        `最新の納品: ${d.path ?? "(置き場不明)"}（revision ${d.revision ?? "?"}、${ymd(d.delivered_at)}）`,
-      ];
-      if (d.revision != null && d.revision !== s.revision) {
-        lines.push(
-          `セッションはその後 revision ${s.revision} に進んでいます（明細が変わっていれば再納品が要ります）`,
-        );
-      }
-      return lines;
-    }
-  }
-}
-
-/**
- * 「チャットに依頼文を入れる」で入力欄に入れる文（純関数）。完了 / 人の作業（資料）は空 = ボタンを出さない。
- * `nextStepHint` の説明文ではなく、そのまま送れる依頼文。
- */
-export function nextStepPrompt(kind: PhaseKind, state: PhaseState): string {
-  if (state === "done") return "";
-  switch (kind) {
-    case "sources":
-      return "";
-    case "extract":
-      return "案件フォルダの図面を読んで積算セッションを作って";
-    case "estimate":
-      return "積算して、明細と決定論クロスチェックを出して";
-    case "refine":
-      return "要確定の明細を見直して、図面で裏が取れた行は確定に上げて";
-    case "deliver":
-      return "納品して";
-  }
-}
-
-/** 次の一手（Agent に何を頼むか）。完了なら空。 */
-export function nextStepHint(kind: PhaseKind, state: PhaseState): string {
-  if (state === "done") return "";
-  switch (kind) {
-    case "sources":
-      return state === "doing"
-        ? "読めていない図面があります。未ダウンロードなら Finder で開き、資料画面の「再スキャン」を押してください"
-        : "案件フォルダに図面（PDF）を置くと、開いたときに自動で読みます";
-    case "extract":
-      return "チャットで「図面を読んで積算セッションを作って」と頼むと、案件フォルダの図面から抽出します";
-    case "estimate":
-      return "チャットで「積算して」と頼むと、明細と決定論クロスチェックが作られます";
-    case "refine":
-      return "チャットで「要確定を潰して」「図面で裏が取れた行を確定に上げて」と頼みます";
-    case "deliver":
-      return state === "doing"
-        ? "明細が進んでいます。チャットで「納品して」と頼むと新しい版の CSV が GFP/ に落ちます"
-        : "チャットで「納品して」と頼むと GFP/見積_YYYYMMDD.csv が落ち、納品台帳に残ります";
-  }
 }

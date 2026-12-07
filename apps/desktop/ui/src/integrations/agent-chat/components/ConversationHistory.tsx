@@ -7,8 +7,6 @@ import {
   Show,
 } from "solid-js";
 import {
-  DEFAULT_MODEL_ALIAS,
-  DEFAULT_PERMISSION_MODE,
   engineLabel,
   type ChatState,
   type EchoesEvent,
@@ -153,11 +151,6 @@ export default function ConversationHistory(props: {
                 state={current().state}
                 engine={current().engine}
                 logRef={() => {}}
-                modelValue={DEFAULT_MODEL_ALIAS}
-                modelPending={false}
-                permissionMode={DEFAULT_PERMISSION_MODE}
-                onModelChange={() => {}}
-                onPermissionModeChange={() => {}}
                 onPermissionDecide={() => {}}
               />
             </div>

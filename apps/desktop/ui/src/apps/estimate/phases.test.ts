@@ -11,13 +11,10 @@ import {
   DEFAULT_SHELL,
   defaultScreen,
   EMPTY_FACTS,
-  nextStepHint,
-  nextStepPrompt,
   normalizePaneState,
   paneStateOf,
   PHASES,
   phaseStates,
-  phaseSummary,
   type DeliveryFacts,
   type PhaseFacts,
   type SessionFacts,
@@ -206,49 +203,5 @@ describe("applyPaneState / applyPhases / paneStateOf（器の遷移）", () => {
       companion_open: true,
       companion_side: "left",
     });
-  });
-});
-
-describe("phaseSummary / nextStepHint（工程ビューの文）", () => {
-  test("資料: 受領図の見出しと枚数", () => {
-    expect(phaseSummary("sources", facts({ sources: sources(3, 4) }))).toEqual([
-      "7月15日受領図（推定）",
-      "図面 3 枚 / ファイル 4 / 受領図 1 セット",
-    ]);
-    expect(phaseSummary("sources", facts())).toEqual(["案件フォルダの図面がまだ台帳にありません"]);
-  });
-  test("納品: 最新の納品と、セッションが進んでいれば再納品の注意", () => {
-    expect(phaseSummary("deliver", facts({ sessions: [session({ revision: 3 })], deliveries: [delivery({ revision: 2 })] }))).toEqual([
-      "最新の納品: GFP/見積_20260904.csv（revision 2、2026-09-04）",
-      "セッションはその後 revision 3 に進んでいます（明細が変わっていれば再納品が要ります）",
-    ]);
-    expect(phaseSummary("deliver", facts())).toEqual(["まだ納品していません"]);
-  });
-  test("抽出 / 積算: セッションの有無・資料・pin・明細の分岐", () => {
-    expect(phaseSummary("extract", facts())).toEqual(["図面を読んだ積算セッションがまだありません"]);
-    expect(phaseSummary("extract", facts({ sessions: [session({ document_count: 0, snapshot_id: null })] }))).toEqual([
-      "積算セッション「架空製作所第1工場」（revision 1）",
-      "資料をまだ束ねていません（空案件）",
-      "受領図に pin されていません（案件フォルダの図面を束ねると付きます）",
-    ]);
-    expect(phaseSummary("estimate", facts({ sessions: [session({ item_count: 0, pending_confirmations: 0 })] }))).toEqual(["明細がまだありません"]);
-    expect(nextStepHint("sources", "doing")).toContain("再スキャン");
-  });
-  test("精緻化: 要確定と確定の内訳。store_error は事実の代わりに出す", () => {
-    expect(phaseSummary("refine", facts({ sessions: [session()] }))).toEqual(["要確定 1 行 / 確定 1 行（明細 2 行）"]);
-    expect(phaseSummary("estimate", facts({ store_error: "sessions.json の版が新しい" }))).toEqual([
-      "積算セッションを読めません: sessions.json の版が新しい",
-    ]);
-  });
-  test("次の一手は工程と状態で決まり、完了なら空", () => {
-    expect(nextStepHint("deliver", "todo")).toContain("納品して");
-    expect(nextStepHint("extract", "todo")).toContain("積算セッション");
-    expect(nextStepHint("refine", "done")).toBe("");
-  });
-  test("「チャットに依頼文を入れる」の依頼文: そのまま送れる文。資料（人の作業）と完了は空", () => {
-    expect(nextStepPrompt("deliver", "todo")).toBe("納品して");
-    expect(nextStepPrompt("refine", "doing")).toContain("確定に上げて");
-    expect(nextStepPrompt("sources", "todo")).toBe("");
-    expect(nextStepPrompt("estimate", "done")).toBe("");
   });
 });
