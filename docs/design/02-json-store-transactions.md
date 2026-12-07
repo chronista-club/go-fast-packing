@@ -1,6 +1,6 @@
 # 02. 招待・ロール・承認のJSON保存
 
-> **Status**: Implemented（レビュー待ち）
+> **Status**: Retired（ローカルファースト純化に伴い旧 HTTP 層の招待・ロール・承認 store と `json_file` を撤去）
 > **Related**: 設計記録、[共通基盤](01-estimate-foundation.md)
 
 ## 問題

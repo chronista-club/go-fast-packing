@@ -561,10 +561,10 @@ where
 
 /// `~/` 始まりのパスを HOME で展開する (CreateSession の入力向け。それ以外はそのまま)
 fn expand_home(p: &str) -> std::path::PathBuf {
-    if let Some(rest) = p.strip_prefix("~/") {
-        if let Ok(home) = std::env::var("HOME") {
-            return std::path::PathBuf::from(home).join(rest);
-        }
+    if let Some(rest) = p.strip_prefix("~/")
+        && let Ok(home) = std::env::var("HOME")
+    {
+        return std::path::PathBuf::from(home).join(rest);
     }
     std::path::PathBuf::from(p)
 }

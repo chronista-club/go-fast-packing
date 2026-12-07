@@ -13,6 +13,7 @@ pub(crate) fn name_from_filename(filename: &str) -> String {
 
 /// 抽出済みの図面から初期積算 (明細行 + 決定論クロスチェック検出) を生成する。用途は案件名から推定
 /// (明示があるときは [`initial_items_with_attrs`])。
+#[cfg(test)]
 pub(crate) fn initial_items_from(
     project_name: &str,
     extracted: &extract::BuildingExtract,
@@ -28,7 +29,7 @@ pub(crate) fn initial_items_from(
     )
 }
 
-/// [`initial_items_from`] + 用途・構造の明示 (B-4)。原単位・用途スコープ・坪単価レンジが用途で分岐し、
+/// 抽出済みの図面から初期積算を生成する（用途・構造の明示指定、B-4）。原単位・用途スコープ・坪単価レンジが用途で分岐し、
 /// 木造 / RC では鉄骨・ALC の行を立てない。
 pub(crate) fn initial_items_with_attrs(
     project_name: &str,

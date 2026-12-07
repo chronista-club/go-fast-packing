@@ -71,13 +71,15 @@ pub struct EstimateSessionStore {
 impl EstimateSessionStore {
     /// 親ディレクトリを作り、ファイルを 1 度読んで件数をログに出す。壊れていれば退避して空で始める
     /// (Err にしない — 積算 MCP ごと起動不能になる方が害が大きい)。
+    #[cfg(test)]
     pub async fn open(path: PathBuf) -> anyhow::Result<Self> {
         Self::open_with_locks(path, None).await
     }
 
-    /// [`Self::open`] + lock ファイルの置き場 (`lock_dir`)。stdio (gfp-app 注入 / Desktop) は app support の
+    /// lock ファイルの置き場 (`lock_dir`) 付きで開く。stdio (gfp-app 注入 / Desktop) は app support の
     /// `locks/` を渡す — `$TMPDIR` は起動元 (sandbox / launchd) で変わり得て、揃わない 2 プロセスが
-    /// 別 lock を掴んで両方成功するため (レビュー指摘)。None なら OS temp dir (REST / テスト)。
+    /// 別 lock を掴んで両方成功するため (レビュー指摘)。None なら OS temp dir (テスト)。
+    #[cfg(test)]
     pub async fn open_with_locks(path: PathBuf, lock_dir: Option<PathBuf>) -> anyhow::Result<Self> {
         Self::open_scoped(path, lock_dir, None).await
     }
@@ -273,11 +275,10 @@ impl EstimateSessionStore {
                         let old = before_values.get(&id);
                         let new = value["sessions"].get(&id);
                         // 導出flagsだけの再計算で他案の履歴を作らない。
-                        if old.is_some()
-                            && new.is_some()
-                            && old.unwrap()["revision"] == new.unwrap()["revision"]
+                        if let (Some(old_val), Some(new_val)) = (old, new)
+                            && old_val["revision"] == new_val["revision"]
                         {
-                            value["sessions"][&id] = old.unwrap().clone();
+                            value["sessions"][&id] = old_val.clone();
                             continue;
                         }
                         let target = gfp_estimate_core::update::Target {
@@ -314,6 +315,7 @@ impl EstimateSessionStore {
     /// 案件を作成する。documents は空 (空案件) も可。主図面 (床面積最大) は
     /// ここで再計算するので、呼び出し側は is_primary を設定しなくてよい。
     /// flags は初期積算時の決定論クロスチェック検出 (spec §5)。
+    #[cfg(test)]
     pub async fn create(
         &self,
         project_name: &str,
@@ -332,9 +334,9 @@ impl EstimateSessionStore {
         .await
     }
 
-    /// [`Self::create`] + 受領スナップショットの pin (L-3 = R3) + 用途・構造の明示 (B-4、v4)。
-    /// `snapshot_id` は案件フォルダの台帳 `sources.json` の最新スナップショット id (ローカル stdio +
-    /// 案件フォルダのときだけ取れる。REST / Desktop 未紐付けは None)。`attrs` の None は案件名から
+    /// 案件を作成する（受領スナップショットの pin L-3 = R3 + 用途・構造の明示 B-4、v4）。
+    /// `snapshot_id` は案件フォルダの台帳の最新スナップショット id (ローカル stdio +
+    /// 案件フォルダのときだけ取れる。Desktop 未紐付けは None)。`attrs` の None は案件名から
     /// 推定される (`recompute_derived_flags` が `resolved_use` / `resolved_structure` で解決する)。
     pub async fn create_full(
         &self,
@@ -388,7 +390,7 @@ impl EstimateSessionStore {
             .values()
             .map(SessionMeta::of)
             .collect();
-        metas.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+        metas.sort_by_key(|b| std::cmp::Reverse(b.updated_at));
         metas
     }
 
@@ -754,6 +756,7 @@ impl EstimateSessionStore {
     /// `initial_estimate` (明細 + クロスチェック検出) を渡すと、まだ明細が無い
     /// 案件 (空案件への初回資料) に限り初期積算として取り込む。
     /// 既に明細がある案件では捨てる (編集を潰さない)。
+    #[cfg(test)]
     pub async fn add_document(
         &self,
         session_id: &str,
@@ -764,9 +767,9 @@ impl EstimateSessionStore {
             .await
     }
 
-    /// [`Self::add_document`] + pin の付け替え (L-3 = R3)。`snapshot_id` が Some なら、
+    /// 既存案件に資料を1枚追加し、必要なら pin を付け替える (L-3 = R3)。`snapshot_id` が Some なら、
     /// セッションの `snapshot_id` をそれに**更新**する — pin は「最後に案件フォルダの PDF を束ねた
-    /// ときの受領セット」を指す。None なら既存の pin を保つ (REST / base64 / 案件外 / 台帳に無い PDF)。
+    /// ときの受領セット」を指す。None なら既存の pin を保つ (base64 / 案件外 / 台帳に無い PDF)。
     pub async fn add_document_with_pin(
         &self,
         session_id: &str,

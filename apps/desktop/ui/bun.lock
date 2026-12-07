@@ -41,7 +41,7 @@
 
     "@chevrotain/types": ["@chevrotain/types@11.1.2", "", {}, "sha512-U+HFai5+zmJCkK86QsaJtoITlboZHBqrVketcO2ROv865xfCMSFpELQoz1GkX5GzME8pTa+3kbKrZHQtI0gdbw=="],
 
-    "@chronista-club/agent-chat": ["@chronista-club/agent-chat@file:../../../vendor/agent-chat/packages/chat", { "peerDependencies": { "solid-js": "^1.9.0" } }],
+    "@chronista-club/agent-chat": ["@chronista-club/agent-chat@file:../../../vendor/agent-chat/packages/chat", { "peerDependencies": { "@solidjs/web": "^2.0.0", "solid-js": "^2.0.0" } }],
 
     "@chronista-club/creo-ui": ["@chronista-club/creo-ui@0.32.0", "", { "peerDependencies": { "@solidjs/web": "^2.0.0", "solid-js": "^2.0.0" } }, "sha512-V+M1fLwK8nVUFgBRKipZdQpUWv0iWRO0yVr+9QkIhXg6hgAqGh8whQYLhwlta73vmsGSqPGwo+Zz3aGNnsQIaQ=="],
 
