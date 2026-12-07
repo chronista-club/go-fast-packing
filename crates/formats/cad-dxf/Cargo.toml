@@ -6,7 +6,6 @@ edition = "2024"
 
 [dependencies]
 cad-core = { path = "../../cad/cad-core" }
-thiserror = { workspace = true }
 encoding_rs = "0.8"
 
 [dev-dependencies]

@@ -16,12 +16,8 @@ path = "src/bin/stl.rs"
 cad-core = { path = "../../cad/cad-core" }
 serde = { workspace = true }
 serde_json = { workspace = true }
-glam = { workspace = true }
 uuid = { workspace = true }
 byteorder = "1.5"
-sha2 = "0.10"
-chrono = { workspace = true }
-club-kdl = { workspace = true }
 
 [dev-dependencies]
 # golden テスト: 正典 fixture + golden ヘルパを cad-core から借りる。

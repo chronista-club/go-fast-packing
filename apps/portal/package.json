@@ -4,7 +4,7 @@
   "description": "GFP portal + docs (static, Caddy-served)",
   "private": true,
   "type": "module",
-  "dependencies": {
+  "devDependencies": {
     "@chronista-club/creo-ui": "^0.30.0"
   }
 }
