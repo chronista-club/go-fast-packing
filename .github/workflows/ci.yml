@@ -1,6 +1,7 @@
 name: CI
 
 on:
+  workflow_dispatch:
   push:
     branches: [nightly, main]
   pull_request:
@@ -56,7 +57,9 @@ jobs:
         run: cargo build --release -p gfp-estimate
 
       - name: Test gfp-estimate
-        run: cargo test -p gfp-estimate
+        run: |
+          cargo test -p gfp-estimate
+          cargo clippy -p gfp-estimate --all-targets -- -D warnings
 
       - name: Test CAD model and derived golden files
         run: |
