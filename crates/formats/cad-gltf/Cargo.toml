@@ -4,18 +4,9 @@ version.workspace = true
 license.workspace = true
 edition = "2024"
 
-[lib]
-# rlib: 通常の Rust crate として他 crate から利用可能
-# cdylib: Wasm (wasm-pack) ビルドで必要 (C ABI 互換 dylib)
-crate-type = ["cdylib", "rlib"]
-
 [[bin]]
 name = "cad-gltf-export"
 path = "src/bin/export.rs"
-
-[[bin]]
-name = "cad-gltf-build-sample"
-path = "src/bin/build_sample.rs"
 
 [[bin]]
 name = "cad-gltf-stl"
@@ -36,9 +27,3 @@ club-kdl = { workspace = true }
 # golden テスト: 正典 fixture + golden ヘルパを cad-core から借りる。
 # test-support feature は dev-dep 専用 = 出荷ビルドには載らない。
 cad-core = { path = "../../cad/cad-core", features = ["test-support"] }
-
-# Wasm32 ターゲット時のみ wasm-bindgen を追加 (JS 相互運用)
-[target.'cfg(target_arch = "wasm32")'.dependencies]
-wasm-bindgen = "0.2"
-serde-wasm-bindgen = "0.6"
-console_error_panic_hook = "0.1"

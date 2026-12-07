@@ -96,10 +96,6 @@ pub fn mcp_servers_from_inject(mcp: Option<&McpInject>) -> anyhow::Result<Vec<Va
     let Some(mcp) = mcp else {
         return Ok(Vec::new());
     };
-    anyhow::ensure!(
-        mcp.api_key.is_none(),
-        "Gemini の積算 MCP はローカルモードに対応しています"
-    );
     let value: Value = serde_json::from_str(&mcp.mcp_config_json)?;
     let servers = value
         .get("mcpServers")

@@ -31,7 +31,7 @@ try {
         onPickCaseDir:()=>{picks++;}, onCancelCreate:()=>setPicked(null),
         onBrowseBox:()=>{}, onCreateProject:name=>{created=name;setPicked(null);},
         onSettings:()=>{}, onSwitch:()=>{}, onRemoveClick:()=>{}, onRename:()=>{},
-        onRelinkCaseDir:()=>{}, onMcpLogin:()=>{}, onMcpLogout:()=>{},
+        onRelinkCaseDir:()=>{},
       }), document.getElementById('root'));
       const delay = () => new Promise(resolve=>setTimeout(resolve,0));
       (async()=>{

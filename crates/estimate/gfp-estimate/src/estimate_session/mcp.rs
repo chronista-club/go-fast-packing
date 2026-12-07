@@ -31,7 +31,6 @@ use serde::Deserialize;
 use serde_json::json;
 use std::sync::Arc;
 
-use super::EventSender;
 use super::model::{
     BuildingAttrs, BuildingView, ItemSource, SessionDocument, SessionItem, SourceRegion,
     bundled_extract, session_to_csv, session_view,
@@ -119,30 +118,19 @@ pub struct EstimateMcp {
     #[allow(dead_code)]
     prompt_router: PromptRouter<Self>,
     store: Arc<EstimateSessionStore>,
-    events: EventSender,
     /// アップ原本 (一次資料) の保存先 (content-addressed `{sha256}.pdf`、originals.rs)。
     /// RenderRegion tool が SessionDocument.sha256 から PDF パスを解決するために使う。
     docs_dir: std::path::PathBuf,
-    /// ローカル (stdio) モードか。true のとき CreateSession がローカルパスの図面を
-    /// 直接読める (Desktop-first 試用導線)。HTTP (リモート) では必ず false —
-    /// パスは利用者ではなくサーバのファイルシステムを指してしまうため。
-    local_fs: bool,
-    /// 案件フォルダの台帳 (L-3 = R3)。gfp-app が `GFP_CASE_DIR` で注入したときだけ Some。
+    /// 案件フォルダの台帳。gfp-app が `GFP_CASE_DIR` で注入したときだけ Some。
     /// 案件フォルダ内の PDF は複製せず台帳参照 (`source_path` + sha256)、セッションは最新の
-    /// 受領スナップショットに pin される。REST / Desktop 未紐付けは None (従来どおり原本コピー)。
+    /// 受領スナップショットに pin される。未紐付けは None (従来どおり原本コピー)。
     case: Option<super::case_sources::CaseSources>,
-    /// 納品台帳 (L-5)。`ExportCsv` が納品物の sha256 / 置き場 / revision / pin を追記する。
-    /// ローカルは `<案件>/GFP/estimate/deliveries.jsonl` (sessions.kdl の隣)、HTTP は REST と同じ台帳。
-    /// None なら記録しない (納品自体は落とさない、REST と同じ判断)。
+    /// 納品台帳。`ExportCsv` が納品物の sha256 / 置き場 / revision / pin を追記する。
     delivery: Option<crate::delivery::DeliveryLedger>,
 }
 
 impl EstimateMcp {
     fn reference_case_dir(&self) -> anyhow::Result<std::path::PathBuf> {
-        anyhow::ensure!(
-            self.local_fs,
-            "参照 PDF の読取はローカル (stdio) モード専用です"
-        );
         self.case
             .as_ref()
             .map(|case| case.case_dir().to_path_buf())
@@ -155,9 +143,7 @@ impl EstimateMcp {
 
     pub fn new(
         store: Arc<EstimateSessionStore>,
-        events: EventSender,
         docs_dir: std::path::PathBuf,
-        local_fs: bool,
         case: Option<super::case_sources::CaseSources>,
         delivery: Option<crate::delivery::DeliveryLedger>,
     ) -> Self {
@@ -165,19 +151,10 @@ impl EstimateMcp {
             tool_router: Self::tool_router(),
             prompt_router: Self::prompt_router(),
             store,
-            events,
             docs_dir,
-            local_fs,
             case,
             delivery,
         }
-    }
-
-    /// 変更成功時に SessionChanged を流す
-    fn broadcast(&self, session_id: &str, revision: u64) {
-        let _ = self
-            .events
-            .send(json!({"session_id": session_id, "revision": revision}));
     }
 }
 
@@ -745,14 +722,7 @@ impl EstimateMcp {
         cancelled: impl std::future::Future<Output = ()>,
     ) -> ToolReply {
         let mut cancelled = std::pin::pin!(cancelled);
-        if !self.local_fs {
-            return error_json(&json!({
-                "error": "CreateSession はローカル (stdio) モード専用です。リモートでは app.gfp.works から資料をアップロードするか、AddDocument (base64) を使ってください。"
-            }));
-        }
 
-        // REST create_session (routes.rs) と同じパイプライン: 抽出 → 原本の受け入れ → 主図面 → 初期積算。
-        // 原本は L-3 で「案件フォルダ内なら複製せず台帳参照 (source_path)、外ならコピー」になった。
         let mut extracts: Vec<(
             String,
             crate::extract::BuildingExtract,
@@ -887,16 +857,13 @@ impl EstimateMcp {
             )
             .await
         {
-            Ok(session) => {
-                self.broadcast(&session.id, session.revision);
-                to_json_text(&json!({
-                    "session": session_view(&session),
-                    // 「◯月◯日受領図による」を LLM が言えるように (台帳が無ければ null)
-                    "pinned": pinned.as_ref().map(|s| s.to_pinned_json()),
-                    "pin_stale": pin_stale,
-                    "hint": pin_stale.then_some(PIN_STALE_HINT),
-                }))
-            }
+            Ok(session) => to_json_text(&json!({
+                "session": session_view(&session),
+                // 「◯月◯日受領図による」を LLM が言えるように (台帳が無ければ null)
+                "pinned": pinned.as_ref().map(|s| s.to_pinned_json()),
+                "pin_stale": pin_stale,
+                "hint": pin_stale.then_some(PIN_STALE_HINT),
+            })),
             Err(e) => error_json(&json!({"error": format!("保存エラー: {e}")})),
         }
     }
@@ -931,14 +898,9 @@ impl EstimateMcp {
 
     #[tool(
         name = "ExportCsv",
-        description = "積算セッションを CSV (Excel 互換・UTF-8 BOM・列: 工事種別/名称/仕様/数量/単位/単価/基本料/金額/確度/備考、末尾に合計と要確定リスト) で**納品**する — ローカル (stdio) 専用、課金ゲート無し (local-first)。gfp-app から使うときは out_dir を省略すると案件フォルダの GFP/ に 見積_YYYYMMDD.csv として書く (同日 2 回目は _2 の枝番。既存ファイルは上書きしない = 納品は不変イベント)。納品台帳 (GFP/estimate/deliveries.jsonl) に sha256・revision・snapshot_id (どの受領図によるか) を追記する。応答の pending_confirmations が 0 でなければ、CSV 末尾の要確定リストに載る行数なので、ユーザーに件数と主な行を伝え、確定できるものは UpdateItem で confidence=confirmed に上げてから出し直すことを勧める (出し直しは枝番で別ファイルになる)。応答に pin.pin_behind=true があれば『古い受領図による納品』になることを伝える。gfp-app から (案件フォルダ注入時) は out_dir を渡さないこと — 渡すとエラー (納品物は案件フォルダの GFP/ に固定。任意の場所へ書く経路は無い)。案件フォルダが注入されていない (Claude Desktop の gfp-local) ときだけ out_dir を指定する (~/ 可。台帳はマシン側の estimate/deliveries.jsonl)。リモート (HTTP) 接続ではエラー (パスはサーバ側を指してしまう。リモートは app.gfp.works の CSV ダウンロード)。"
+        description = "積算セッションを CSV (Excel 互換・UTF-8 BOM・列: 工事種別/名称/仕様/数量/単位/単価/基本料/金額/確度/備考、末尾に合計と要確定リスト) で**納品**する。gfp-app から使うときは out_dir を省略すると案件フォルダの GFP/ に 見積_YYYYMMDD.csv として書く (同日 2 回目は _2 の枝番。既存ファイルは上書きしない = 納品は不変イベント)。納品台帳 (GFP/estimate/deliveries.jsonl) に sha256・revision・snapshot_id (どの受領図によるか) を追記する。応答の pending_confirmations が 0 でなければ、CSV 末尾の要確定リストに載る行数なので、ユーザーに件数と主な行を伝え、確定できるものは UpdateItem で confidence=confirmed に上げてから出し直すことを勧める (出し直しは枝番で別ファイルになる)。応答に pin.pin_behind=true があれば『古い受領図による納品』になることを伝える。gfp-app から (案件フォルダ注入時) は out_dir を渡さないこと — 渡すとエラー (納品物は案件フォルダの GFP/ に固定。任意の場所へ書く経路は無い)。案件フォルダが注入されていない (単体 stdio 接続) ときだけ out_dir を指定する (~/ 可。台帳はマシン側の estimate/deliveries.jsonl)。"
     )]
     async fn export_csv(&self, Parameters(i): Parameters<ExportCsvInput>) -> ToolReply {
-        if !self.local_fs {
-            return ToolReply::failure(
-                "Error: ExportCsv はローカル (stdio) 専用です — リモートでは app.gfp.works の CSV ダウンロード (/api/estimate/sessions/{id}/export.csv) を使ってください",
-            );
-        }
         let Some(session) = self.store.get(&i.session_id).await else {
             return not_found(&i.session_id);
         };
@@ -1092,10 +1054,7 @@ impl EstimateMcp {
         };
         let item_id = item.id.clone();
         match self.store.add_item(&i.session_id, item).await {
-            Ok(revision) => {
-                self.broadcast(&i.session_id, revision);
-                to_json_text(&json!({ "item_id": item_id, "revision": revision }))
-            }
+            Ok(revision) => to_json_text(&json!({ "item_id": item_id, "revision": revision })),
             Err(e) => ToolReply::failure(format!("Error: {e}")),
         }
     }
@@ -1111,10 +1070,7 @@ impl EstimateMcp {
             .update_item(&i.session_id, &i.item_id, &patch)
             .await
         {
-            Ok(revision) => {
-                self.broadcast(&i.session_id, revision);
-                to_json_text(&json!({ "revision": revision }))
-            }
+            Ok(revision) => to_json_text(&json!({ "revision": revision })),
             Err(e) => ToolReply::failure(format!("Error: {e}")),
         }
     }
@@ -1125,10 +1081,7 @@ impl EstimateMcp {
     )]
     async fn delete_item(&self, Parameters(i): Parameters<DeleteItemInput>) -> ToolReply {
         match self.store.delete_item(&i.session_id, &i.item_id).await {
-            Ok(revision) => {
-                self.broadcast(&i.session_id, revision);
-                to_json_text(&json!({ "revision": revision }))
-            }
+            Ok(revision) => to_json_text(&json!({ "revision": revision })),
             Err(e) => ToolReply::failure(format!("Error: {e}")),
         }
     }
@@ -1444,7 +1397,6 @@ impl EstimateMcp {
                     .iter()
                     .map(super::model::SessionItem::amount)
                     .fold(0i64, i64::saturating_add);
-                self.broadcast(&i.session_id, gone.revision);
                 to_json_text(&json!({ "deleted": true, "session": summary(&gone, gone_total) }))
             }
             Err(e) => ToolReply::failure(format!("Error: {e}")),
@@ -1457,16 +1409,13 @@ impl EstimateMcp {
     )]
     async fn delete_document(&self, Parameters(i): Parameters<DeleteDocumentInput>) -> ToolReply {
         match self.store.remove_document(&i.session_id, &i.doc_id).await {
-            Ok(r) => {
-                self.broadcast(&i.session_id, r.revision);
-                to_json_text(&json!({
-                    "revision": r.revision,
-                    // 失われた出典 (復元できない)。0 でなければユーザーに伝えること
-                    "pruned_sources": r.pruned_sources,
-                    "affected_items": r.affected_items,
-                    "affected_reconciliation": r.affected_reconciliation,
-                }))
-            }
+            Ok(r) => to_json_text(&json!({
+                "revision": r.revision,
+                // 失われた出典 (復元できない)。0 でなければユーザーに伝えること
+                "pruned_sources": r.pruned_sources,
+                "affected_items": r.affected_items,
+                "affected_reconciliation": r.affected_reconciliation,
+            })),
             Err(e) => ToolReply::failure(format!("Error: {e}")),
         }
     }
@@ -1479,7 +1428,7 @@ impl EstimateMcp {
         let patch = serde_json::Value::Object(i.patch.into_iter().collect());
         match self.store.update_session(&i.session_id, &patch).await {
             Ok(revision) => {
-                self.broadcast(&i.session_id, revision);
+                let _ = revision;
                 match self.store.get(&i.session_id).await {
                     // building は用途・構造の解決結果だけなので、view を組み立てる必要はない
                     Some(s) => to_json_text(&json!({
@@ -1520,12 +1469,7 @@ impl EstimateMcp {
             Err(e) => return ToolReply::failure(format!("Error: {e}")),
         };
         match self.store.record_confirmation(request).await {
-            Ok(receipt) => {
-                if !receipt.already_applied {
-                    self.broadcast(&receipt.target.session_id, receipt.current.revision);
-                }
-                to_json_text(&json!(receipt))
-            }
+            Ok(receipt) => to_json_text(&json!(receipt)),
             Err(e) => ToolReply::failure(format!("Error: {e}")),
         }
     }
@@ -1553,12 +1497,7 @@ impl EstimateMcp {
             Err(e) => return ToolReply::failure(format!("Error: {e}")),
         };
         match self.store.record_premise(request).await {
-            Ok(receipt) => {
-                if !receipt.already_applied {
-                    self.broadcast(&receipt.target.session_id, receipt.current.revision);
-                }
-                to_json_text(&json!(receipt))
-            }
+            Ok(receipt) => to_json_text(&json!(receipt)),
             Err(e) => ToolReply::failure(format!("Error: {e}")),
         }
     }
@@ -1586,12 +1525,7 @@ impl EstimateMcp {
             Err(e) => return ToolReply::failure(format!("Error: {e}")),
         };
         match self.store.record_strategy(request).await {
-            Ok(receipt) => {
-                if !receipt.already_applied {
-                    self.broadcast(&receipt.target.session_id, receipt.current.revision);
-                }
-                to_json_text(&json!(receipt))
-            }
+            Ok(receipt) => to_json_text(&json!(receipt)),
             Err(e) => ToolReply::failure(format!("Error: {e}")),
         }
     }
@@ -1689,12 +1623,7 @@ impl EstimateMcp {
             Err(e) => return ToolReply::failure(format!("Error: {e}")),
         };
         match self.store.record_review(request).await {
-            Ok(receipt) => {
-                if !receipt.already_applied {
-                    self.broadcast(&receipt.target.session_id, receipt.current.revision);
-                }
-                to_json_text(&json!(receipt))
-            }
+            Ok(receipt) => to_json_text(&json!(receipt)),
             Err(e) => ToolReply::failure(format!("Error: {e}")),
         }
     }
@@ -1753,12 +1682,7 @@ impl EstimateMcp {
             Err(e) => return ToolReply::failure(format!("Error: {e}")),
         };
         match self.store.record_costing(request).await {
-            Ok(receipt) => {
-                if !receipt.already_applied {
-                    self.broadcast(&receipt.target.session_id, receipt.current.revision);
-                }
-                to_json_text(&json!(receipt))
-            }
+            Ok(receipt) => to_json_text(&json!(receipt)),
             Err(e) => ToolReply::failure(format!("Error: {e}")),
         }
     }
@@ -1792,12 +1716,7 @@ impl EstimateMcp {
             Err(e) => return ToolReply::failure(format!("Error: {e}")),
         };
         match self.store.record_quantity_calculation(request).await {
-            Ok(receipt) => {
-                if !receipt.already_applied {
-                    self.broadcast(&receipt.target.session_id, receipt.current.revision);
-                }
-                to_json_text(&json!(receipt))
-            }
+            Ok(receipt) => to_json_text(&json!(receipt)),
             Err(e) => ToolReply::failure(format!("Error: {e}")),
         }
     }
@@ -1813,10 +1732,7 @@ impl EstimateMcp {
             .update_document(&i.session_id, &i.doc_id, &patch)
             .await
         {
-            Ok(revision) => {
-                self.broadcast(&i.session_id, revision);
-                to_json_text(&json!({ "revision": revision }))
-            }
+            Ok(revision) => to_json_text(&json!({ "revision": revision })),
             Err(e) => ToolReply::failure(format!("Error: {e}")),
         }
     }
@@ -1830,8 +1746,7 @@ impl EstimateMcp {
         Parameters(i): Parameters<AddDocumentInput>,
         ctx: RequestContext<RoleServer>,
     ) -> ToolReply {
-        // 入力は base64 (リモート可) / ローカルパス (stdio 専用、CreateSession と同じ local_fs ガード) の
-        // 二経路。パス経路は L-3 で add_document_from_path (台帳参照 + pin) に分かれ、
+        // 入力は base64 / ローカルパスの二経路。パス経路は add_document_from_path (台帳参照 + pin) に分かれ、
         // 両経路は bundle_document で合流する。
         let (filename, b64) = match (&i.pdf_base64, &i.pdf_path) {
             (Some(b), _) => {
@@ -1843,11 +1758,6 @@ impl EstimateMcp {
                 (i.filename.clone(), b.clone())
             }
             (None, Some(p)) => {
-                if !self.local_fs {
-                    return error_json(&json!({
-                        "error": "pdf_path はローカル (stdio) モード専用です。リモートでは pdf_base64 か app.gfp.works のアップロードを使ってください。"
-                    }));
-                }
                 let path = expand_home(p);
                 let fname = if i.filename.trim().is_empty() {
                     path.file_name()
@@ -1869,16 +1779,13 @@ impl EstimateMcp {
                 )
                 .await
                 {
-                    Ok(b) => {
-                        self.broadcast(&i.session_id, b.revision);
-                        to_json_text(&json!({
-                            "doc_id": b.doc_id,
-                            "revision": b.revision,
-                            "pinned": b.pinned.as_ref().map(|s| s.to_pinned_json()),
-                            "pin_stale": b.pin_stale,
-                            "hint": b.pin_stale.then_some(PIN_STALE_HINT),
-                        }))
-                    }
+                    Ok(b) => to_json_text(&json!({
+                        "doc_id": b.doc_id,
+                        "revision": b.revision,
+                        "pinned": b.pinned.as_ref().map(|s| s.to_pinned_json()),
+                        "pin_stale": b.pin_stale,
+                        "hint": b.pin_stale.then_some(PIN_STALE_HINT),
+                    })),
                     Err(e) => ToolReply::failure(format!("Error: {e}")),
                 };
             }
@@ -1901,7 +1808,6 @@ impl EstimateMcp {
         .await
         {
             Ok((doc_id, revision)) => {
-                self.broadcast(&i.session_id, revision);
                 to_json_text(&json!({ "doc_id": doc_id, "revision": revision }))
             }
             Err(e) => ToolReply::failure(format!("Error: {e}")),
@@ -2092,14 +1998,7 @@ mod quantity_confirmation_tests {
             )
             .await
             .unwrap();
-        let mcp = EstimateMcp::new(
-            store.clone(),
-            super::super::new_event_bus(),
-            tmp.path().join("docs"),
-            true,
-            None,
-            None,
-        );
+        let mcp = EstimateMcp::new(store.clone(), tmp.path().join("docs"), None, None);
         let before = read_session(&mcp, &session.id).await;
         let flags = quantity_flags(&before);
         assert_eq!(flags.len(), 1);
@@ -2253,14 +2152,7 @@ mod pin_status_tests {
         let plain = store.create("案件2", vec![], vec![], vec![]).await.unwrap();
         let docs_dir = tmp.path().join("docs");
 
-        let mcp = EstimateMcp::new(
-            store.clone(),
-            super::super::new_event_bus(),
-            docs_dir.clone(),
-            true,
-            Some(case),
-            None,
-        );
+        let mcp = EstimateMcp::new(store.clone(), docs_dir.clone(), Some(case), None);
         let v: serde_json::Value = serde_json::from_str(
             &mcp.get_session(Parameters(SessionIdInput {
                 session_id: pinned.id.clone(),
@@ -2289,14 +2181,7 @@ mod pin_status_tests {
         assert!(v.get("pin_behind").is_none());
 
         // 台帳を注入していない (Claude Desktop / REST) なら pin があっても足さない
-        let no_case = EstimateMcp::new(
-            store,
-            super::super::new_event_bus(),
-            docs_dir,
-            true,
-            None,
-            None,
-        );
+        let no_case = EstimateMcp::new(store, docs_dir, None, None);
         let v: serde_json::Value = serde_json::from_str(
             &no_case
                 .get_session(Parameters(SessionIdInput {
@@ -2355,14 +2240,7 @@ mod export_csv_tests {
             )
             .await
             .unwrap();
-        let mcp = EstimateMcp::new(
-            store.clone(),
-            super::super::new_event_bus(),
-            tmp.path().join("docs"),
-            true,
-            None,
-            None,
-        );
+        let mcp = EstimateMcp::new(store.clone(), tmp.path().join("docs"), None, None);
         let input: AddItemInput = serde_json::from_value(json!({
             "session_id":session.id, "category":"躯体", "name":"コンクリート", "quantity":10,
             "unit":"m³", "unit_price":24000, "quantity_confidence":"confirmed",
@@ -2432,9 +2310,7 @@ mod export_csv_tests {
         .unwrap();
         let mcp = EstimateMcp::new(
             store.clone(),
-            super::super::new_event_bus(),
             tmp.path().join("docs"),
-            true,
             Some(case.clone()),
             Some(ledger),
         );
@@ -2529,14 +2405,7 @@ mod export_csv_tests {
         let ledger = crate::delivery::DeliveryLedger::open(tmp.path().join("deliveries.jsonl"))
             .await
             .unwrap();
-        let mcp = EstimateMcp::new(
-            store.clone(),
-            super::super::new_event_bus(),
-            tmp.path().join("docs"),
-            true,
-            None,
-            Some(ledger),
-        );
+        let mcp = EstimateMcp::new(store.clone(), tmp.path().join("docs"), None, Some(ledger));
         let v = call(&mcp, &s.id, None).await;
         assert!(
             v["_raw"].as_str().unwrap().contains("out_dir"),
@@ -2555,27 +2424,6 @@ mod export_csv_tests {
         let raw = std::fs::read_to_string(tmp.path().join("deliveries.jsonl")).unwrap();
         let rec: serde_json::Value = serde_json::from_str(raw.lines().next().unwrap()).unwrap();
         assert_eq!(rec["path"], v["path"], "案件外は絶対パスで記録");
-
-        // リモート (HTTP) は拒否 — パスはサーバのファイルシステムを指してしまう。実配線 (main.rs) と
-        // 同じく台帳を持たせた形で、台帳に触れる前に断ることを確認する
-        let remote_ledger =
-            crate::delivery::DeliveryLedger::open(tmp.path().join("remote-deliveries.jsonl"))
-                .await
-                .unwrap();
-        let remote = EstimateMcp::new(
-            store,
-            super::super::new_event_bus(),
-            tmp.path().join("docs"),
-            false,
-            None,
-            Some(remote_ledger),
-        );
-        let v = call(&remote, &s.id, Some(out.to_str().unwrap())).await;
-        assert!(v["_raw"].as_str().unwrap().starts_with("Error:"));
-        assert!(
-            !tmp.path().join("remote-deliveries.jsonl").exists(),
-            "台帳には触れない"
-        );
     }
 
     #[cfg(unix)]
@@ -2599,9 +2447,7 @@ mod export_csv_tests {
         .unwrap();
         let mcp = EstimateMcp::new(
             store,
-            super::super::new_event_bus(),
             tmp.path().join("docs"),
-            true,
             Some(case.clone()),
             Some(ledger),
         );
@@ -2643,9 +2489,7 @@ mod export_csv_tests {
             .unwrap();
         let mcp = EstimateMcp::new(
             store,
-            super::super::new_event_bus(),
             tmp.path().join("docs"),
-            true,
             Some(case.clone()),
             Some(ledger),
         );
@@ -2696,14 +2540,7 @@ mod export_csv_tests {
         let ledger = crate::delivery::DeliveryLedger::open(ledger_path)
             .await
             .unwrap();
-        let mcp = EstimateMcp::new(
-            store,
-            super::super::new_event_bus(),
-            tmp.path().join("docs"),
-            true,
-            None,
-            Some(ledger),
-        );
+        let mcp = EstimateMcp::new(store, tmp.path().join("docs"), None, Some(ledger));
         let out = tmp.path().join("納品");
         let v = call(&mcp, &s.id, Some(out.to_str().unwrap())).await;
         assert_eq!(
@@ -2745,9 +2582,7 @@ mod export_csv_tests {
             .unwrap();
         let mcp = EstimateMcp::new(
             store,
-            super::super::new_event_bus(),
             tmp.path().join("docs"),
-            true,
             Some(case.clone()),
             Some(ledger),
         );
@@ -2828,9 +2663,7 @@ mod store_version_tests {
             .unwrap();
         let mcp = EstimateMcp::new(
             Arc::clone(&store),
-            super::super::new_event_bus(),
             tmp.path().join("docs"),
-            true,
             None,
             Some(ledger.clone()),
         );
@@ -2953,14 +2786,7 @@ mod store_version_tests {
         .unwrap();
         std::fs::write(&path, &future).unwrap();
         let store = Arc::new(EstimateSessionStore::open(path.clone()).await.unwrap());
-        let mcp = EstimateMcp::new(
-            store,
-            super::super::new_event_bus(),
-            tmp.path().join("docs"),
-            true,
-            None,
-            None,
-        );
+        let mcp = EstimateMcp::new(store, tmp.path().join("docs"), None, None);
         let v: serde_json::Value = serde_json::from_str(&mcp.list_sessions().await).unwrap();
         assert_eq!(v["sessions"], json!([]));
         assert!(
@@ -3119,14 +2945,7 @@ mod tool_error_tests {
                 .await
                 .unwrap(),
         );
-        EstimateMcp::new(
-            store,
-            super::super::new_event_bus(),
-            root.join("docs"),
-            false,
-            None,
-            None,
-        )
+        EstimateMcp::new(store, root.join("docs"), None, None)
     }
 
     #[tokio::test]
@@ -3143,9 +2962,11 @@ mod tool_error_tests {
     }
 
     #[tokio::test]
-    async fn rejected_local_operation_is_a_tool_error() {
+    async fn missing_pdf_path_on_create_is_a_tool_error() {
         let root = tempfile::tempdir().unwrap();
-        let input = serde_json::from_value(json!({"project_name":"p", "pdf_paths":[]})).unwrap();
+        let missing = root.path().join("missing.pdf");
+        let input =
+            serde_json::from_value(json!({"project_name":"p", "pdf_paths":[missing]})).unwrap();
         let result = server(root.path())
             .await
             .create_session_inner(input, std::future::pending())

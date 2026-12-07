@@ -15,7 +15,7 @@ use tokio::process::Child;
 use tokio::sync::broadcast;
 
 use super::event::EchoesEvent;
-use super::mcp_auth::{ENV_API_KEY, McpInject};
+use super::mcp_auth::McpInject;
 use super::translate::EchoesTranslator;
 
 /// SessionInit で観測した session id の記録 seam（seam②）。
@@ -321,15 +321,7 @@ impl EchoesAgentHost {
         if let Some(ref sid) = config.resume_session_id {
             cmd.arg("--resume").arg(sid);
         }
-        // 積算 MCP（SPEC docs/ECHOES-MCP-AUTH.md §3.3）: credential があれば `--mcp-config` で
-        // server `gfp` を注入する。キーは **env でだけ**渡し（argv に出さない）、helper script が
-        // env から `Gfp-Api-Key` ヘッダを作る。`.mcp.json` の `gfp-oauth` とは別名なので共存する。
         cmd.args(mcp_cli_args(config.mcp.as_ref()));
-        if let Some(ref m) = config.mcp
-            && let Some(ref key) = m.api_key
-        {
-            cmd.env(ENV_API_KEY, key);
-        }
 
         cmd.stdin(Stdio::piped());
         cmd.stdout(Stdio::piped());
@@ -740,7 +732,6 @@ mod tests {
     fn mcp_cli_args_only_when_injected() {
         assert!(mcp_cli_args(None).is_empty());
         let inj = McpInject {
-            api_key: Some("gfp_secret".into()),
             mcp_config_json: "{\"mcpServers\":{}}".into(),
         };
         let args = mcp_cli_args(Some(&inj));
@@ -751,8 +742,6 @@ mod tests {
                 "{\"mcpServers\":{}}".to_string()
             ]
         );
-        // キー本体は argv に出ない（env で渡す）。
-        assert!(!args.iter().any(|a| a.contains("gfp_secret")));
     }
 
     #[test]

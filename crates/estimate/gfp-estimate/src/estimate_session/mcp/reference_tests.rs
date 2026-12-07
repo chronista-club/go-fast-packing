@@ -137,15 +137,7 @@ fn pdf_bytes() -> Vec<u8> {
     pdf.into_bytes()
 }
 
-async fn setup(
-    root: &Path,
-    local: bool,
-    attached: bool,
-) -> (
-    Client,
-    Arc<EstimateSessionStore>,
-    tokio::sync::broadcast::Receiver<serde_json::Value>,
-) {
+async fn setup(root: &Path, attached: bool) -> (Client, Arc<EstimateSessionStore>) {
     std::fs::create_dir_all(root.join("GFP/reference/123")).unwrap();
     std::fs::write(root.join(REFERENCE), pdf_bytes()).unwrap();
     std::fs::write(
@@ -162,18 +154,16 @@ async fn setup(
         .create("independent estimate", vec![], vec![], vec![])
         .await
         .unwrap();
-    let events = super::super::new_event_bus();
-    let receiver = events.subscribe();
     let case = attached.then(|| super::super::case_sources::CaseSources::new(root.to_path_buf()));
-    let mcp = EstimateMcp::new(store.clone(), events, root.join("docs"), local, case, None);
-    (Client::start(mcp).await, store, receiver)
+    let mcp = EstimateMcp::new(store.clone(), root.join("docs"), case, None);
+    (Client::start(mcp).await, store)
 }
 
 #[cfg(unix)]
 #[tokio::test]
 async fn reference_table_and_image_do_not_register_or_modify_estimate_data() {
     let tmp = tempfile::tempdir().unwrap();
-    let (mut client, store, mut events) = setup(tmp.path(), true, true).await;
+    let (mut client, store) = setup(tmp.path(), true).await;
     let store_before = std::fs::read(tmp.path().join("sessions.kdl")).unwrap();
     let sources_before = std::fs::read(tmp.path().join("GFP/sources.json")).unwrap();
     let reply = client
@@ -223,15 +213,7 @@ async fn reference_table_and_image_do_not_register_or_modify_estimate_data() {
     assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
     assert_eq!(u32::from_be_bytes(png[16..20].try_into().unwrap()), 400);
     assert_eq!(u32::from_be_bytes(png[20..24].try_into().unwrap()), 180);
-    // server を閉じると最後の sender が drop され Closed になるため、接続中に無通知を確かめる。
-    let event = events.try_recv();
-    assert!(
-        matches!(
-            event,
-            Err(tokio::sync::broadcast::error::TryRecvError::Empty)
-        ),
-        "unexpected event: {event:?}"
-    );
+    let _ = &store;
     client.close().await;
     assert_eq!(
         std::fs::read(tmp.path().join("sessions.kdl")).unwrap(),
@@ -252,7 +234,7 @@ async fn reference_table_and_image_do_not_register_or_modify_estimate_data() {
 #[tokio::test]
 async fn reference_reader_rejects_invalid_paths_and_regions() {
     let tmp = tempfile::tempdir().unwrap();
-    let (mut client, _, _) = setup(tmp.path(), true, true).await;
+    let (mut client, _) = setup(tmp.path(), true).await;
     for path in [
         "",
         "../secret.pdf",
@@ -289,7 +271,7 @@ async fn reference_reader_rejects_invalid_paths_and_regions() {
 #[case("RenderReferenceRegion")]
 async fn reference_reader_rejects_pages_outside_poppler_range(#[case] tool: &str) {
     let tmp = tempfile::tempdir().unwrap();
-    let (mut client, _, _) = setup(tmp.path(), true, true).await;
+    let (mut client, _) = setup(tmp.path(), true).await;
     for page in [u32::MAX, i32::MAX as u32 + 1] {
         let response = client
             .call(tool, json!({"reference_path":REFERENCE,"page":page}))
@@ -304,28 +286,25 @@ async fn reference_reader_rejects_pages_outside_poppler_range(#[case] tool: &str
 }
 
 #[tokio::test]
-async fn reference_reader_requires_local_mode_and_an_attached_case() {
-    for (local, attached, message) in [(false, true, "stdio"), (true, false, "案件フォルダ")]
-    {
-        let tmp = tempfile::tempdir().unwrap();
-        let (mut client, _, _) = setup(tmp.path(), local, attached).await;
-        for tool in ["ExtractReferenceTable", "RenderReferenceRegion"] {
-            assert_error(
-                &client
-                    .call(tool, json!({"reference_path":REFERENCE,"page":1}))
-                    .await,
-                message,
-            );
-        }
-        client.close().await;
+async fn reference_reader_requires_an_attached_case() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut client, _) = setup(tmp.path(), false).await;
+    for tool in ["ExtractReferenceTable", "RenderReferenceRegion"] {
+        assert_error(
+            &client
+                .call(tool, json!({"reference_path":REFERENCE,"page":1}))
+                .await,
+            "案件フォルダ",
+        );
     }
+    client.close().await;
 }
 
 #[cfg(unix)]
 #[tokio::test]
 async fn reference_image_refuses_a_different_pdf_version() {
     let tmp = tempfile::tempdir().unwrap();
-    let (mut client, _, _) = setup(tmp.path(), true, true).await;
+    let (mut client, _) = setup(tmp.path(), true).await;
     let response = client
         .call(
             "RenderReferenceRegion",
@@ -343,7 +322,7 @@ async fn reference_image_refuses_a_different_pdf_version() {
 async fn reference_reader_never_follows_leaf_or_parent_symlinks() {
     let tmp = tempfile::tempdir().unwrap();
     let outside = tempfile::tempdir().unwrap();
-    let (mut client, _, _) = setup(tmp.path(), true, true).await;
+    let (mut client, _) = setup(tmp.path(), true).await;
     std::fs::write(outside.path().join("secret.pdf"), pdf_bytes()).unwrap();
     std::os::unix::fs::symlink(
         tmp.path().join(REFERENCE),

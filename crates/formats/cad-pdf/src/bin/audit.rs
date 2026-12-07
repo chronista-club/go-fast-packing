@@ -19,7 +19,6 @@ struct Cli {
     fixtures: PathBuf,
     out_dir: PathBuf,
     verbose: bool,
-    llm: bool,
 }
 
 fn parse_args() -> Cli {
@@ -27,7 +26,6 @@ fn parse_args() -> Cli {
     let mut fixtures = PathBuf::from("sample/fixtures");
     let mut out_dir = PathBuf::from("target");
     let mut verbose = false;
-    let mut llm = false;
     let mut it = args.iter();
     while let Some(arg) = it.next() {
         match arg.as_str() {
@@ -38,7 +36,6 @@ fn parse_args() -> Cli {
                 out_dir = PathBuf::from(it.next().expect("--out <dir>"));
             }
             "-v" | "--verbose" => verbose = true,
-            "--llm" => llm = true,
             "-h" | "--help" => {
                 print_help();
                 std::process::exit(0);
@@ -50,7 +47,6 @@ fn parse_args() -> Cli {
         fixtures,
         out_dir,
         verbose,
-        llm,
     }
 }
 
@@ -66,7 +62,6 @@ OPTIONS:
     --fixtures <dir>   マニフェストのあるフィクスチャディレクトリ (default: sample/fixtures)
     --out <dir>        レポート出力先 (default: target)
     -v, --verbose      詳細ログ
-    --llm              LLM (Claude Sonnet) 補助を有効化 (要 ANTHROPIC_API_KEY)
     -h, --help         ヘルプ表示
 
 OUTPUT:
@@ -120,20 +115,6 @@ fn main() {
             }
             Err(e) => {
                 println!("❌ {}", e);
-            }
-        }
-    }
-
-    // LLM 補助 (--llm フラグ & ANTHROPIC_API_KEY が必要)
-    if cli.llm {
-        match cad_pdf::llm::AnthropicClient::from_env() {
-            Some(client) => {
-                println!("🤖 LLM 補助有効 (Claude Sonnet)");
-                let rt = tokio::runtime::Runtime::new().expect("tokio runtime");
-                rt.block_on(enrich_with_llm(&mut reports, &client, cli.verbose));
-            }
-            None => {
-                eprintln!("⚠️  --llm 指定だが ANTHROPIC_API_KEY が未設定、スキップします");
             }
         }
     }
@@ -443,128 +424,6 @@ fn markdown_to_html(md: &str) -> String {
         "<!DOCTYPE html>\n<html lang=\"ja\"><head><meta charset=\"UTF-8\"><title>GFP 積算評価レポート</title>{}</head><body>{}</body></html>",
         css, body
     )
-}
-
-/// LLM 補助で AccuracyReport を拡充する
-/// - Unknown/Fail 規則の原因を日本語で説明 (最大3件/案件)
-/// - 結果をローカルファイルキャッシュに保存し、2回目以降は API 呼出しを回避
-async fn enrich_with_llm(
-    reports: &mut [cad_pdf::AccuracyReport],
-    client: &cad_pdf::llm::AnthropicClient,
-    verbose: bool,
-) {
-    use cad_pdf::llm_cache::{CachedResult, FileCache, LabelCache, label_key};
-    use futures::future::join_all;
-
-    let cache_path = FileCache::default_path();
-    let mut cache = FileCache::load(&cache_path);
-    if verbose {
-        println!(
-            "💾 キャッシュ: {} 件 (from {})",
-            cache.len(),
-            cache_path.display()
-        );
-    }
-
-    for r in reports.iter_mut() {
-        // Unknown or Fail の rule について、説明を追加
-        let targets: Vec<(String, String)> = r
-            .compliance_checks
-            .iter()
-            .filter(|c| {
-                matches!(
-                    c.status,
-                    cad_pdf::CheckStatus::Unknown | cad_pdf::CheckStatus::Fail
-                )
-            })
-            .take(3)
-            .map(|c| (c.rule_id.clone(), c.rule_title.clone()))
-            .collect();
-
-        if targets.is_empty() {
-            continue;
-        }
-
-        // キャッシュヒットと未ヒットに分離
-        let mut cached_hits: Vec<(String, String)> = Vec::new();
-        let mut to_fetch: Vec<(String, String, String)> = Vec::new(); // (rule_id, title, key)
-        for (rule_id, title) in &targets {
-            let key = label_key("explain", rule_id);
-            if let Some(hit) = cache.get(&key)
-                && let Some(s) = hit.value.as_str()
-            {
-                cached_hits.push((rule_id.clone(), s.to_string()));
-            } else {
-                to_fetch.push((rule_id.clone(), title.clone(), key));
-            }
-        }
-
-        if verbose {
-            println!(
-                "  🤖 {}: cache_hit={} api_fetch={}",
-                r.sample_id,
-                cached_hits.len(),
-                to_fetch.len()
-            );
-        }
-
-        // キャッシュヒットをレポートに反映
-        for (rule_id, text) in cached_hits {
-            if let Some(check) = r
-                .compliance_checks
-                .iter_mut()
-                .find(|c| c.rule_id == rule_id)
-            {
-                let existing = check.message.clone().unwrap_or_default();
-                check.message = Some(if existing.is_empty() {
-                    format!("🤖 {}", text)
-                } else {
-                    format!("{} | 🤖 {}", existing, text)
-                });
-            }
-        }
-
-        // 未ヒットだけ API 呼出
-        if to_fetch.is_empty() {
-            continue;
-        }
-        let context = format!(
-            "サンプル: {}, 床面積: {:.0}m², 壁数: {}",
-            r.sample_id, r.floor_area.actual, r.wall_count.actual
-        );
-        let fetches = to_fetch
-            .iter()
-            .map(|(id, title, _)| client.explain_violation(id, title, &context));
-        let results = join_all(fetches).await;
-
-        for ((rule_id, _, key), result) in to_fetch.iter().zip(results) {
-            if let Ok(text) = result {
-                let trimmed = text.trim().to_string();
-                cache.put(
-                    key.clone(),
-                    CachedResult::from_llm(serde_json::Value::String(trimmed.clone()), 1.0),
-                );
-                if let Some(check) = r
-                    .compliance_checks
-                    .iter_mut()
-                    .find(|c| c.rule_id == *rule_id)
-                {
-                    let existing = check.message.clone().unwrap_or_default();
-                    check.message = Some(if existing.is_empty() {
-                        format!("🤖 {}", trimmed)
-                    } else {
-                        format!("{} | 🤖 {}", existing, trimmed)
-                    });
-                }
-            }
-        }
-    }
-
-    if let Err(e) = cache.save() {
-        eprintln!("⚠️  キャッシュ保存失敗: {}", e);
-    } else if verbose {
-        println!("💾 キャッシュ保存: {} 件", cache.len());
-    }
 }
 
 fn count_statuses_of(r: &cad_pdf::AccuracyReport) -> (usize, usize, usize, usize) {

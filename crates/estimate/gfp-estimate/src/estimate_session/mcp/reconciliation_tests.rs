@@ -20,16 +20,7 @@ async fn mcpで記録と明細の対応を編集し読み直しで照合する()
         .create("MCP検証", vec![doc], vec![item], vec![])
         .await
         .unwrap();
-    let events = super::super::new_event_bus();
-    let mut receiver = events.subscribe();
-    let mcp = EstimateMcp::new(
-        store.clone(),
-        events,
-        tmp.path().join("docs"),
-        true,
-        None,
-        None,
-    );
+    let mcp = EstimateMcp::new(store.clone(), tmp.path().join("docs"), None, None);
     let reading = json!({"source": {"document_id": "doc", "page": 1, "drawing_no": "A-010"},
         "method": "vision", "text": "クレーンは本工事", "certainty": "clear"});
     let reply = mcp
@@ -46,7 +37,7 @@ async fn mcpで記録と明細の対応を編集し読み直しで照合する()
     assert!(matches!(reply, ToolReply::Success(_)), "{reply}");
     let value: serde_json::Value = serde_json::from_str(&reply).unwrap();
     let id = value["reconciliation"][0]["id"].as_str().unwrap();
-    assert_eq!(receiver.try_recv().unwrap()["revision"], 2);
+    assert_eq!(store.get(&s.id).await.unwrap().revision, 2);
     let before = std::fs::read(path.with_extension("kdl")).unwrap();
     let reply = mcp
         .get_session(Parameters(SessionIdInput {

@@ -21,16 +21,7 @@ async fn mcp_confirmation_survives_legacy_writer_and_reopen_without_duplicate_ap
         .create("確認用", vec![], vec![], vec![])
         .await
         .unwrap();
-    let events = super::super::new_event_bus();
-    let mut changed = events.subscribe();
-    let mcp = EstimateMcp::new(
-        store.clone(),
-        events,
-        root.join("GFP/estimate/docs"),
-        true,
-        None,
-        None,
-    );
+    let mcp = EstimateMcp::new(store.clone(), root.join("GFP/estimate/docs"), None, None);
     let state = mcp
         .get_confirmations(Parameters(SessionIdInput {
             session_id: s.id.clone(),
@@ -47,7 +38,7 @@ async fn mcp_confirmation_survives_legacy_writer_and_reopen_without_duplicate_ap
     };
     let saved = mcp.record_confirmation(input()).await;
     assert!(matches!(saved, ToolReply::Success(_)), "{saved}");
-    assert_eq!(changed.try_recv().unwrap()["revision"], 2);
+    assert_eq!(store.get(&s.id).await.unwrap().revision, 2);
     let item=serde_json::from_value(json!({"id":"i","name":"土間","category":"躯体","quantity":2,"unit":"m3","unit_price":100,"source":"manual"})).unwrap();
     store.add_item(&s.id, item).await.unwrap();
     let before = std::fs::read(&path).unwrap();
@@ -57,7 +48,6 @@ async fn mcp_confirmation_survives_legacy_writer_and_reopen_without_duplicate_ap
     assert_eq!(receipt["already_applied"], true);
     assert_eq!(receipt["applied"]["revision"], 2);
     assert_eq!(receipt["current"]["revision"], 3);
-    assert!(changed.try_recv().is_err());
     assert_eq!(std::fs::read(&path).unwrap(), before);
     let reopened = EstimateSessionStore::open_scoped(path, None, Some(root.into()))
         .await
@@ -97,16 +87,7 @@ async fn mcp_premise_survives_legacy_writer_and_reopen_without_duplicate_apply()
         .create("確認用", vec![], vec![], vec![])
         .await
         .unwrap();
-    let events = super::super::new_event_bus();
-    let mut changed = events.subscribe();
-    let mcp = EstimateMcp::new(
-        store.clone(),
-        events,
-        root.join("GFP/estimate/docs"),
-        true,
-        None,
-        None,
-    );
+    let mcp = EstimateMcp::new(store.clone(), root.join("GFP/estimate/docs"), None, None);
     let state = mcp
         .get_premises(Parameters(SessionIdInput {
             session_id: s.id.clone(),
@@ -123,7 +104,7 @@ async fn mcp_premise_survives_legacy_writer_and_reopen_without_duplicate_apply()
     };
     let saved = mcp.record_premise(input()).await;
     assert!(matches!(saved, ToolReply::Success(_)), "{saved}");
-    assert_eq!(changed.try_recv().unwrap()["revision"], 2);
+    assert_eq!(store.get(&s.id).await.unwrap().revision, 2);
     let item=serde_json::from_value(json!({"id":"i","name":"土間","category":"躯体","quantity":2,"unit":"m3","unit_price":100,"source":"manual"})).unwrap();
     store.add_item(&s.id, item).await.unwrap();
     let before = std::fs::read(&path).unwrap();
@@ -133,7 +114,6 @@ async fn mcp_premise_survives_legacy_writer_and_reopen_without_duplicate_apply()
     assert_eq!(receipt["already_applied"], true);
     assert_eq!(receipt["applied"]["revision"], 2);
     assert_eq!(receipt["current"]["revision"], 3);
-    assert!(changed.try_recv().is_err());
     assert_eq!(std::fs::read(&path).unwrap(), before);
     let reopened = EstimateSessionStore::open_scoped(path, None, Some(root.into()))
         .await
@@ -170,16 +150,7 @@ async fn mcp_strategy_survives_legacy_writer_and_reopen_without_duplicate_apply(
         .create("確認用", vec![], vec![], vec![])
         .await
         .unwrap();
-    let events = super::super::new_event_bus();
-    let mut changed = events.subscribe();
-    let mcp = EstimateMcp::new(
-        store.clone(),
-        events,
-        root.join("GFP/estimate/docs"),
-        true,
-        None,
-        None,
-    );
+    let mcp = EstimateMcp::new(store.clone(), root.join("GFP/estimate/docs"), None, None);
     let state = mcp
         .get_strategy(Parameters(SessionIdInput {
             session_id: s.id.clone(),
@@ -196,7 +167,7 @@ async fn mcp_strategy_survives_legacy_writer_and_reopen_without_duplicate_apply(
     };
     let saved = mcp.record_strategy(input()).await;
     assert!(matches!(saved, ToolReply::Success(_)), "{saved}");
-    assert_eq!(changed.try_recv().unwrap()["revision"], 2);
+    assert_eq!(store.get(&s.id).await.unwrap().revision, 2);
     let item=serde_json::from_value(json!({"id":"i","name":"土間","category":"躯体","quantity":2,"unit":"m3","unit_price":100,"source":"manual"})).unwrap();
     store.add_item(&s.id, item).await.unwrap();
     let before = std::fs::read(&path).unwrap();
@@ -206,7 +177,6 @@ async fn mcp_strategy_survives_legacy_writer_and_reopen_without_duplicate_apply(
     assert_eq!(receipt["already_applied"], true);
     assert_eq!(receipt["applied"]["revision"], 2);
     assert_eq!(receipt["current"]["revision"], 3);
-    assert!(changed.try_recv().is_err());
     assert_eq!(std::fs::read(&path).unwrap(), before);
     let reopened = EstimateSessionStore::open_scoped(path, None, Some(root.into()))
         .await
@@ -261,16 +231,7 @@ async fn mcp_quantity_calculation_rejects_adoption_and_preserves_results_after_o
         let state = store.read_strategy(&s.id).await.unwrap();
         store.record_strategy(serde_json::from_value(json!({"target":state.target,"expected":state.current,"operation_id":uuid::Uuid::now_v7(),"intent":{"kind":kind,"reason":"架空基準","data":data}})).unwrap()).await.unwrap();
     }
-    let events = super::super::new_event_bus();
-    let mut changed = events.subscribe();
-    let mcp = EstimateMcp::new(
-        store.clone(),
-        events,
-        root.join("GFP/estimate/docs"),
-        true,
-        None,
-        None,
-    );
+    let mcp = EstimateMcp::new(store.clone(), root.join("GFP/estimate/docs"), None, None);
     let state = mcp
         .get_quantity_calculations(Parameters(SessionIdInput {
             session_id: s.id.clone(),
@@ -292,13 +253,13 @@ async fn mcp_quantity_calculation_rejects_adoption_and_preserves_results_after_o
         .await;
     assert!(matches!(saved, ToolReply::Success(_)), "{saved}");
     let receipt: serde_json::Value = serde_json::from_str(&saved).unwrap();
-    assert_eq!(changed.try_recv().unwrap()["revision"], 4);
+    assert_eq!(store.get(&s.id).await.unwrap().revision, 4);
     let calculate = json!({"target":state["target"],"expected":receipt["current"],"operation_id":uuid::Uuid::now_v7(),"intent":{"kind":"quantity_calculation.calculate","reason":"保存入力の試算","data":{"id":id,"draft_revision":1}}});
     let result = mcp
         .record_quantity_calculation(input(calculate.clone()))
         .await;
     assert!(matches!(result, ToolReply::Success(_)), "{result}");
-    assert_eq!(changed.try_recv().unwrap()["revision"], 5);
+    assert_eq!(store.get(&s.id).await.unwrap().revision, 5);
     let item=serde_json::from_value(json!({"id":"other","name":"別明細","category":"躯体","quantity":1,"unit":"式","unit_price":50,"source":"manual"})).unwrap();
     store.add_item(&s.id, item).await.unwrap();
     let before = std::fs::read(&path).unwrap();
@@ -308,7 +269,6 @@ async fn mcp_quantity_calculation_rejects_adoption_and_preserves_results_after_o
     let receipt: serde_json::Value = serde_json::from_str(&retry).unwrap();
     assert_eq!(receipt["already_applied"], true);
     assert_eq!(receipt["current"]["revision"], 6);
-    assert!(changed.try_recv().is_err());
     assert_eq!(std::fs::read(&path).unwrap(), before);
     let reopened = EstimateSessionStore::open_scoped(path.clone(), None, Some(root.into()))
         .await

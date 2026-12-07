@@ -34,9 +34,9 @@ use crate::echoes::pool::{LanePool, default_cap};
 use crate::echoes::transcript::replay_events;
 use crate::echoes::{
     AgyAgentHost, AgyHostConfig, ChatHost, CodexAgentHost, DEFAULT_PERMISSION_MODE,
-    EchoesAgentHost, EchoesEvent, EchoesHostConfig, EngineKind, McpAuth, McpMode,
-    PermissionDecision, ProjectStore, ProjectView, StoreRecorder, mcp_local, replay_log,
-    sanitize_permission_mode, workspace,
+    EchoesAgentHost, EchoesEvent, EchoesHostConfig, EngineKind, McpAuth, PermissionDecision,
+    ProjectStore, ProjectView, StoreRecorder, mcp_local, replay_log, sanitize_permission_mode,
+    workspace,
 };
 
 /// Echoes の default モデル（D5c）。**Opus 5**。
@@ -471,7 +471,7 @@ pub fn run() -> anyhow::Result<()> {
                         EchoesCommand::SetModel { model } => {
                             echoes_set_model(model, &runtime, &store).await;
                         }
-                        EchoesCommand::McpStatus | EchoesCommand::McpLogin => {
+                        EchoesCommand::McpStatus => {
                             emit_mcp_auth(&mcp_auth, &proxy, None);
                         }
                         EchoesCommand::RespondPermission {
@@ -658,9 +658,6 @@ pub fn run() -> anyhow::Result<()> {
                                 )));
                             }
                             let _ = request_id;
-                        }
-                        EchoesCommand::McpLogout => {
-                            emit_mcp_auth(&mcp_auth, &proxy, None);
                         }
                         EchoesCommand::AcceptDisclaimer => {
                             ai_settings::accept_disclaimer();
@@ -2142,31 +2139,18 @@ async fn echoes_set_agy_config(
     emit_agy_config(project_id, request_id, err, &rt, proxy);
 }
 
-/// 積算 MCP の credential 状態を WebView へ配信する JS（`docs/ECHOES-MCP-AUTH.md` §3.2）。
-///
-/// `CustomEvent("gfp:echoes-mcp-auth")` の detail = `{credentialed, name, error}`。
-/// credentialed は「Keychain にキーがあるか」（VP の credentialed/anonymous 相当）で、生きた接続の
-/// 状態は別途 `SessionInit.mcp_servers` が運ぶ（GUI はこの 2 つを別々に描く）。
+/// ローカル MCP バイナリの解決状態を WebView へ配信する JS。
 fn echoes_mcp_auth_to_js(
-    credentialed: bool,
-    name: Option<&str>,
     error: Option<&str>,
-    mode: McpMode,
     local_binary: Option<&str>,
     local_version: Option<&str>,
     local_plan_binary: Option<&str>,
 ) -> String {
     let detail = serde_json::json!({
-        "credentialed": credentialed,
-        "name": name,
         "error": error,
-        // local-first（docs/LOCAL-FIRST.md）: GUI は mode=local なら Login/Logout を出さず、
-        // local_binary の有無で「ローカル / 見つからない」を描く。版が gfp-app と違えば警告。
-        "mode": mode.as_str(),
         "local_binary": local_binary,
         "local_version": local_version,
         "local_version_ok": mcp_local::version_ok(local_version),
-        // design 16: 図面 MCP（gfp-plan）が隣に見つかったか。null = 見つからない（積算だけ注入）。
         "local_plan_binary": local_plan_binary,
     });
     let detail = serde_json::to_string(&detail).unwrap_or_else(|_| "null".to_string());
@@ -2184,10 +2168,7 @@ fn emit_mcp_auth(mcp_auth: &Arc<McpAuth>, proxy: &EventLoopProxy<UserEvent>, err
         .local_plan_binary()
         .map(|p| p.to_string_lossy().into_owned());
     let _ = proxy.send_event(UserEvent::Eval(echoes_mcp_auth_to_js(
-        false,
-        None,
         error,
-        mcp_auth.mode(),
         local_bin.as_deref(),
         local_version.as_deref(),
         local_plan_bin.as_deref(),
@@ -2868,46 +2849,15 @@ mod tests {
         );
     }
 
-    /// 積算 MCP の credential 状態 event（docs/ECHOES-MCP-AUTH.md §3.2）: detail は
-    /// `{credentialed, name, error}` を運び、`gfp:echoes-mcp-auth` として dispatch される。
     #[test]
-    fn mcp_auth_js_carries_credentialed_name_error() {
+    fn mcp_auth_js_carries_local_binaries_and_version() {
         let js = echoes_mcp_auth_to_js(
-            true,
-            Some("GFP Desktop"),
             None,
-            McpMode::Live,
-            None,
-            None,
-            None,
-        );
-        assert!(js.starts_with("window.dispatchEvent(new CustomEvent(\"gfp:echoes-mcp-auth\","));
-        let detail: serde_json::Value = serde_json::from_str(
-            js.trim_start_matches(
-                "window.dispatchEvent(new CustomEvent(\"gfp:echoes-mcp-auth\",{detail:",
-            )
-            .trim_end_matches("}));"),
-        )
-        .unwrap();
-        assert_eq!(detail["credentialed"], true);
-        assert_eq!(detail["name"], "GFP Desktop");
-        assert!(detail["error"].is_null());
-        let js = echoes_mcp_auth_to_js(false, None, Some("x"), McpMode::Live, None, None, None);
-        assert!(js.contains("\"credentialed\":false"));
-        assert!(js.contains("\"error\":\"x\""));
-        assert!(js.contains("\"mode\":\"live\""));
-
-        // local-first（docs/LOCAL-FIRST.md）: mode と解決したバイナリを運ぶ（GUI が Login を隠す材料）。
-        let js = echoes_mcp_auth_to_js(
-            false,
-            None,
-            None,
-            McpMode::Local,
             Some("/app/gfp-estimate"),
             Some(mcp_local::APP_VERSION),
             None,
         );
-        assert!(js.contains("\"mode\":\"local\""));
+        assert!(js.starts_with("window.dispatchEvent(new CustomEvent(\"gfp:echoes-mcp-auth\","));
         assert!(js.contains("\"local_binary\":\"/app/gfp-estimate\""));
         assert!(js.contains("\"local_version_ok\":true"));
         assert!(
@@ -2915,29 +2865,19 @@ mod tests {
             "図面 MCP が無ければ null"
         );
         let js = echoes_mcp_auth_to_js(
-            false,
             None,
-            None,
-            McpMode::Local,
             Some("/app/gfp-estimate"),
             Some(mcp_local::APP_VERSION),
             Some("/app/gfp-plan"),
         );
         assert!(js.contains("\"local_plan_binary\":\"/app/gfp-plan\""));
-        let js = echoes_mcp_auth_to_js(
-            false,
-            None,
-            None,
-            McpMode::Local,
-            Some("/b"),
-            Some("0.0.1"),
-            None,
-        );
+        let js = echoes_mcp_auth_to_js(None, Some("/b"), Some("0.0.1"), None);
         assert!(
             js.contains("\"local_version_ok\":false"),
             "版違いは GUI に警告材料を渡す"
         );
-        let js = echoes_mcp_auth_to_js(false, None, None, McpMode::Local, None, None, None);
+        let js = echoes_mcp_auth_to_js(Some("x"), None, None, None);
+        assert!(js.contains("\"error\":\"x\""));
         assert!(js.contains("\"local_binary\":null"), "見つからない = null");
         assert!(js.contains("\"local_version_ok\":null"), "不明は判定しない");
     }

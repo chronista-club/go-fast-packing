@@ -37,12 +37,10 @@ interface SidebarProps {
   onRemoveClick: (id: string) => void;
   /** 表示名を変える（案件フォルダの GFP/project.json に書く）。確定判定は renameIntent 済み。 */
   onRename: (id: string, name: string) => void;
-  /** 積算 MCP 行（VP #962 の Hub 行と同型: ボタンは credential、ドットは生きた接続）。 */
+  /** 積算 MCP 行。 */
   mcp: McpRowState;
   /** 図面 MCP（gfp-plan、design 16）の生きた接続状態（直近 SessionInit）。null = 未観測 */
   planLive: string | null;
-  onMcpLogin: () => void;
-  onMcpLogout: () => void;
 }
 
 export default function Sidebar(props: SidebarProps) {

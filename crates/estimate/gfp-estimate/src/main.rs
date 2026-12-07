@@ -105,7 +105,6 @@ async fn run_mcp_stdio() -> anyhow::Result<()> {
         .await?
         .with_docs_dir(docs_dir.clone()),
     );
-    let events = estimate_session::new_event_bus();
     tracing::info!(
         store = %store_path.display(),
         docs = %docs_dir.display(),
@@ -115,16 +114,10 @@ async fn run_mcp_stdio() -> anyhow::Result<()> {
     );
 
     use rmcp::ServiceExt as _;
-    let service = estimate_session::mcp::EstimateMcp::new(
-        Arc::clone(&store),
-        events,
-        docs_dir,
-        true,
-        case,
-        Some(delivery),
-    )
-    .serve(rmcp::transport::stdio())
-    .await?;
+    let service =
+        estimate_session::mcp::EstimateMcp::new(Arc::clone(&store), docs_dir, case, Some(delivery))
+            .serve(rmcp::transport::stdio())
+            .await?;
     service.waiting().await?;
     Ok(())
 }

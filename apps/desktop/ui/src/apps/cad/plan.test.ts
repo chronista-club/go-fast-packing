@@ -135,15 +135,14 @@ describe("図面 MCP 行", () => {
   });
   test("バイナリの有無と生きた接続だけ言う", () => {
     expect(planRowLabel(null, null)).toBe("状態を確認中…");
-    expect(planRowLabel({ credentialed: false, mode: "local", local_plan_binary: null }, null)).toContain("gfp-plan が見つかりません");
-    expect(planDotClass({ credentialed: false, mode: "local", local_plan_binary: null }, null)).toBe("ng");
-    const ok = { credentialed: false, mode: "local" as const, local_plan_binary: "/app/gfp-plan" };
+    expect(planRowLabel({ local_plan_binary: null }, null)).toContain("gfp-plan が見つかりません");
+    expect(planDotClass({ local_plan_binary: null }, null)).toBe("ng");
+    const ok = { local_plan_binary: "/app/gfp-plan" };
     expect(planRowLabel(ok, "connected")).toBe("ローカル・接続中");
     expect(planDotClass(ok, "connected")).toBe("ok");
     expect(planRowLabel(ok, null)).toContain("案件フォルダ");
     expect(planDotClass(ok, null)).toBe("");
     expect(planDotClass(ok, "failed")).toBe("ng");
-    expect(planRowLabel({ credentialed: true, mode: "live" }, null)).toContain("ローカル注入");
   });
 });
 

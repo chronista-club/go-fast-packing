@@ -10,14 +10,6 @@ pub(crate) mod prepare;
 mod reference_pdf;
 pub mod store;
 
-/// SessionChanged broadcast 用イベントバス (kernel channels/mod.rs と同パターン)
-pub type EventSender = tokio::sync::broadcast::Sender<serde_json::Value>;
-
-pub fn new_event_bus() -> EventSender {
-    let (tx, _) = tokio::sync::broadcast::channel(64);
-    tx
-}
-
 /// AddDocument の共通ロジック: base64 PDF → 抽出 → 原本保存 → セッションに追加。
 /// mcp.rs (tool) と channel.rs (unison) の両入り口から呼ぶ (入り口可換・ロジック一本化)。
 /// inline 経路 (小さい資料向け)。戻り値は (doc_id, revision)。
@@ -40,7 +32,7 @@ pub(crate) async fn add_document_from_base64(
     const INLINE_MAX: usize = 10 * 1024 * 1024;
     if bytes.len() > INLINE_MAX {
         anyhow::bail!(
-            "inline は {}MB まで ({:.1}MB は大きすぎ)。大容量の図面は web アップロードを使ってください",
+            "inline は {}MB まで ({:.1}MB は大きすぎ)。pdf_path でローカルファイルを指定してください",
             INLINE_MAX / (1024 * 1024),
             bytes.len() as f64 / (1024.0 * 1024.0)
         );
