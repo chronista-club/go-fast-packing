@@ -1,8 +1,7 @@
 # Mac アプリアイコン
 
 正本は [`assets/brand/source.svg`](../../../../../assets/brand/source.svg)。
-`gfp-icon-1024.png` と `../icon.icns` はその派生物。
-`gem3d.html` は以前のアイコンの検討用で、現在の生成元ではない。
+`../icon.icns` はその派生物。
 
 ## ロゴからの書き出し
 
@@ -22,9 +21,9 @@
 
 ```sh
 exported_png="output/brand/logo-generator/exports/書き出したPNGの名前.png"
-icon_master="apps/desktop/native/assets/icon-src/gfp-icon-1024.png"
-sips -z 1024 1024 "$exported_png" --out "$icon_master"
 icon_tmp=$(mktemp -d)
+icon_master="$icon_tmp/gfp-icon-1024.png"
+sips -z 1024 1024 "$exported_png" --out "$icon_master"
 mkdir "$icon_tmp/icon.iconset"
 for size in 16 32 128 256 512; do
   sips -z "$size" "$size" "$icon_master" --out "$icon_tmp/icon.iconset/icon_${size}x${size}.png"

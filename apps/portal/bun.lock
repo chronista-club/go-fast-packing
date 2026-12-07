@@ -4,7 +4,7 @@
   "workspaces": {
     "": {
       "name": "gfp-portal",
-      "dependencies": {
+      "devDependencies": {
         "@chronista-club/creo-ui": "^0.30.0",
       },
     },

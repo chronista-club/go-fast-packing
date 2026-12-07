@@ -18,11 +18,9 @@ cad-core = { path = "../cad-core" }
 
 # Error handling
 thiserror = { workspace = true }
-anyhow = { workspace = true }
 
 # Serde (DesignSpec の serde 化、JSON dump 用)
 serde = { workspace = true }
-serde_json = { workspace = true }
 
 # Logging (warning emit に使用)
 tracing = { workspace = true }
@@ -31,6 +29,8 @@ tracing = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]
+anyhow = { workspace = true }
 cad-dxf = { path = "../../formats/cad-dxf" }
 cad-gltf = { path = "../../formats/cad-gltf" }
 club-kdl = { workspace = true }
+serde_json = { workspace = true }
