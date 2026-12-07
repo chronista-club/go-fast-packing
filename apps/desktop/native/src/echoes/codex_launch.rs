@@ -8,10 +8,6 @@ pub fn config_overrides(mcp: &McpInject, rules: &str) -> anyhow::Result<Vec<Stri
         .and_then(|v| v.as_object())
         .ok_or_else(|| anyhow::anyhow!("積算MCPの設定がありません"))?;
     anyhow::ensure!(!servers.is_empty(), "積算MCPの設定がありません");
-    anyhow::ensure!(
-        mcp.api_key.is_none(),
-        "Codexの積算MCPはローカルモードに対応しています"
-    );
     #[derive(serde::Deserialize, serde::Serialize)]
     struct Stdio {
         command: String,
@@ -69,7 +65,6 @@ mod tests {
     #[test]
     fn app_owned_creo_stdio_is_injected_without_tokens_or_personal_config_changes() {
         let injection = McpInject {
-            api_key: None,
             mcp_config_json: serde_json::json!({"mcpServers":{
                 "gfp-creo":{"type":"stdio","command":"/Applications/GFP.app/Contents/MacOS/gfp-app",
                 "args":["--creo-mcp-stdio"],"env":{"GFP_CREO_CONNECTION_ID":"connection-id"}}
@@ -151,7 +146,7 @@ mod tests {
 
     #[test]
     fn unsupported_transport_is_not_silently_ignored() {
-        let injection = McpInject {api_key:None, mcp_config_json:r#"{"mcpServers":{"gfp-estimate":{"type":"http","url":"https://example.invalid/mcp"}}}"#.into()};
+        let injection = McpInject {mcp_config_json:r#"{"mcpServers":{"gfp-estimate":{"type":"http","url":"https://example.invalid/mcp"}}}"#.into()};
         assert!(config_overrides(&injection, "rules").is_err());
     }
 

@@ -12,7 +12,6 @@
 //! PDF を読めた。したがって L-1 はデータ置き場を動かさずに成立する（置き場の移動は L-2）。
 //!
 //! data / calculations / actions:
-//! - data: [`McpMode`]
 //! - calculations: [`candidates`] / [`resolve_in`] / sandbox の許可パス組立
 //! - actions: [`resolve_binary`] / [`mcp_config_json`] / [`inject`]（env・fs と起動元のパス解決）
 
@@ -25,8 +24,7 @@ use super::mcp_auth::McpInject;
 /// `--version` の応答がこれと違えば別の場所の古いバイナリを掴んでいる。
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// 注入する MCP サーバ名。GUI の「積算 MCP」行は prefix `gfp-estimate` で拾う
-/// （`apps/desktop/ui/src/echoes.ts::GFP_MCP_SERVER_PREFIX`）ので live の回転名と同じ prefix にする。
+/// 注入する積算 MCP サーバ名（`apps/desktop/ui/src/integrations/agent-chat/echoes.ts` と一致）。
 /// tool 名は `mcp__gfp-estimate__ListSessions` 等。
 pub const SERVER_NAME: &str = "gfp-estimate";
 /// 積算エンジンのバイナリのファイル名。Windows は実体が `gfp-estimate.exe` なので、
@@ -57,15 +55,12 @@ pub const LAW_BIN_NAME: &str = "gfp-law";
 pub const ENV_LAW_BIN: &str = "GFP_LAW_BIN";
 /// 法令コーパス（`houritsu`）の置き場を渡す env（`gfp_law::corpus::ENV_HOURITSU_DIR` と同じ値）。
 pub const ENV_HOURITSU_DIR: &str = "GFP_HOURITSU_DIR";
-/// 注入モードの env。`local`（既定）/ `live`。
-pub const ENV_MODE: &str = "GFP_APP_MCP_MODE";
 /// app support dir 配下のバイナリ置き場（`docs/PROJECT-LAYOUT.md` §3.2 の `bin/`）。
 pub const SUPPORT_BIN_REL: &str = "bin";
 
 /// 積算セッション / 納品台帳を**変える** tool（S3、`docs/PANE-MECHANISM.md` §4）。結果が返ったら
 /// 案件フォルダの事実（工程 + 明細）を読み直して GUI へ配る = local-first の SessionChanged。
-/// 読み取り系（GetSession / ListSessions / GetExtract / IndexSheets / ExtractTable / RenderRegion）と
-/// GenerateApiKey は含めない。
+/// 読み取り系（GetSession / ListSessions / GetExtract / IndexSheets / ExtractTable / RenderRegion）は含めない。
 pub const MUTATING_TOOLS: &[&str] = &[
     "CreateSession",
     "AddItem",
@@ -80,9 +75,8 @@ pub const MUTATING_TOOLS: &[&str] = &[
 ];
 
 /// engine の tool 名（`mcp__<server>__<Tool>`）が積算 MCP の変更系 tool か（純関数）。
-/// server は [`SERVER_NAME`] を prefix に持つもの（live の回転名 `gfp-estimate-…` も同じ prefix）。
 pub fn is_estimate_mutation(tool_name: &str) -> bool {
-    matches!(split_tool(tool_name), Some((server, tool)) if server.starts_with(SERVER_NAME) && MUTATING_TOOLS.contains(&tool))
+    matches!(split_tool(tool_name), Some((server, tool)) if server == SERVER_NAME && MUTATING_TOOLS.contains(&tool))
 }
 
 /// engine の tool 呼出し（name + input）が積算 MCP の変更系 tool か（純関数、design 44）。
@@ -93,7 +87,7 @@ pub fn is_estimate_mutation_call(tool_name: &str, input: &serde_json::Value) -> 
     is_estimate_mutation(tool_name)
         || matches!(
             split_acp_tool(tool_name, input, SERVER_NAME),
-            Some((server, tool)) if server.starts_with(SERVER_NAME) && MUTATING_TOOLS.contains(&tool)
+            Some((server, tool)) if server == SERVER_NAME && MUTATING_TOOLS.contains(&tool)
         )
 }
 
@@ -151,42 +145,6 @@ fn split_acp_tool<'a>(
         return Some((server_prefix, tool));
     }
     None
-}
-
-/// 積算 MCP をどこから使うか。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum McpMode {
-    /// 手元の `gfp-estimate --mcp-stdio`（既定）。
-    Local,
-    /// live の HTTP MCP + API キー（凍結。opt-in）。
-    Live,
-}
-
-impl McpMode {
-    /// env [`ENV_MODE`] から。未設定 / 不明値は Local。
-    pub fn from_env() -> Self {
-        Self::parse(std::env::var(ENV_MODE).ok().as_deref())
-    }
-
-    /// 文字列から（純関数）。`live` だけが Live、それ以外は全部 Local に倒す
-    /// （typo で live に落ちて鍵の層が復活するより、local で止まる方が安全）。
-    pub fn parse(raw: Option<&str>) -> Self {
-        match raw.map(|s| s.trim().to_ascii_lowercase()).as_deref() {
-            Some("live") => Self::Live,
-            _ => Self::Local,
-        }
-    }
-
-    pub fn is_local(self) -> bool {
-        matches!(self, Self::Local)
-    }
-
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Local => "local",
-            Self::Live => "live",
-        }
-    }
 }
 
 /// バイナリの探索候補（純関数）。順に **env 明示 → gfp-app 自身の隣 → app support `bin/` → PATH**。
@@ -554,7 +512,6 @@ pub fn inject_available(
         return None;
     }
     Some(McpInject {
-        api_key: None,
         mcp_config_json: config.to_string(),
     })
 }
@@ -588,19 +545,6 @@ pub fn law_server_json(law_bin: &Path, support_root: &Path) -> serde_json::Value
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn mode_defaults_to_local_and_only_live_opts_in() {
-        assert_eq!(McpMode::parse(None), McpMode::Local);
-        assert_eq!(McpMode::parse(Some("")), McpMode::Local);
-        assert_eq!(McpMode::parse(Some("local")), McpMode::Local);
-        assert_eq!(McpMode::parse(Some(" LIVE ")), McpMode::Live);
-        assert_eq!(
-            McpMode::parse(Some("lvie")),
-            McpMode::Local,
-            "typo は local に倒す"
-        );
-    }
 
     /// 探索順: env → 自分の隣 → app support bin/ → PATH。
     #[test]
@@ -763,7 +707,6 @@ mod tests {
         );
 
         let inj = inject(Path::new("/b/gfp-estimate"), Path::new("/s"), None);
-        assert_eq!(inj.api_key, None, "キーは無い");
         assert!(inj.mcp_config_json.contains("--mcp-stdio"));
     }
 
@@ -949,13 +892,10 @@ mod tests {
                 "{t}"
             );
         }
-        // live の回転名（prefix が同じ）も拾う
-        assert!(is_estimate_mutation("mcp__gfp-estimate-live-2__AddItem"));
         for t in [
             "mcp__gfp-estimate__GetSession",
             "mcp__gfp-estimate__ListSessions",
             "mcp__gfp-estimate__RenderRegion",
-            "mcp__gfp-estimate__GenerateApiKey",
             "mcp__creo-memories__AddItem",
             "AddItem",
             "Bash",

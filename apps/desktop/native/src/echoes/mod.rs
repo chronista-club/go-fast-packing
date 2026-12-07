@@ -60,7 +60,6 @@ pub use host::{
     PermissionDecision, SessionRecorder, sanitize_permission_mode,
 };
 pub use mcp_auth::{McpAuth, McpInject};
-pub use mcp_local::McpMode;
 pub use pool::LanePool;
 pub use store::{ProjectRow, ProjectStore, ProjectView, StoreRecorder};
 pub use translate::EchoesTranslator;

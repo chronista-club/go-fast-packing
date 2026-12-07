@@ -229,10 +229,8 @@ export default function App() {
   const [selectedPermissionMode, setSelectedPermissionMode] =
     createSignal<PermissionMode | null>(null);
 
-  // 積算 MCP の credential 状態（docs/ECHOES-MCP-AUTH.md §4）。null = 未取得（mount 時に mcp_status で
-  // 要求）。pending は Login / Logout の往復中（ボタンを塞ぐ。native の event で解ける）。
+  // ローカル MCP の解決状態（null = 未取得、mount 時に mcp_status で要求）。
   const [mcpAuth, setMcpAuth] = createSignal<McpAuthEvent | null>(null);
-  const [mcpPending, setMcpPending] = createSignal(false);
 
   // S2: AppShell の器の state（PANE-MECHANISM §3）= `ShellState`。project 単位で native が永続化し、
   // attach 時に `gfp:pane-state` で復元する。GUI は楽観更新して `sendPane` で通知し、保存結果を `gfp:pane-saved` で受ける。
@@ -412,10 +410,9 @@ export default function App() {
     window.addEventListener("gfp:case-dir-picked", onCaseDirPicked);
     onCleanup(() => window.removeEventListener("gfp:case-dir-picked", onCaseDirPicked));
 
-    // gfp:echoes-mcp-auth — 積算 MCP の credential 状態（mcp_status 応答 / login・logout 後）。
+    // gfp:echoes-mcp-auth — ローカル MCP の解決状態（mcp_status 応答）。
     const onMcpAuth = (e: Event) => {
       setMcpAuth((e as CustomEvent).detail as McpAuthEvent);
-      setMcpPending(false);
     };
     window.addEventListener("gfp:echoes-mcp-auth", onMcpAuth);
     onCleanup(() => window.removeEventListener("gfp:echoes-mcp-auth", onMcpAuth));
@@ -450,21 +447,9 @@ export default function App() {
     // 起動時はプロジェクト一覧を要求するだけ（engine は起動しない）。
     // 一覧が届いたら下の createEffect が最新プロジェクトへ自動 attach する。
     send({ type: "list" });
-    // 積算 MCP 行の初期化（credential の有無）。
+    // ローカル MCP 行の初期化。
     send({ type: "mcp_status" });
   }
-
-  // 積算 MCP の Login / Logout（native が Auth0 → キー鋳造 / 確認ダイアログ → 失効を担う）。
-  const mcpLogin = () => {
-    if (mcpPending()) return;
-    setMcpPending(true);
-    send({ type: "mcp_login" });
-  };
-  const mcpLogout = () => {
-    if (mcpPending()) return;
-    setMcpPending(true);
-    send({ type: "mcp_logout" });
-  };
 
   // 起動時の自動 attach: active 未確定でプロジェクトがあれば、最新（先頭）へ attach する。
   // active が付いた後は発火しない（projects 変化だけでは再 attach しない）。
@@ -842,7 +827,7 @@ export default function App() {
     <AppSettings open={settingsOpen()} state={settings()} onClose={() => setSettingsOpen(false)} onSave={engine => requestSettings(engine)} onReload={() => requestSettings()}
       storage={<DriveSettings open={settingsOpen()} onChanged={()=>setBoxLocation(undefined)} />}
       integrations={<CreoSettings open={settingsOpen()} projectId={activeId()} projectName={activeName()} />}
-      tools={<ToolStatus mcp={{auth:mcpAuth(),live:gfpMcpStatus(chat.header),pending:mcpPending()}} planLive={gfpPlanMcpStatus(chat.header)} onMcpLogin={mcpLogin} onMcpLogout={mcpLogout} />}
+      tools={<ToolStatus mcp={{auth:mcpAuth(),live:gfpMcpStatus(chat.header)}} planLive={gfpPlanMcpStatus(chat.header)} />}
       theme={theme()} onTheme={saveTheme} onAppearance={() => {
         setSettingsOpen(false);
         if (appearanceOpen()) postAppearanceWindow({type:"open"});
@@ -893,10 +878,8 @@ export default function App() {
           onSwitch={id => { setBoxLocation(undefined); switchTo(id); }}
           onRemoveClick={onRemoveClick}
           onRename={(id, name) => send({ type: "rename", project_id: id, name })}
-          mcp={{ auth: mcpAuth(), live: gfpMcpStatus(chat.header), pending: mcpPending() }}
+          mcp={{ auth: mcpAuth(), live: gfpMcpStatus(chat.header) }}
           planLive={gfpPlanMcpStatus(chat.header)}
-          onMcpLogin={mcpLogin}
-          onMcpLogout={mcpLogout}
         />
       }
       stage={

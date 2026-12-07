@@ -146,117 +146,55 @@ export interface McpServerStatus {
   status: string;
 }
 
-/**
- * 積算 MCP の注入サーバ名 prefix（Rust `mcp_auth::SERVER_PREFIX`）。実名は credential ごとに
- * `gfp-estimate-<キーid末尾>` へ回転する（一度 401 を踏んだ server 名に needs-auth が永続
- * キャッシュされる実測への対策 — Logout → Login が除染になる）。`.mcp.json` の `gfp-oauth` とは別名。
- */
+/** 積算 MCP の注入サーバ名（Rust `mcp_local::SERVER_NAME` と一致）。 */
 export const GFP_MCP_SERVER_PREFIX = "gfp-estimate";
 
-/**
- * 積算 MCP の credential 状態（`gfp:echoes-mcp-auth` の detail、docs/ECHOES-MCP-AUTH.md §3.2）。
- * credentialed = Keychain にキーがあるか（VP #962 の credentialed/anonymous 相当）。生きた接続の
- * 状態は別途 session_init の mcp_servers が運ぶ — GUI は 2 つを別々に描く。
- */
+/** ローカル MCP バイナリの解決状態（`gfp:echoes-mcp-auth` の detail）。 */
 export interface McpAuthEvent {
-  credentialed: boolean;
-  name?: string | null;
   error?: string | null;
-  /**
-   * 注入モード（docs/LOCAL-FIRST.md）。`local` = 手元の `gfp-estimate --mcp-stdio`（既定、鍵なし）、
-   * `live` = HTTP MCP + API キー（凍結、opt-in）。旧 native の event では欠ける（= live 扱い）。
-   */
-  mode?: "local" | "live";
-  /** local のとき解決した gfp-estimate のパス。null = 見つからない（注入されていない）。 */
   local_binary?: string | null;
-  /** `gfp-estimate --version` の応答（不明なら null）。 */
   local_version?: string | null;
-  /** 版が gfp-app と一致するか。false = 別の場所の古いバイナリを掴んでいる。null = 不明。 */
   local_version_ok?: boolean | null;
-  /** 図面 MCP `gfp-plan`（design 16）が隣に見つかったか。null = 見つからない（積算だけ注入）。 */
   local_plan_binary?: string | null;
 }
 
-/** 積算 MCP 行の描画材料（docs/ECHOES-MCP-AUTH.md §4）。auth = credential / mode、live = 生きた接続。 */
+/** 積算 MCP 行の描画材料。 */
 export interface McpRowState {
-  /** credential / mode の状態（null = 未取得）。 */
   auth: McpAuthEvent | null;
-  /** 直近 SessionInit の `gfp-estimate*` status（null = 未観測）。 */
   live: string | null;
-  /** Login / Logout の往復中。 */
-  pending: boolean;
 }
 
-/** ローカル注入か（旧 event は mode を欠くので live 扱い）。純関数。 */
-export function mcpIsLocal(m: McpRowState): boolean {
-  return m.auth?.mode === "local";
-}
-
-/**
- * 積算 MCP 行のラベル（純関数）。
- *
- * local: 鍵は無いので credential は見ない。「バイナリが見つかったか」と「生きた接続」だけ言う。
- * live: credential と生きた接続を別々に言う（旧来どおり）。
- */
+/** 積算 MCP 行のラベル（純関数）。 */
 export function mcpRowLabel(m: McpRowState): string {
-  if (m.pending) return "処理中…";
   if (m.auth == null) return "状態を確認中…";
-  if (mcpIsLocal(m)) {
-    if (!m.auth.local_binary)
-      return "gfp-estimate が見つかりません（cargo build -p gfp-estimate → 次の送信で再探索）";
-    if (m.auth.local_version_ok === false)
-      return `ローカル・版が違います（gfp-estimate ${m.auth.local_version ?? "?"}）`;
-    switch (m.live) {
-      case "connected":
-        return "ローカル・接続中";
-      case "failed":
-        return "ローカル・起動に失敗（ログを確認）";
-      case "disconnected":
-      case null:
-        return "ローカル（次の送信で接続）";
-      default:
-        return `ローカル・${m.live}`;
-    }
-  }
-  if (!m.auth.credentialed) {
-    return m.auth.error ? `未ログイン — ${m.auth.error}` : "未ログイン";
-  }
+  if (!m.auth.local_binary)
+    return "gfp-estimate が見つかりません（cargo build -p gfp-estimate → 次の送信で再探索）";
+  if (m.auth.local_version_ok === false)
+    return `ローカル・版が違います（gfp-estimate ${m.auth.local_version ?? "?"}）`;
   switch (m.live) {
     case "connected":
-      return "接続中";
-    case "needs-auth":
-      return "needs-auth（キーが無効？ Logout → Login で再発行）";
+      return "ローカル・接続中";
     case "failed":
-      return "接続失敗（サーバ / ネットワーク）";
+      return "ローカル・起動に失敗（ログを確認）";
+    case "disconnected":
     case null:
-      return m.auth.error ? `キーあり — ${m.auth.error}` : "キーあり・未接続（次の送信で接続）";
+      return "ローカル（次の送信で接続）";
     default:
-      return m.live;
+      return `ローカル・${m.live}`;
   }
 }
 
 /** ドットの色分け（純関数）: ok / ng / 不明。 */
 export function mcpDotClass(m: McpRowState): "ok" | "ng" | "" {
   if (m.auth == null) return "";
-  if (mcpIsLocal(m)) {
-    if (!m.auth.local_binary) return "ng";
-    if (m.auth.local_version_ok === false) return "ng";
-    if (m.live === "connected") return "ok";
-    if (m.live === "failed") return "ng";
-    return "";
-  }
-  if (!m.auth.credentialed) return "";
+  if (!m.auth.local_binary) return "ng";
+  if (m.auth.local_version_ok === false) return "ng";
   if (m.live === "connected") return "ok";
-  if (m.live === "needs-auth" || m.live === "failed") return "ng";
+  if (m.live === "failed") return "ng";
   return "";
 }
 
-/** Login / Logout ボタンを出すか（純関数）。local には鍵が無いので出さない。 */
-export function mcpShowsButton(m: McpRowState): boolean {
-  return m.auth != null && !mcpIsLocal(m);
-}
-
-/** 図面 MCP の注入サーバ名（Rust `mcp_local::PLAN_SERVER_NAME`、design 16）。回転しない。 */
+/** 図面 MCP の注入サーバ名（Rust `mcp_local::PLAN_SERVER_NAME`、design 16）。 */
 export const GFP_PLAN_MCP_SERVER = "gfp-plan";
 
 /** header（直近 SessionInit）から図面 MCP の生きた接続状態を引く（純関数）。未観測は null。 */
@@ -265,13 +203,9 @@ export function gfpPlanMcpStatus(header: ChatState["header"]): string | null {
   return s ? s.status : null;
 }
 
-/**
- * 図面 MCP 行のラベル（純関数）。鍵は無いので credential は見ない。「バイナリが見つかったか」と
- * 「生きた接続」だけ言う。案件フォルダが紐付いていない会話には注入されないので、未接続は異常ではない。
- */
+/** 図面 MCP 行のラベル（純関数）。 */
 export function planRowLabel(auth: McpAuthEvent | null, live: string | null): string {
   if (auth == null) return "状態を確認中…";
-  if (auth.mode !== "local") return "ローカル注入のときだけ使えます（live では注入されません）";
   if (!auth.local_plan_binary)
     return "gfp-plan が見つかりません（cargo build -p cad-plan → 次の送信で再探索）";
   switch (live) {
@@ -289,21 +223,16 @@ export function planRowLabel(auth: McpAuthEvent | null, live: string | null): st
 
 /** 図面 MCP 行のドット（純関数）: ok / ng / 不明。 */
 export function planDotClass(auth: McpAuthEvent | null, live: string | null): "ok" | "ng" | "" {
-  if (auth == null || auth.mode !== "local") return "";
+  if (auth == null) return "";
   if (!auth.local_plan_binary) return "ng";
   if (live === "connected") return "ok";
   if (live === "failed") return "ng";
   return "";
 }
 
-/**
- * header（直近 SessionInit）から積算 MCP の生きた接続状態を引く（純関数）。
- * 未観測（attach 直後 / 未送信）は null。
- */
+/** header（直近 SessionInit）から積算 MCP の生きた接続状態を引く（純関数）。 */
 export function gfpMcpStatus(header: ChatState["header"]): string | null {
-  const s = header?.mcp?.find(
-    (m) => m.name === GFP_MCP_SERVER_PREFIX || m.name.startsWith(`${GFP_MCP_SERVER_PREFIX}-`),
-  );
+  const s = header?.mcp?.find((m) => m.name === GFP_MCP_SERVER_PREFIX);
   return s ? s.status : null;
 }
 

@@ -5,16 +5,14 @@
 //! cargo run -p cad-core --example residence14_kdl_roundtrip
 //! ```
 //!
-//! 前提: `apps/viewer/models/residence14.json` (cad-core Building の serde JSON)。
-//! 無ければ `cargo run -p cad-gltf --bin cad-gltf-build-sample` の第 4 引数で生成できる
-//! (CONTRIBUTING.md「サンプル .gfp / .glb 再生成」参照)。
+//! 前提: `crates/cad/cad-core/examples/residence14.json` (cad-core Building の serde JSON)。
 
 use cad_core::{Building, GdmLlmInterpretation, GdmSite, GdmSource, GdmSourcePdf, GfpProject};
 use std::fs;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    // --- 1. 既存 JSON から Building を読む (apps/viewer/models/residence14.json) ---
-    let json_path = "apps/viewer/models/residence14.json";
+    // --- 1. 既存 JSON から Building を読む ---
+    let json_path = concat!(env!("CARGO_MANIFEST_DIR"), "/examples/residence14.json");
     let raw = fs::read_to_string(json_path)?;
     let building: Building = serde_json::from_str(&raw)?;
     println!(

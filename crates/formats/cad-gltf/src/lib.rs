@@ -12,16 +12,13 @@
 //!        ▼
 //!  mesh::build_meshes(&Building) -> Vec<Mesh>   ← 共通ジオメトリ生成 (SSOT)
 //!        │
-//!        ├──▶ glb::meshes_to_glb(&Mesh[]) -> Vec<u8>     (ファイル出力)
-//!        └──▶ wasm::build_meshes_wasm(...) -> JsValue    (Phase 1-2, Web 描画)
+//!        ├──▶ glb::meshes_to_glb(&Mesh[]) -> Vec<u8>             (GLB 出力)
+//!        └──▶ stl::meshes_to_stl_binary(&Mesh[], f32) -> Vec<u8> (バイナリ STL 出力)
 //! ```
 
 pub mod glb;
 pub mod mesh;
 pub mod stl;
-
-#[cfg(target_arch = "wasm32")]
-pub mod wasm;
 
 pub use mesh::{Mesh, MeshKind, MeshStats, build_meshes};
 pub use stl::{export_building_stl, meshes_to_stl_binary, scale_for_ratio};

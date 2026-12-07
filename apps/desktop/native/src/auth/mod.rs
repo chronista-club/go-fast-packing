@@ -413,10 +413,6 @@ pub enum EchoesCommand {
     },
     /// ローカル MCP バイナリの解決状態を問い合わせる（`gfp:echoes-mcp-auth` で返る）。
     McpStatus,
-    /// 旧ログイン要求（互換 no-op: 現在のローカル MCP 解決状態を返す）。
-    McpLogin,
-    /// 旧ログアウト要求（互換 no-op: 現在のローカル MCP 解決状態を返す）。
-    McpLogout,
     /// 実務利用に関する免責確認をアプリサポート領域に永続化する（macOS null origin 対応）。
     AcceptDisclaimer,
     /// 承認カードの判断を engine へ返す（C3）。

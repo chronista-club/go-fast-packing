@@ -6,14 +6,9 @@
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-/// spawn したエンジンへキーを渡す予約環境変数名（ローカル注入では常に未使用）。
-pub const ENV_API_KEY: &str = "GFP_API_KEY";
-
 /// エンジンへ渡す MCP 注入材料。Claude は JSON を使い、Codex は TOML へ、Gemini は ACP 配列へ変換する。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct McpInject {
-    /// ローカル stdio 注入では常に `None`。
-    pub api_key: Option<String>,
     /// `--mcp-config` 等に渡す inline JSON。
     pub mcp_config_json: String,
 }
@@ -110,10 +105,6 @@ impl McpAuth {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone()
-    }
-
-    pub fn mode(&self) -> super::mcp_local::McpMode {
-        super::mcp_local::McpMode::Local
     }
 
     pub fn local_binary(&self) -> Option<PathBuf> {

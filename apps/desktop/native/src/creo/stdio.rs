@@ -17,7 +17,6 @@ pub fn inject(mcp: &mut Option<McpInject>, executable: &Path, connection_id: &st
         Some(mcp) => mcp.mcp_config_json = value.to_string(),
         None => {
             *mcp = Some(McpInject {
-                api_key: None,
                 mcp_config_json: value.to_string(),
             })
         }

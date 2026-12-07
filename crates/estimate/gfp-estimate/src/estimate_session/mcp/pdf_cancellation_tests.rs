@@ -27,14 +27,7 @@ async fn cancelled_extraction(method: &str, inline: bool) {
         .await
         .unwrap();
     let before = std::fs::read(dir.path().join("sessions.kdl")).unwrap();
-    let mcp = EstimateMcp::new(
-        store,
-        super::super::new_event_bus(),
-        dir.path().join("docs"),
-        true,
-        None,
-        None,
-    );
+    let mcp = EstimateMcp::new(store, dir.path().join("docs"), None, None);
     let (server, client) = tokio::io::duplex(64 * 1024);
     let server = tokio::spawn(async move { mcp.serve(server).await.unwrap().waiting().await });
     let (read, mut write) = tokio::io::split(client);
