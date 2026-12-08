@@ -1,4 +1,3 @@
-// 設計記録: 拒否は履歴/PDF書込より前。
 use super::*;
 use serde_json::json;
 use std::collections::BTreeMap;

@@ -1,4 +1,3 @@
-//! 確認版・復元台帳は通常writerから導入・差替え・除去できない。
 use super::*;
 use serde_json::Map;
 fn sessions(v: &Value) -> Result<&Map<String, Value>> {
@@ -79,7 +78,6 @@ pub fn validate_saved(s: &EstimateSession) -> Result<()> {
 }
 pub fn validate_read(value: &Value) -> Result<()> {
     for (id, raw) in sessions(value)? {
-        // 空のledgerも形を検証する。nullを未記録として消さない。
         let reviews = ledger(raw, "review_versions")?;
         let restores = ledger(raw, "restorations")?;
         if !reviews.is_empty() || !restores.is_empty() {
@@ -94,7 +92,7 @@ pub fn validate_read(value: &Value) -> Result<()> {
     }
     Ok(())
 }
-/// 内部adapterだけが選んだ専用対象を渡す。外部からのintent名やflagでは許可しない。
+// before は保存まで保持する排他を取得した後に読み直した値を渡す（古い写しでは並行更新を見落とす）。
 pub fn transition(
     before: Option<&Value>,
     after: &Value,

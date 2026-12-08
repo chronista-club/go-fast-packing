@@ -1,22 +1,5 @@
-//! 積算エンジン — 建物データから数量を算出し、単価を適用して積算書を生成
-//!
-//! ## 実案件検証 (架空製作所第1工場 2026-06-29) で判明した死角と、その実装
-//! 協力施工会社の112頁契約見積と突合し、「主材×単価」だけの積算が抱える死角を特定。
-//! 以下を構造的に解消した:
-//!
-//! 1. **付帯係数 (`ancillary_rate`)** — 主材に物理的に随伴する付帯工事 (コン打設/ポンプ/目地、
-//!    ALC定規アングル/シーリング/開口補強) を独立行で自動計上 (コン+26% / ALC+63% / 鉄骨+50%)。
-//! 2. **設備の固定費/変動費分解 (`build_electrical`)** — 受変電=容量ベース固定費、
-//!    幹線=面積変動費、照明=器具拾い、弱電=面積。受変電キュービクルは面積按分の死角だった。
-//! 3. **用途テンプレート (`build_use_scope`)** — 用途=工場のとき圧縮空気配管・大型床置PAC・
-//!    重量シャッターを既定注入。用途特有スコープは原単位に入らない死角だった。
-//! 4. **原単位の用途×階数分岐 (`steel_intensity`)** — 単層効率フレーム0.079 vs 多層重量0.108 t/㎡。
-//!
-//! 係数・原単位は人間値へのフィッティングではなく、物理的必然を実案件から定量化したもの。
-
 use serde::{Deserialize, Serialize};
 
-/// 積算明細行
 #[derive(Debug, Serialize)]
 pub struct EstimateItem {
     pub category: String,
@@ -25,18 +8,11 @@ pub struct EstimateItem {
     pub quantity: f64,
     pub unit: String,
     pub unit_price: i64,
-    /// 基本料 (円)。「基本料 ＋ 従量」型の単価で数量に依らず掛かる固定費。
-    /// 0 = 基本料なし (= amount が数量×単価の単純積)。受変電・仮設電気・揚重・
-    /// 重機回送など建築積算では頻出 (B6, MCP-FEEDBACK-2026-08-30)。
     pub base_price: i64,
-    /// 金額 (円) = base_price + 数量 × 単価。**この不変条件は
-    /// `生成した明細は基本料と従量の和に一致する` テストで担保**（amount を直接書くと
-    /// `items_from_estimate` で SessionItem に落とした瞬間に差額が消える = B6 の再演）
     pub amount: i64,
     pub source: String,
 }
 
-/// 積算セクション
 #[derive(Debug, Serialize)]
 pub struct EstimateSection {
     pub number: u32,
@@ -45,63 +21,36 @@ pub struct EstimateSection {
     pub subtotal: i64,
 }
 
-/// 決定論クロスチェックの重大度 (spec §5)。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum FlagSeverity {
-    /// 情報 (確認推奨、計算は続行可)
     Info,
-    /// 警告 (批准前に確認すべき乖離・レンジ外)
     Warn,
-    /// 重大 (計算前提が破綻の可能性)
     Critical,
 }
 
-/// 決定論クロスチェックの検出フラグ (spec §5)。
-///
-/// `run_cross_checks` が返す純粋な検出結果。`ArchitectModel` は書き換えず、
-/// confidence の降格は `suggest_confidence` で「提案」に留める (批准は step5 の人)。
-/// `EstimateSession` に載せて永続化するため Deserialize も持つ。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CrossCheckFlag {
-    /// チェック種別 (tsubo_rate / geometry_deviation / area_consistency / work_division)
     pub check: String,
     pub severity: FlagSeverity,
-    /// 人が読むメッセージ
     pub message: String,
-    /// 関連する契約フィールドキー (WebUI が該当行に紐付ける。例 "measured.steel_tonnage_t")
     pub field: Option<String>,
-    /// confidence 降格の提案先 (該当 measured を下げるべき先。step5 で人が批准)
     pub suggest_confidence: Option<Confidence>,
 }
 
-/// 積算結果。
-///
-/// `total` は **真コスト** (AI/決定論が出す客観コスト = Σ section.subtotal)。
-/// `discount`/`quoted` は **関係性・戦略の層** (spec §6)。値引きは会社同士の付き合いで
-/// 人が決めるもので、AIは計算しない (照らすだけ)。既定では discount=0 / quoted=total。
-/// `flags` は決定論クロスチェック (spec §5) の検出結果 (対話ループのゲート信号)。
 #[derive(Debug, Serialize)]
 pub struct EstimateResult {
     pub project_name: String,
     pub floor_area_m2: f64,
     pub sections: Vec<EstimateSection>,
-    /// 真コスト (Σ section.subtotal、税抜)
     pub total: i64,
-    /// 値引き (関係性・戦略の調整。人が入力、AIは計算しない)。既定 0
     pub discount: i64,
-    /// 値引きの理由メモ (任意: なぜこの客先にこの額か)
     pub discount_reason: String,
-    /// 提示額 = total − discount
     pub quoted: i64,
-    /// 決定論クロスチェックの検出フラグ (spec §5、対話ループのゲート信号)
     pub flags: Vec<CrossCheckFlag>,
 }
 
 impl EstimateResult {
-    /// 関係性・戦略の値引きを適用する (spec §6、人の領域)。
-    /// AIは真コストを差し出すだけ。値引きは担当者が客先との関係で決める。
-    /// 対話UX (step5) / セッションの値引き入力で消費する。
     #[allow(dead_code)]
     pub fn with_discount(mut self, amount: i64, reason: impl Into<String>) -> Self {
         self.discount = amount;
@@ -111,12 +60,6 @@ impl EstimateResult {
     }
 }
 
-// 建物用途 — 原単位・スコープ分岐の軸 (死角③④の修正基盤)。**B-4 (2026-09-04 答え合わせ #1)** からは
-// 用途別プリセット (`use_preset`、「その用途なら必ず問う」明細) の軸でもある。
-//
-// 案件名からの推定 (`BuildingUse::infer`) は簡易で外れる (「サンプル商業施設SC-01」= 店舗、は読めない)
-// ので、積算士は `CreateSession(use_type)` / `UpdateSession(patch={use_type})` で明示できる
-// (`EstimateSession.use_type`)。JSON / MCP スキーマは lowercase の英語名。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum BuildingUse {
@@ -178,7 +121,6 @@ impl BuildingUse {
         }
     }
 
-    /// 表示名 (flag メッセージ・GetSession の building.use_label)
     pub fn label(self) -> &'static str {
         match self {
             Self::Factory => "工場",
@@ -191,7 +133,6 @@ impl BuildingUse {
         }
     }
 
-    /// JSON / MCP スキーマの名前 (serde の lowercase と同じ。エラー文の許容値列挙に使う)
     pub fn json_name(self) -> &'static str {
         match self {
             Self::Factory => "factory",
@@ -205,30 +146,20 @@ impl BuildingUse {
     }
 }
 
-/// 建物プロファイル — 積算エンジンの入力パラメータ
 pub struct BuildingProfile {
     pub floor_area_m2: f64,
-    /// 平面の幅 (mm)
     pub width_mm: f64,
-    /// 平面の奥行 (mm)
     pub depth_mm: f64,
     pub stories: u32,
     pub use_type: BuildingUse,
-    /// 構造種別 (B-4)。単価DB の幾何セクションは鉄骨造前提なので、木造 / RC では鉄骨・ALC・鉄骨足場の
-    /// 行を立てない (躯体は category_checklist が「木工事 / 鉄筋 / 型枠 が未計上」と問う)
     pub structure: StructureType,
 }
 
-/// 鉄骨原単位 (t/㎡) — 用途×階数で分岐 (死角④)。
-/// 単層効率フレームは軽く、多層・重量用途ほど重い。
 fn steel_intensity(p: &BuildingProfile) -> f64 {
     match (p.use_type, p.stories) {
-        // 単層効率フレーム (実案件109.2t÷1,392㎡で校正)。倉庫も同じ架構
         (BuildingUse::Factory | BuildingUse::Warehouse, 0 | 1) => 0.079,
-        (BuildingUse::Factory | BuildingUse::Warehouse, _) => 0.095, // 多層工場
+        (BuildingUse::Factory | BuildingUse::Warehouse, _) => 0.095,
         (BuildingUse::Office, _) => 0.115,
-        // 商業 / 店舗 / 医院 / 住宅は多層重量フレームの既定値を流用。鉄骨行は `BuildingProfile.structure`
-        // が Steel のときだけ立つ (木造 / RC では使われない)。住宅は青葉様邸の答え合わせで校正する
         (
             BuildingUse::Commercial
             | BuildingUse::Retail
@@ -239,15 +170,12 @@ fn steel_intensity(p: &BuildingProfile) -> f64 {
     }
 }
 
-/// 単価エントリ
 struct UnitPrice {
     name: &'static str,
     unit: &'static str,
     price: i64,
     basis: QuantityBasis,
-    /// 付帯係数: 主材費に対する付帯工事の比率。`> 0.0` で付帯行を独立計上 (死角①)。
     ancillary_rate: f64,
-    /// 付帯の内容 (付帯行の spec に出す)。
     ancillary_desc: &'static str,
 }
 
@@ -261,7 +189,6 @@ enum QuantityBasis {
     SteelTonnage,
 }
 
-/// 算出数量
 struct Quantities {
     floor_area: f64,
     ext_wall_area: f64,
@@ -284,14 +211,12 @@ impl Quantities {
     }
 }
 
-/// 付帯なしのショートハンド
 const NO_ANCILLARY: f64 = 0.0;
 
 fn round1(x: f64) -> f64 {
     (x * 10.0).round() / 10.0
 }
 
-/// 単価DB（商業店舗積算書から学習 ＋ 付帯係数・鉄骨原単位は架空製作所第1工場検証由来）
 const UNIT_PRICES: &[UnitPrice] = &[
     UnitPrice {
         name: "水盛遣り方",
@@ -405,7 +330,6 @@ const UNIT_PRICES: &[UnitPrice] = &[
         ancillary_rate: 0.26,
         ancillary_desc: "打設・ポンプ圧送・カッター目地・止水板",
     },
-    // 鉄骨本体: 数量は用途×階数で分岐した原単位 (死角④)。付帯は柱脚/二次部材/検査 (死角①)。
     UnitPrice {
         name: "鉄骨 本体",
         unit: "t",
@@ -414,7 +338,6 @@ const UNIT_PRICES: &[UnitPrice] = &[
         ancillary_rate: 0.50,
         ancillary_desc: "柱脚・二次部材(胴縁/母屋/下地)・建方検査",
     },
-    // ALC: panel に定規アングル・シーリング・開口補強・荷揚げが随伴 (材料費の約63%)
     UnitPrice {
         name: "外壁ALC t100",
         unit: "㎡",
@@ -443,7 +366,6 @@ const UNIT_PRICES: &[UnitPrice] = &[
 
 fn calculate_quantities(p: &BuildingProfile) -> Quantities {
     let perimeter_m = 2.0 * (p.width_mm + p.depth_mm) / 1000.0;
-    // 軒高は用途で分岐 (工場は天井が高い)
     let building_height_m = match p.use_type {
         BuildingUse::Factory | BuildingUse::Warehouse => 6.5,
         _ => 5.5,
@@ -459,7 +381,6 @@ fn calculate_quantities(p: &BuildingProfile) -> Quantities {
     }
 }
 
-/// 主材行に随伴する付帯行を生成する (付帯係数が 0 なら None)。
 fn ancillary_item(up: &UnitPrice, main_amount: i64) -> Option<EstimateItem> {
     if up.ancillary_rate <= 0.0 {
         return None;
@@ -482,14 +403,10 @@ fn ancillary_item(up: &UnitPrice, main_amount: i64) -> Option<EstimateItem> {
     })
 }
 
-/// 電気設備を「固定費＋面積変動費＋器具拾い」に分解する (死角①)。
-/// 受変電キュービクルは容量(kVA)ベースの固定費で、面積按分では捉えられない。
 fn build_electrical(p: &BuildingProfile, kva_override: Option<f64>) -> EstimateSection {
     let cat = "C.電気設備工事";
     let mut items = Vec::new();
 
-    // 1) 高圧受変電 — 容量ベース固定費 (基本費 ＋ ¥70,000/kVA)
-    // 受変電図の実測容量があればそれを優先、無ければ用途別負荷密度で導出 (override-or-derive)
     let load_density = electrical_load_density(p.use_type);
     let kva = match kva_override {
         Some(v) => v,
@@ -510,7 +427,6 @@ fn build_electrical(p: &BuildingProfile, kva_override: Option<f64>) -> EstimateS
         source: "容量ベース固定費 (死角①修正)".to_string(),
     });
 
-    // 2) 幹線・動力・配線 — 面積変動費
     let wiring = (p.floor_area_m2 * 11_000.0).round() as i64;
     items.push(EstimateItem {
         category: cat.to_string(),
@@ -524,7 +440,6 @@ fn build_electrical(p: &BuildingProfile, kva_override: Option<f64>) -> EstimateS
         source: "面積変動費".to_string(),
     });
 
-    // 3) 照明 — 器具拾い概算 (約8㎡/台、器具＋工事 ¥35,000/台)
     let fixtures = (p.floor_area_m2 / 8.0).ceil();
     let lighting = (fixtures * 35_000.0) as i64;
     items.push(EstimateItem {
@@ -539,7 +454,6 @@ fn build_electrical(p: &BuildingProfile, kva_override: Option<f64>) -> EstimateS
         source: "器具拾い概算".to_string(),
     });
 
-    // 4) 弱電・防災 — 面積変動費 (自火報・放送・ITV・LAN・非常灯)
     let weak = (p.floor_area_m2 * 11_000.0).round() as i64;
     items.push(EstimateItem {
         category: cat.to_string(),
@@ -584,7 +498,6 @@ fn build_use_scope(floor_area: f64, scope: &ScopeFlags) -> Option<EstimateSectio
     let cat = "工場用途スコープ";
     let mut items = Vec::new();
 
-    // 圧縮空気配管 (生産用、面積ベース概算)
     if scope.compressed_air_piping {
         let air = (floor_area * 4_500.0).round() as i64;
         items.push(EstimateItem {
@@ -600,7 +513,6 @@ fn build_use_scope(floor_area: f64, scope: &ScopeFlags) -> Option<EstimateSectio
         });
     }
 
-    // 大型床置パッケージエアコン (員数は契約 or 用途から)
     if scope.large_floor_pac > 0 {
         let pac = scope.large_floor_pac as f64;
         items.push(EstimateItem {
@@ -616,7 +528,6 @@ fn build_use_scope(floor_area: f64, scope: &ScopeFlags) -> Option<EstimateSectio
         });
     }
 
-    // 電動重量シャッター (搬入口)
     if scope.heavy_shutters > 0 {
         let sh = scope.heavy_shutters as f64;
         items.push(EstimateItem {
@@ -647,15 +558,11 @@ fn build_use_scope(floor_area: f64, scope: &ScopeFlags) -> Option<EstimateSectio
     })
 }
 
-/// 幾何駆動セクションを単価DBから組む (override-or-derive 済みの数量を受け取る)。
 fn build_geometry_sections(
     quantities: &Quantities,
     structure: StructureType,
 ) -> Vec<EstimateSection> {
-    // 鉄骨造にしか無い行 (B-4)。木造 / RC の躯体 (木工事 / 鉄筋 / 型枠) は単価DB に無いので、
-    // 幻の鉄骨を積むより立てずに category_checklist へ渡す
     const STEEL_ONLY: &[&str] = &["鉄骨足場", "鉄骨 本体", "外壁ALC t100"];
-    // 幾何駆動セクション (単価DB × 数量)
     let sections_def: &[(&str, u32, &[&str])] = &[
         (
             "直接仮設工事",
@@ -718,7 +625,7 @@ fn build_geometry_sections(
         }
 
         if items.is_empty() {
-            continue; // 鉄骨工事 / ALC工事 が丸ごと空 (木造 / RC)
+            continue;
         }
         let subtotal = items
             .iter()
@@ -735,8 +642,6 @@ fn build_geometry_sections(
     sections
 }
 
-/// 実測オーバーライドを適用した数量 (override-or-derive, spec §4)。
-/// 読めた実測 (measured) は幾何からの導出に勝つ。
 fn calculate_quantities_with(model: &ArchitectModel) -> Quantities {
     let p = model.to_building_profile();
     let mut q = calculate_quantities(&p);
@@ -759,22 +664,17 @@ fn calculate_quantities_with(model: &ArchitectModel) -> Quantities {
     q
 }
 
-/// 契約 (`ArchitectModel`) から積算する — ②抽出 の本線エントリ。
-/// 実測があれば幾何導出に勝ち、受変電は容量実測を優先、用途スコープは契約フラグで注入する。
 pub fn generate_estimate_from_model(model: &ArchitectModel) -> EstimateResult {
     let p = model.to_building_profile();
     let quantities = calculate_quantities_with(model);
 
     let mut sections = build_geometry_sections(&quantities, p.structure);
-    // 死角① 設備の固定費/変動費分解 (受変電容量は実測を優先)
     let kva = model.measured.electrical_kva.as_ref().and_then(|m| m.value);
     sections.push(build_electrical(&p, kva));
-    // 死角② 用途特有スコープ (契約フラグで注入)
     if let Some(scope) = build_use_scope(p.floor_area_m2, &model.scope) {
         sections.push(scope);
     }
 
-    // total = 真コスト。値引き (関係性の層) は人が with_discount で後付けする (AIは出さない)。
     let total = sections
         .iter()
         .map(|s| s.subtotal)
@@ -789,7 +689,6 @@ pub fn generate_estimate_from_model(model: &ArchitectModel) -> EstimateResult {
         quoted: total,
         flags: Vec::new(),
     };
-    // 決定論クロスチェック (spec §5) — confidence 降格 or 乖離フラグを載せる
     result.flags = run_cross_checks(model, &result);
     result
 }
@@ -840,7 +739,6 @@ mod contract_tests {
             m.measured.steel_tonnage_t.as_ref().unwrap().value,
             Some(109.2)
         );
-        // 読めない値は None → エンジンが幾何から導出する印
         assert_eq!(m.measured.electrical_kva.as_ref().unwrap().value, None);
         assert_eq!(m.scope.heavy_shutters, 2);
         assert_eq!(m.measured.fittings.len(), 1);
@@ -849,7 +747,7 @@ mod contract_tests {
     #[test]
     fn 批准前は計算開始不可で批准後は可() {
         let mut m: ArchitectModel = serde_json::from_str(SAMPLE).unwrap();
-        assert!(!m.is_ratified()); // ratified_by: null
+        assert!(!m.is_ratified());
         m.context.ratified_by = Some("佐藤".into());
         assert!(m.is_ratified());
     }
@@ -872,8 +770,6 @@ mod contract_tests {
         );
     }
 
-    // ── 契約経路 (override-or-derive, spec §4) ──
-
     #[test]
     fn 実測が原単位に勝つ_鉄骨() {
         let m: ArchitectModel = serde_json::from_str(SAMPLE).unwrap();
@@ -888,7 +784,6 @@ mod contract_tests {
             .find(|i| i.name == "鉄骨 本体")
             .unwrap()
             .quantity;
-        // measured.steel_tonnage_t = 109.2 が幾何導出(≈109.9)を上書きする
         assert_eq!(steel, 109.2);
     }
 
@@ -919,18 +814,14 @@ mod contract_tests {
         let m: ArchitectModel = serde_json::from_str(SAMPLE).unwrap();
         let r = generate_estimate_from_model(&m);
         assert!(r.sections.iter().any(|s| s.name == "工場用途スコープ"));
-        // スコープを空にすると注入されない
         let mut m2 = m.clone();
         m2.scope = ScopeFlags::default();
         let r2 = generate_estimate_from_model(&m2);
         assert!(!r2.sections.iter().any(|s| s.name == "工場用途スコープ"));
     }
 
-    // ── 決定論クロスチェック (spec §5) ──
-
     #[test]
     fn 実測が幾何と近ければ乖離フラグは出ない() {
-        // SAMPLE: 鉄骨109.2≈導出109.9(-0.7%)、ALC1093≈導出1027(+6.4%) いずれも10%未満
         let m: ArchitectModel = serde_json::from_str(SAMPLE).unwrap();
         let r = generate_estimate_from_model(&m);
         assert!(r.flags.iter().all(|f| f.check != "geometry_deviation"));
@@ -939,7 +830,6 @@ mod contract_tests {
     #[test]
     fn 実測が幾何から10パーセント超乖離すると警告とconfidence降格提案() {
         let mut m: ArchitectModel = serde_json::from_str(SAMPLE).unwrap();
-        // 導出≈109.9t に対し 140t は +27% 乖離
         m.measured.steel_tonnage_t = Some(Measurement {
             value: Some(140.0),
             source: "S-130鉄骨部材リスト".into(),
@@ -953,13 +843,11 @@ mod contract_tests {
             .expect("鉄骨の乖離フラグが出るはず");
         assert_eq!(f.severity, FlagSeverity::Warn);
         assert_eq!(f.field.as_deref(), Some("measured.steel_tonnage_t"));
-        // 実測は疑わしいので confidence を Low へ降格「提案」(適用は step5 の人)
         assert_eq!(f.suggest_confidence, Some(Confidence::Low));
     }
 
     #[test]
     fn 整合した面積では面積フラグは出ない() {
-        // SAMPLE: building1390 ≤ 延床1391.69 ≤ 1390×1×1.05=1459.5 いずれも整合
         let m: ArchitectModel = serde_json::from_str(SAMPLE).unwrap();
         let r = generate_estimate_from_model(&m);
         assert!(r.flags.iter().all(|f| f.check != "area_consistency"));
@@ -968,7 +856,7 @@ mod contract_tests {
     #[test]
     fn 面積矛盾_建築面積が延床を超えるとcritical() {
         let mut m: ArchitectModel = serde_json::from_str(SAMPLE).unwrap();
-        m.geometry.building_area_m2 = 2000.0; // 延床1391.69 < 建築2000 は矛盾
+        m.geometry.building_area_m2 = 2000.0;
         let r = generate_estimate_from_model(&m);
         let f = r
             .flags
@@ -983,7 +871,7 @@ mod contract_tests {
         let mut m: ArchitectModel = serde_json::from_str(SAMPLE).unwrap();
         m.geometry.floor_area_m2 = 3000.0;
         m.geometry.building_area_m2 = 1000.0;
-        m.project.stories = 1; // 延床3000 > 建築1000×1階×1.05 は矛盾
+        m.project.stories = 1;
         let r = generate_estimate_from_model(&m);
         assert!(
             r.flags
@@ -994,7 +882,6 @@ mod contract_tests {
 
     #[test]
     fn 工事区分の計上外指定が注意フラグになる() {
-        // SAMPLE notes: "工事区分Cは計上外" が計上外マーカーに一致
         let m: ArchitectModel = serde_json::from_str(SAMPLE).unwrap();
         let r = generate_estimate_from_model(&m);
         let f = r
@@ -1008,7 +895,6 @@ mod contract_tests {
     #[test]
     fn 坪単価が想定レンジ外だとフラグが立つ() {
         let mut m: ArchitectModel = serde_json::from_str(SAMPLE).unwrap();
-        // 面積を極小にすると受変電などの固定費支配で坪単価が跳ね上がる
         m.geometry.floor_area_m2 = 20.0;
         let r = generate_estimate_from_model(&m);
         assert!(r.flags.iter().any(|f| f.check == "tsubo_rate"));
@@ -1016,7 +902,6 @@ mod contract_tests {
 
     #[test]
     fn 実案件サンプルは坪単価レンジ内で致命フラグを出さない() {
-        // 架空製作所第1工場の実データは健全 = Critical フラグが出ないことを回帰で固定
         let m: ArchitectModel = serde_json::from_str(SAMPLE).unwrap();
         let r = generate_estimate_from_model(&m);
         assert!(r.flags.iter().all(|f| f.severity != FlagSeverity::Critical));
@@ -1038,8 +923,6 @@ mod tests {
         }
     }
 
-    /// B-4 (レビュー S1): 構造が明示されたら初期積算に効く — 木造 / RC では鉄骨・ALC・鉄骨足場の行を
-    /// 立てない (幻の鉄骨で坪単価が「レンジ内」に化けるのを止める)。仮設・基礎は残る。
     #[test]
     fn 木造と鉄筋コンクリート造は鉄骨の行を立てない() {
         let mut p = profile(BuildingUse::Residence, 2);
@@ -1066,7 +949,6 @@ mod tests {
         p.structure = StructureType::Steel;
         let r = generate_estimate("鉄骨", &p);
         assert!(r.sections.iter().any(|s| s.name == "鉄骨工事"));
-        // 契約 (ArchitectModel) 経由でも同じ: project.structure の文字列から解決する
         let mut m = ArchitectModel::from_profile("住宅", &p);
         assert_eq!(m.project.structure, "steel");
         m.project.structure = "木造 2階建".into();
@@ -1098,7 +980,6 @@ mod tests {
         r.sections.iter().find(|s| s.name == name).unwrap()
     }
 
-    // ── 付帯係数 (死角①の一部) ──
     #[test]
     fn 付帯係数がコン工事に独立行として計上される() {
         let r = 商業相当();
@@ -1150,7 +1031,6 @@ mod tests {
         assert!(仮設.items.iter().all(|i| !i.name.ends_with("付帯")));
     }
 
-    // ── 死角④ 原単位の用途×階数分岐 ──
     #[test]
     fn 鉄骨原単位が用途と階数で分岐する() {
         let steel = |r: &EstimateResult| {
@@ -1164,22 +1044,18 @@ mod tests {
         let 単層工場 = generate_estimate("○○工場", &profile(BuildingUse::Factory, 1));
         let 多層工場 = generate_estimate("○○工場", &profile(BuildingUse::Factory, 2));
         let 商業 = 商業相当();
-        // 単層工場(0.079) < 多層工場(0.095) < 商業(0.108)
         assert!(steel(&単層工場) < steel(&多層工場));
         assert!(steel(&多層工場) < steel(&商業));
         assert!((steel(&単層工場) - 1320.0 * 0.079).abs() < 1.0);
     }
 
-    // ── 死角① 設備の固定費/変動費分解 ──
     #[test]
     fn 電気は受変電固定費と面積変動費に分解される() {
         let r = generate_estimate("○○工場", &profile(BuildingUse::Factory, 1));
         let e = section(&r, "電気設備工事");
         let juden = e.items.iter().find(|i| i.name == "高圧受変電設備").unwrap();
         assert_eq!(juden.unit, "kVA");
-        // 受変電は基本費を含むので「容量×単価」を上回る = 固定費の証拠
         assert!(juden.amount > (juden.quantity * juden.unit_price as f64) as i64);
-        // 照明は器具拾い (台)、幹線・弱電は面積 (㎡)
         assert!(
             e.items
                 .iter()
@@ -1192,7 +1068,6 @@ mod tests {
         );
     }
 
-    // ── 死角② 用途テンプレート ──
     #[test]
     fn 工場用途スコープが工場のみ注入される() {
         let 工場 = generate_estimate("○○工場", &profile(BuildingUse::Factory, 1));
@@ -1219,8 +1094,6 @@ mod tests {
         assert_eq!(BuildingUse::infer("□□ビル"), BuildingUse::Commercial);
     }
 
-    // ── 真コスト × 関係性 (spec §6) ──
-
     #[test]
     fn 既定では値引きゼロで提示額は真コストに等しい() {
         let r = generate_estimate("○○工場", &profile(BuildingUse::Factory, 1));
@@ -1236,7 +1109,6 @@ mod tests {
         assert_eq!(r.discount, 1_000_000);
         assert_eq!(r.quoted, r.total - 1_000_000);
         assert_eq!(r.discount_reason, "客先A 長期取引");
-        // 真コスト自体は不変 (AIは値引きを計算しない、照らすだけ)
         assert!(r.total > r.quoted);
     }
 }

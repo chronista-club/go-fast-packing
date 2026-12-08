@@ -1,4 +1,3 @@
-//! 比較用 PDF の一時読取。セッション・資料台帳・原本ストアには書き込まない。
 use anyhow::{Context, ensure};
 use sha2::{Digest, Sha256};
 use std::fs::{File, Metadata};
@@ -12,7 +11,6 @@ pub(super) struct Snapshot {
     pub sha256: String,
 }
 
-/// Poppler が読む bytes とハッシュを揃える。呼出元の blocking job が一時ファイルを所有する。
 pub(super) fn snapshot(
     case_dir: &Path,
     relative: &str,
@@ -54,7 +52,7 @@ fn snapshot_with(
         );
     }
 
-    // content を読む前にクラウド placeholder を拒否する。fd 側でも再確認する。
+    // open 自体がクラウド同期の暗黙取得を起こす前に確認し、fd 側でも再確認する。
     let mut path = case_dir.to_path_buf();
     for (index, component) in components.iter().enumerate() {
         path.push(component);

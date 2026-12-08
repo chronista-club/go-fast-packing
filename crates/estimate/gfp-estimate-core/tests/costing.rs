@@ -1,4 +1,3 @@
-// 設計記録 / spec 36: 入力値から独立した既知期待金額で照合する。
 use gfp_estimate_core::session::{EstimateSession, costing, quantity_calculation, strategy};
 use serde_json::{Value, json};
 
@@ -145,7 +144,6 @@ fn changed_preview_and_unknown_graphs_never_adopt() {
 }
 #[test]
 fn zero_quantity_keeps_base_and_fixed_costs_and_rates_round_once() {
-    // 小さい土間の四捨五入0.000を使う。全控除0も数量側で検証する。
     let mut s = fixture();
     let mut c = s.quantity_calculations[0].draft.input.clone();
     if let quantity_calculation::Input::Included { model } = &mut c {
@@ -252,7 +250,6 @@ fn chained_rates_use_only_direct_targets_and_safe_total_difference() {
     let p = costing::preview(&s, None).unwrap();
     assert_eq!(p.rows[4].after.amount, 77);
     assert_eq!(p.after_total, 1432);
-    // 各before/afterは±5e15で安全整数だが、差額1e16は安全整数を超える。
     let mut s = fixture();
     let mut input = s.quantity_calculations[0].draft.input.clone();
     if let quantity_calculation::Input::Included { model } = &mut input {

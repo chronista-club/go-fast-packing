@@ -1,19 +1,3 @@
-//! 原本 (一次資料) の所在 — 台帳参照 (L-3) と content-addressed コピー (従来)
-//!
-//! ## L-3 = R3 (`docs/LOCAL-FIRST.md`): 案件フォルダの PDF は複製しない
-//!
-//! 図面は案件フォルダに既にある。ハッシュ名の複製をマシン側に増やす代わりに、台帳 `sources.json`
-//! と同じ**相対パス + sha256** でセッションから参照する (`SessionDocument::source_path`)。
-//! 読むときは [`resolve_original`] が sha256 で照合し、動いていれば台帳から sha256 で探す。
-//!
-//! ## 従来: content-addressed コピー (案件フォルダ外 / REST / base64 経路)
-//!
-//! 原本を `{docs_dir}/{sha256}.pdf` に保存し、SessionDocument に sha256 / size / content_type を
-//! 記録する (= ObjectRef 形メタデータ)。
-//!
-//! - content-addressed = 同一内容は物理共有 (OR の「Fixed は sha256 で dedup」決定と同型)
-//! - 原本は削除しない: remove_document でも残す (一次資料の保全 + dedup で共有され得るため)
-
 use std::collections::HashMap;
 use std::io::{Read, Seek};
 use std::path::{Path, PathBuf};
@@ -27,16 +11,13 @@ use super::model::SessionDocument;
 
 const MAX_ORIGINAL_BYTES: u64 = 256 * 1024 * 1024;
 
-/// 保存済み原本の ObjectRef 形メタデータ (SessionDocument に写す)
 #[derive(Debug, Clone)]
 pub struct OriginalMeta {
-    /// hex 64 桁。content-addressed 保存キー (`{docs_dir}/{sha256}.pdf`)
     pub sha256: String,
     pub size: u64,
     pub content_type: &'static str,
 }
 
-/// sha256 (hex) とサイズ。図面集は 100MB 級もあるので 64KiB ずつ流す (gfp-app `scan::sha256_of` と同じ)。
 pub fn sha256_and_size(path: &Path) -> std::io::Result<(String, u64)> {
     let mut f = std::fs::File::open(path)?;
     let mut hasher = Sha256::new();
@@ -53,8 +34,6 @@ pub fn sha256_and_size(path: &Path) -> std::io::Result<(String, u64)> {
     Ok((format!("{:x}", hasher.finalize()), size))
 }
 
-/// src ファイルの中身を sha256 で content-addressed 保存する。
-/// 同一内容が保存済みなら書き込みをスキップ (dedup、内容一致は sha256 が保証)。
 pub async fn persist_original(docs_dir: &Path, src: &Path) -> anyhow::Result<OriginalMeta> {
     let data = tokio::fs::read(src).await.context("原本の読み取りに失敗")?;
     let sha256 = hex::encode(Sha256::digest(&data));
@@ -76,16 +55,10 @@ pub async fn persist_original(docs_dir: &Path, src: &Path) -> anyhow::Result<Ori
     Ok(OriginalMeta {
         sha256,
         size,
-        // save_uploads が .pdf のみ受けるので現状 PDF 固定
         content_type: "application/pdf",
     })
 }
 
-/// 手元の PDF を受け入れる (L-3)。**案件フォルダ内なら複製せず**、相対パス (台帳の `files[].path` と
-/// 同じ形) を返す。案件フォルダ外 (`~/Downloads` 等) / 案件未紐付けは従来どおり `docs_dir` へコピー
-/// (そこにしか無いファイルを失わない)。
-///
-/// 戻り値: (メタデータ, 相対パス)。相対パスが Some ならコピーは無い。
 pub async fn intake_local(
     case: Option<&CaseSources>,
     docs_dir: &Path,
@@ -109,26 +82,16 @@ pub async fn intake_local(
     Ok((persist_original(docs_dir, src).await?, None))
 }
 
-/// `<案件>/<rel>` を 1 候補として照合した結果。
 enum Probe {
-    /// 中身が doc.sha256 と一致 (このプロセスで確かめ済みの stat と一致した短絡を含む)
     Verified(OpenedOriginal),
-    /// 中身が違う (改訂された)
     Mismatch,
-    /// 無い / 読めない
     Missing,
-    /// クラウド placeholder (未ダウンロード)。読むと暗黙ダウンロードが走るので読まない
     Dataless,
     /// ハッシュ照合も私有コピーと同じ上限に収める。
     Oversized,
 }
 
-/// 確かめ済みファイルの識別 stat: (size, mtime ns, ctime ns, inode)。
-///
-/// ns 精度の mtime に加えて **ctime と inode** を入れる — `touch` で mtime を戻しても ctime は動き
-/// (ユーザー空間から戻せない)、rename で差し替えれば inode が変わる。同じ size の別内容を
-/// 「確かめ済み」に見せかけるには root か時計の操作が要る (レビュー指摘)。台帳の `mtime_ms` と
-/// 揃える必要は無い (完全にプロセス内部の値)。unix 以外は ctime / inode を 0 にする。
+// mtime は復元できるため ctime も照合し、rename による別ファイルへの差し替えは inode/device で検出する。
 type Stamp = (u64, u128, i128, u64, u64);
 
 fn stamp(md: &std::fs::Metadata) -> Stamp {
@@ -158,13 +121,6 @@ fn stamp(md: &std::fs::Metadata) -> Stamp {
     (md.len(), mtime_ns, ctime_ns, ino, device)
 }
 
-/// このプロセスで sha256 を**実計算して一致を確かめた**ファイルの [`Stamp`]。
-///
-/// 次回以降は自分で測った stat との一致で再計算を省く (フルリードは 1 プロセス 1 ファイル 1 回)。
-/// 台帳 `sources.json` の size / mtime を信じない — 案件フォルダの可視ファイルで他人が書けるので、
-/// 「中身の証明」に使うとパス閉じ込めより弱い前提に依存する (レビュー指摘)。案件フォルダに書ける
-/// 相手が root 権限で ctime まで偽装する状況は信頼境界の内側 (= 守らない)。
-/// キーは (解決済みパス, sha256) で、実際に照合した資料の数で上限が付く (evict 不要)。
 fn verified() -> &'static Mutex<HashMap<(PathBuf, String), Stamp>> {
     static VERIFIED: OnceLock<Mutex<HashMap<(PathBuf, String), Stamp>>> = OnceLock::new();
     VERIFIED.get_or_init(|| Mutex::new(HashMap::new()))
@@ -192,12 +148,9 @@ fn hash_original(reader: &mut impl Read, max_bytes: u64) -> std::io::Result<Stri
     Ok(hex::encode(hasher.finalize()))
 }
 
-/// 1 候補を照合する。placeholder は読まずに [`Probe::Dataless`]。確かめ済みの [`Stamp`] と一致すれば
-/// sha256 を再計算しない (改訂は size / mtime / ctime のどれかが動く。Box の再同期で mtime だけ
-/// 動いたときはハッシュに落ちるので厳密性は保つ)。
 fn probe(sha: &str, root: &Path, relative: &Path) -> Probe {
     let p = root.join(relative);
-    // open 自体が File Provider の取得を起こす前に確認し、fd 側でも再確認する。
+    // open 自体が File Provider の暗黙ダウンロードを起こす前に確認し、open 後に fd 側でも再確認する。
     let Ok(metadata) = std::fs::symlink_metadata(&p) else {
         return Probe::Missing;
     };
@@ -259,8 +212,6 @@ pub struct OpenedOriginal {
     verified_stamp: Stamp,
 }
 
-/// source_path → 台帳 → 原本コピー。候補はすべて fd 相対で開き、同じ fd の bytes を照合する。
-/// 戻り値のパスを開き直さず、所有する file から PDF job の私有コピーを作る。
 pub fn resolve_original(
     case: Option<&CaseSources>,
     docs_dir: &Path,
@@ -285,7 +236,6 @@ pub fn resolve_original(
                 "GFP/estimate/source-versions/{sha}.pdf"
             )));
         for relative in candidates {
-            // 既存の閉じ込め検査を保ち、その結果を root fd から開く。検査後のリンク置換を追わない。
             let Some(path) = case.resolve_in_case(&relative) else {
                 continue;
             };
@@ -343,7 +293,6 @@ impl std::ops::Deref for OriginalSnapshot {
     }
 }
 
-/// コピーと PDF 処理を同じ pdf_jobs の枠で実行する。パス置換後も確認済みの bytes を使う。
 pub(super) fn snapshot_original(
     case: Option<&CaseSources>,
     docs_dir: &Path,
@@ -438,7 +387,6 @@ mod tests {
             &doc(Some(&sha), Some("drawing.pdf")),
         )
         .unwrap();
-        // 同じ inode を変更する。長さも変え、低精度 timestamp の FS でも決定的に版が変わる。
         std::fs::write(&path, b"unverified replacement bytes on the same inode").unwrap();
         assert!(
             snapshot_opened(opened).is_err(),
@@ -446,7 +394,6 @@ mod tests {
         );
     }
 
-    // B7: 共有 sessions.json の sha256 はファイル名として信用しない。
     #[test]
     fn boundary_rejects_paths_in_sha256() {
         let tmp = tempfile::tempdir().unwrap();
@@ -497,7 +444,6 @@ mod tests {
         assert_eq!(std::fs::read(&resolved).unwrap(), b"verified PDF");
     }
 
-    /// 保存 → sha256/size が正しく、同一内容の再保存は dedup、内容が違えば別キー
     #[tokio::test]
     async fn persist_and_dedup() {
         let dir = tempfile::tempdir().unwrap();
@@ -511,11 +457,9 @@ mod tests {
         assert_eq!(meta.sha256.len(), 64, "hex 64 桁");
         assert!(docs.join(format!("{}.pdf", meta.sha256)).exists());
 
-        // 同一内容の再保存 → 同じキー、エラーなし (dedup)
         let meta2 = persist_original(&docs, &src).await.expect("dedup persist");
         assert_eq!(meta2.sha256, meta.sha256);
 
-        // 内容が違えば別キー (content-addressed)
         tokio::fs::write(&src, b"%PDF-1.7 other").await.unwrap();
         let meta3 = persist_original(&docs, &src).await.expect("persist other");
         assert_ne!(meta3.sha256, meta.sha256);
@@ -535,7 +479,6 @@ mod tests {
         }
     }
 
-    /// L-3: 案件フォルダ内の PDF は複製されず相対パスで参照される。案件外は従来どおりコピー。
     #[tokio::test]
     async fn intake_inside_case_references_without_copy_but_outside_copies() {
         let tmp = tempfile::tempdir().unwrap();
@@ -564,18 +507,12 @@ mod tests {
             "従来どおりコピー"
         );
 
-        // 案件未紐付け (None) は案件内のファイルでもコピー
         let (meta, rel) = intake_local(None, &docs, &inside).await.unwrap();
         assert_eq!(rel, None);
         assert!(docs.join(format!("{}.pdf", meta.sha256)).exists());
     }
 
-    /// 同じ path を同じ長さで書き換えて、**stat が動いた** 状態にする。
-    ///
-    /// Linux の inode timestamp は coarse clock (jiffy、数 ms 刻み) なので、直前の stat と同じ
-    /// tick 内の書換えは mtime / ctime が動かず、確かめ済み cache が短絡してしまう (Blacksmith
-    /// runner で再現、macOS APFS は精密時計で再現しない)。実運用で「検証から数 ms 以内の改訂」は
-    /// 想定しないので、テストでは ctime が進むまで書き直して前提を揃える。
+    // Linux の粗い時刻粒度では同一 tick 内の書換えで stat が変わらず検証キャッシュが短絡し得るため、ctime が進むまで書き直す。
     fn rewrite_after_tick(path: &std::path::Path, contents: &[u8], before: &std::fs::Metadata) {
         let before = stamp(before);
         for _ in 0..1000 {
@@ -588,8 +525,6 @@ mod tests {
         panic!("ctime が進まない: {}", path.display());
     }
 
-    /// 所在解決の順: source_path 照合 → 台帳 sha256 → docs コピー → Err。
-    /// 改訂 (同じパスで中身が変わる) は照合で弾かれ、台帳に残る旧版を掴む。
     #[test]
     fn resolve_verifies_sha256_then_falls_back_to_ledger_then_copy() {
         let tmp = tempfile::tempdir().unwrap();
@@ -603,7 +538,6 @@ mod tests {
         let case = CaseSources::new(case_dir.clone());
         let d = doc(Some(&sha_v1), Some("A-01.pdf"));
 
-        // 1. 一致 → 案件フォルダのファイル
         assert_eq!(
             resolve_original(Some(&case), &docs, &d)
                 .unwrap()
@@ -612,7 +546,6 @@ mod tests {
         );
         let md_v1 = std::fs::metadata(&cur).unwrap();
 
-        // 改訂: 同じパスで中身が変わる → 照合で弾く。台帳が旧版の所在を知っていればそれ
         rewrite_after_tick(&cur, b"%PDF v2", &md_v1);
         std::fs::write(case_dir.join("旧/A-01.pdf"), b"%PDF v1").unwrap();
         std::fs::write(
@@ -649,15 +582,12 @@ mod tests {
             "台帳の sha256 で旧版を掴む"
         );
 
-        // 旧版も消えた → docs のコピーがあればそれ
         std::fs::remove_file(case_dir.join("旧/A-01.pdf")).unwrap();
         let err = resolve_original(Some(&case), &docs, &d)
             .unwrap_err()
             .to_string();
         assert!(err.contains("改訂") && err.contains("A-01.pdf"), "{err}");
 
-        // 閉じ込め: sha256 が合っていても案件フォルダの外は読まない (細工された sessions.json)。
-        // docs のコピーが無い今なら、外を読めば Ok になってしまう = 拒否の証明になる
         std::fs::write(tmp.path().join("outside.pdf"), b"%PDF v1").unwrap();
         let escaped = doc(Some(&sha_v1), Some("../outside.pdf"));
         assert!(
@@ -674,7 +604,6 @@ mod tests {
             docs.join(format!("{sha_v1}.pdf"))
         );
 
-        // 案件無し (REST / Desktop) はコピーだけを見る。旧データ (sha256 なし) は案内
         assert_eq!(
             resolve_original(None, &docs, &doc(Some(&sha_v1), None))
                 .unwrap()
@@ -689,9 +618,6 @@ mod tests {
         );
     }
 
-    /// 同じプロセスで一度 sha256 を確かめたファイルは、自分で測った stamp (size / mtime / ctime /
-    /// inode) が変わらない限り再計算しない (フルリード回避)。どれかが動けばハッシュに落ちるので
-    /// 改訂は見逃さない — mtime を戻す偽装も ctime で弾く。
     #[test]
     fn verified_cache_short_circuits_the_hash() {
         let tmp = tempfile::tempdir().unwrap();
@@ -704,7 +630,6 @@ mod tests {
         let case = CaseSources::new(case_dir.clone());
         let docs = tmp.path().join("docs");
         let d = doc(Some(&sha), Some("A-01.pdf"));
-        // 初回は実ハッシュ → 一致 → 確かめ済みとして stat を記憶
         assert_eq!(
             resolve_original(Some(&case), &docs, &d)
                 .unwrap()
@@ -712,11 +637,8 @@ mod tests {
             case.case_dir().join("A-01.pdf")
         );
 
-        // 触っていなければ短絡で通る (同じ答え)
         assert!(resolve_original(Some(&case), &docs, &d).is_ok());
 
-        // 同じ長さで中身を変え、mtime を元に戻す (= size + mtime の偽装)。ctime はユーザー空間から
-        // 戻せないので stamp が一致せず、ハッシュに落ちて改訂 (sha256 不一致) として Err
         rewrite_after_tick(&pdf, b"%PDF v2", &md);
         std::fs::File::options()
             .write(true)

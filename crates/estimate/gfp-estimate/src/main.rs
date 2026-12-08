@@ -12,7 +12,6 @@ use tracing_subscriber::EnvFilter;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    // PDF 抽出だけを行う内部 child。store・MCP を初期化しない。
     let args: Vec<_> = std::env::args_os().collect();
     if args.get(1).is_some_and(|arg| arg == "--pdf-extract-worker") {
         anyhow::ensure!(
@@ -24,7 +23,6 @@ async fn main() -> anyhow::Result<()> {
 
     match args.get(1).and_then(|a| a.to_str()) {
         Some("--version" | "-V") if args.len() == 2 => {
-            // `--version`: gfp-app がローカル注入時に版を突き合わせる (docs/LOCAL-FIRST.md L-1)。
             println!("gfp-estimate {}", env!("CARGO_PKG_VERSION"));
             return Ok(());
         }
@@ -32,13 +30,9 @@ async fn main() -> anyhow::Result<()> {
         _ => anyhow::bail!("usage: gfp-estimate [--mcp-stdio | --version]"),
     }
 
-    // ローカル stdio MCP モード（既定、および `--mcp-stdio` 明示指定）
     run_mcp_stdio().await
 }
 
-/// `--mcp-stdio`: MCP tools を stdio で serve するローカルモード。
-///
-/// データは手元（案件フォルダ `GFP/estimate/` または app support dir）に置き、図面はマシンから出ない。
 async fn run_mcp_stdio() -> anyhow::Result<()> {
     // stdout は JSON-RPC 専用線。ログを混ぜると protocol が壊れるため stderr へ出す。
     tracing_subscriber::fmt()
@@ -62,7 +56,6 @@ async fn run_mcp_stdio() -> anyhow::Result<()> {
     let docs_dir = std::env::var("GFP_ESTIMATE_DOCS_PATH")
         .map(PathBuf::from)
         .unwrap_or_else(|_| root.join("estimate").join("docs"));
-    // 案件フォルダの有無を、保存先の作成より先に確定する。未マウント先は再作成しない。
     let delivery_path = std::env::var("GFP_DELIVERY_STORE_PATH")
         .map(PathBuf::from)
         .unwrap_or_else(|_| delivery::default_local_ledger_path(&store_path, &root));
@@ -87,7 +80,6 @@ async fn run_mcp_stdio() -> anyhow::Result<()> {
     }
     tokio::fs::create_dir_all(&docs_dir).await?;
     if let Ok(temporary) = std::env::var("GFP_MCP_TEMP_DIR") {
-        // gfp-app が TMPDIR と同じ専用パスを固定して渡す。
         anyhow::ensure!(
             Path::new(&temporary) == root.join("estimate/mcp-tmp"),
             "MCP の一時保存先が不正です"

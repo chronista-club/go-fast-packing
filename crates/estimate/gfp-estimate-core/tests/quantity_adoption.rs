@@ -1,4 +1,3 @@
-// 設計記録: design 36 DraftのRED準備。production実装はlead裁定後。
 use gfp_estimate_core::session::SessionItem;
 use serde_json::json;
 
@@ -15,7 +14,6 @@ fn priced_item(exact: bool) -> SessionItem {
 
 #[test]
 fn adopted_decimal_quantity_rounds_half_yen_up() {
-    // 145/1000 × 100 = 14.5円。floatの14.499999...に左右されない。
     let item = priced_item(true);
     assert_eq!(item.amount(), 15, "採用数量の正確値から円へ丸める");
     assert_eq!(

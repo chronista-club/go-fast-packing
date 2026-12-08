@@ -1,4 +1,3 @@
-// 設計記録: 人見積の読取は積算の入力資料へ混入させない。
 use super::*;
 use rmcp::ServiceExt;
 #[cfg(unix)]

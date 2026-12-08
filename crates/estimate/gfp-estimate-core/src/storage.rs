@@ -1,10 +1,7 @@
-//! sessions.kdl の版と読取契約。ファイルの取得・書き戻し・退避は adapter の責務。
 use std::collections::HashMap;
 
-/// v6 = 図面・範囲・明細の照合記録。v5は数量確度と採用単価の根拠。
 pub use gfp_case_format::SESSIONS_VERSION;
 
-/// 部分集合の型でも読める。明示変換した旧schemaの裸mapもKDLとして読む。
 pub fn decode_sessions<T: serde::de::DeserializeOwned>(
     raw: &str,
 ) -> Result<HashMap<String, T>, String> {

@@ -18,7 +18,7 @@ fn content() -> serde_json::Value {
 
 fn apply(s: &mut EstimateSession, kind: &str, data: serde_json::Value) -> anyhow::Result<()> {
     gfp_estimate_core::session::strategy::apply(s, kind, &data)?;
-    s.revision += 1; // 実保存では共通mutationが増やす。
+    s.revision += 1;
     Ok(())
 }
 

@@ -1,4 +1,3 @@
-//! 確認事項と回答。回答の記録は条件採用・数量確定を意味しない。
 use super::EstimateSession;
 use anyhow::{Result, bail, ensure};
 use serde::{Deserialize, Serialize};
@@ -52,7 +51,6 @@ fn text(value: &str, name: &str) -> Result<()> {
     Ok(())
 }
 
-/// 数量・価格・採用状態には触れず、一件の確認事項を更新する。
 pub fn apply(session: &mut EstimateSession, kind: &str, data: &Value) -> Result<()> {
     match kind {
         "confirmation.add" => {

@@ -1,4 +1,3 @@
-//! 積算v2の更新可否と再送判定。I/O、業務データの変更、保存成功の通知は行わない。
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -15,7 +14,6 @@ pub struct Target {
 #[serde(deny_unknown_fields)]
 pub struct Version {
     pub revision: u64,
-    /// 未導入の旧案はNone。現在状態のポインタであり、ディレクトリの最新ファイルではない。
     #[serde(deserialize_with = "Option::<Uuid>::deserialize")]
     pub head: Option<Uuid>,
 }
@@ -23,7 +21,6 @@ pub struct Version {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Intent {
-    /// adapterの業務操作名。同じ操作IDではkind・data・reasonを全て一致させる。
     pub kind: String,
     pub reason: String,
     pub data: Value,
@@ -44,7 +41,6 @@ pub struct CurrentVersion {
     pub version: Version,
 }
 
-/// 履歴本体のうち判定に必要なメタデータ。保存用snapshotやhashはI/O側の契約で加える。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct HistoryEntry {
@@ -59,8 +55,10 @@ pub struct HistoryEntry {
 pub enum Decision {
     /// まだ保存済みではない。履歴・現在状態の公開はadapterが排他下で行う。
     Prepare(HistoryEntry),
-    /// その操作が採用された版と、今の版。以前の版へ戻す指示ではない。
-    AlreadyApplied { applied: Version, current: Version },
+    AlreadyApplied {
+        applied: Version,
+        current: Version,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -122,12 +120,7 @@ fn validate_request(request: &UpdateRequest) -> Result<(), &'static str> {
     Ok(())
 }
 
-/// 排他取得後に読み直した現在版を渡す。戻り値は保存計画または採用済み操作の照合結果。
-///
-/// 履歴mapに未採用候補が混在しても、現在のheadから辿れる鎖だけを検証する。
-/// `AlreadyApplied`でもapplied版へ巻き戻さず、current版を表示する。読めない履歴を
-/// 空mapへ置き換えてはいけない。履歴本体のhash・snapshot・参照ファイルの検証、
-/// 既存の更新入口を含む排他、業務条件の検証、実際の公開はadapterの責務。
+// current は保存まで保持する排他を取得した後に読み直した現在版を渡す（古い写しでは並行更新を見落とす）。
 pub fn plan_update(
     current: &CurrentVersion,
     history: &HashMap<Uuid, HistoryEntry>,
@@ -175,7 +168,6 @@ pub fn plan_update(
         }
         cursor = &entry.request.expected;
     }
-    // 一致する操作だけ見て早期returnしない。祖先欠落・循環・二重適用を先に検出する。
     if let Some(entry) = prior_operation {
         if entry.request != *request {
             return Err(UpdateError::OperationReused(request.operation_id));
@@ -214,6 +206,5 @@ pub fn plan_update(
     {
         return Err(UpdateError::HistoryIdReused(change_id));
     }
-    // 同一内容の未採用候補は再利用可能。ただし現在版から参照されるまで適用済みではない。
     Ok(Decision::Prepare(entry))
 }

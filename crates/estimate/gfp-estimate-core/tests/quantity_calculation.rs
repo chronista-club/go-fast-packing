@@ -1,4 +1,3 @@
-// 設計記録: schema追加の最初のRED。具体的な入力型はlead裁定後に固める。
 use gfp_estimate_core::{session::EstimateSession, storage};
 use serde_json::json;
 
@@ -173,7 +172,6 @@ fn touching_deductions_are_allowed_but_one_mm_overlap_and_invalid_inputs_are_rej
     let mut other = s.items[1].clone();
     other.id = "pit2".into();
     s.items.push(other);
-    // 入力検証は基準が古くても下書き保存で実行する。
     let mut touching = input(10000, 8000, 150);
     touching["model"]["deductions"] = json!([
         deduction("a", "pit", 0, 0, 1000, 1000),

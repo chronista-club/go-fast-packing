@@ -1,4 +1,3 @@
-//! 採用数量の正確な千分量と円演算。旧float数量はこの契約へ暗黙変換しない。
 use anyhow::{Result, ensure};
 
 pub const MAX_SAFE: i64 = 9_007_199_254_740_991;

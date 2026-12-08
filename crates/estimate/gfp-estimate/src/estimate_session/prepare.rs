@@ -1,9 +1,7 @@
-//! 図面抽出から初期明細・保存用 digest への変換。REST / MCP / 資料追加の共通処理。
 use super::model::items_from_estimate;
 use crate::{estimate, extract};
 use serde_json::{Value, json};
 
-/// PDF 図面ファイル名から拡張子を落として案件名候補にする
 pub(crate) fn name_from_filename(filename: &str) -> String {
     filename
         .trim_end_matches(".pdf")
@@ -11,8 +9,6 @@ pub(crate) fn name_from_filename(filename: &str) -> String {
         .to_string()
 }
 
-/// 抽出済みの図面から初期積算 (明細行 + 決定論クロスチェック検出) を生成する。用途は案件名から推定
-/// (明示があるときは [`initial_items_with_attrs`])。
 #[cfg(test)]
 pub(crate) fn initial_items_from(
     project_name: &str,
@@ -29,8 +25,6 @@ pub(crate) fn initial_items_from(
     )
 }
 
-/// 抽出済みの図面から初期積算を生成する（用途・構造の明示指定、B-4）。原単位・用途スコープ・坪単価レンジが用途で分岐し、
-/// 木造 / RC では鉄骨・ALC の行を立てない。
 pub(crate) fn initial_items_with_attrs(
     project_name: &str,
     extracted: &extract::BuildingExtract,
@@ -40,9 +34,6 @@ pub(crate) fn initial_items_with_attrs(
     Vec<super::model::SessionItem>,
     Vec<estimate::CrossCheckFlag>,
 ) {
-    // 抽出が外形を取れていない / 桁が現実離れしている (2026-09-04 架空鉄工所: 面積 1.44e74 ㎡) ときは初期積算を
-    // 作らない — 数量が破綻するだけでなく、金額の整数和が overflow で panic して MCP が無応答になった。
-    // critical flag で「面積表から補正して」と積算士に渡す
     if !geometry_is_plausible(extracted) {
         return (
             Vec::new(),
@@ -70,10 +61,6 @@ pub(crate) fn initial_items_with_attrs(
     let items = items_from_estimate(&result);
     let mut flags = result.flags;
 
-    // I1 (MCP-FEEDBACK-2026-08-30): 面積が図面の面積表から取れず bbox 推定に落ちた場合、
-    // 全数量の前提が崩れている可能性を初手から可視化する。B5 の「面積と金額が同方向に
-    // 誤ると坪単価チェックを素通りする」盲点への防波堤。人が UpdateDocument で面積を
-    // 確定するとこの flag は外れる (store::update_document)。
     if extracted.floor_area_source == "bbox" {
         flags.push(estimate::CrossCheckFlag {
             check: "extraction_source".into(),
@@ -90,8 +77,6 @@ pub(crate) fn initial_items_with_attrs(
     (items, flags)
 }
 
-/// 初期積算に使ってよい外形か (純関数): 床面積は有限で 0 < a < 10,000,000 ㎡、幅・奥行は有限で
-/// 0 ≤ d < 1,000,000 mm (0 = 不明は許す。負・NaN・桁違いは弾く)。
 pub(crate) fn geometry_is_plausible(e: &extract::BuildingExtract) -> bool {
     let area_ok = e.floor_area_m2.is_finite() && e.floor_area_m2 > 0.0 && e.floor_area_m2 < 1.0e7;
     let dim_ok = |d: f64| d.is_finite() && (0.0..1.0e6).contains(&d);
@@ -142,10 +127,8 @@ mod tests {
         let digest = extract_digest(&extracted);
         assert_eq!(digest["floor_area_m2"], 80.0);
         assert_eq!(digest["wall_line_count"], 0);
-        assert!(digest.get("lines").is_none()); // 壁線セグメントは落とす
+        assert!(digest.get("lines").is_none());
     }
-    /// 再現（2026-09-04 架空鉄工所）: 線分ゼロの PDF で bbox が f32::MAX/MIN のまま → 床面積 1.44e74 ㎡ /
-    /// 幅 -1.2e40 mm。この値で初期積算が固まらず、妥当な時間で返ること（固まれば 90 秒の外側 timeout で落ちる）。
     #[test]
     fn initial_items_do_not_hang_on_absurd_extract() {
         let extracted = crate::extract::BuildingExtract {
@@ -168,7 +151,6 @@ mod tests {
         assert_eq!(flags[0].check, "extraction_invalid");
         assert_eq!(flags[0].severity, estimate::FlagSeverity::Critical);
         assert!(flags[0].message.contains("UpdateDocument"));
-        // 外形 0 (= 不明、新しい extract の "none") も初期積算は作らない
         let unknown = crate::extract::BuildingExtract {
             width_mm: 0.0,
             height_mm: 0.0,
@@ -178,7 +160,6 @@ mod tests {
         };
         assert!(!geometry_is_plausible(&unknown));
         assert!(initial_items_from("x", &unknown).0.is_empty());
-        // 普通の外形は通る
         let ok = crate::extract::BuildingExtract {
             width_mm: 18_000.0,
             height_mm: 29_580.0,

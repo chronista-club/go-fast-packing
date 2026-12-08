@@ -1,4 +1,3 @@
-//! pdf_oxideを同じバイナリのchildへ隔離し、期限・取消時に回収する（design 03）。
 use crate::{extract::BuildingExtract, pdf_jobs::JobControl};
 use anyhow::{Context, Result};
 use std::{
@@ -14,7 +13,6 @@ const LOG_LIMIT: u64 = 256 * 1024;
 
 pub(crate) fn extract_to_file(input: &Path, output: &Path) -> Result<()> {
     let result = crate::extract::extract_drawing(input)?;
-    // 親が用意したprivate tempだけを使う。書込途中の結果は親が成功として読まない。
     let file = File::options().write(true).truncate(true).open(output)?;
     serde_json::to_writer(file, &result)?;
     Ok(())
@@ -30,7 +28,6 @@ pub(crate) fn extract(input: &Path, control: JobControl) -> Result<BuildingExtra
         .arg(result.path());
     #[cfg(test)]
     {
-        // unit testのcurrent_exeはlibtestなので、同じ抽出処理をignored fixtureから呼ぶ。
         command.args([
             "--exact",
             "pdf_worker::tests::extract_fixture",
@@ -49,7 +46,7 @@ pub(crate) fn execute(
     control: JobControl,
 ) -> Result<BuildingExtract> {
     control.check()?;
-    // pipeを継承したhandleのEOFを待たない。結果・logの寿命は親が持つ。
+    // 継承されたパイプハンドルの EOF 待ち詰まりを避けるため一時ファイルへ流す。
     let stdout = tempfile::tempfile()?;
     let mut stderr = tempfile::tempfile()?;
     command
@@ -86,7 +83,7 @@ pub(crate) fn execute(
         }
         std::thread::sleep(Duration::from_millis(10));
     };
-    // 最後の監視と終了確認の間に書かれた分も検査する。
+    // 最終監視と try_wait の間に追記された出力も上限検査する。
     check_output()?;
     if !status.success() {
         let diagnostic = read_bounded(&mut stderr, LOG_LIMIT)?;
@@ -110,7 +107,6 @@ fn read_bounded(file: &mut File, limit: u64) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-// 抽出workerは子を起動しない。直接のchildを、panicや途中のI/O失敗でも回収する。
 struct ManagedChild {
     child: Child,
     reaped: bool,
@@ -132,7 +128,6 @@ mod tests {
     fn extract_fixture() {
         let input = std::path::PathBuf::from(std::env::var_os("GFP_PDF_WORKER_INPUT").unwrap());
         let output = std::path::PathBuf::from(std::env::var_os("GFP_PDF_WORKER_OUTPUT").unwrap());
-        // MCPの取消通知を実transportから確かめるための、testバイナリ限定の停止fixture。
         let bytes = std::fs::read(&input).unwrap();
         if bytes.starts_with(b"GFP_TEST_HANG") {
             let text = String::from_utf8(bytes).unwrap();
@@ -140,8 +135,8 @@ mod tests {
                 .strip_prefix("GFP_TEST_HANG:")
                 .map(std::path::PathBuf::from)
                 .unwrap_or_else(|| input.clone());
-            // exists()を開始通知に使う読手へ、空・書込途中のJSONを見せない。
             let started = marker.with_extension("started");
+            // 読手は exists() を開始通知にするため、JSON を書き終えてから persist で公開する。
             let mut notice = tempfile::NamedTempFile::new_in(started.parent().unwrap()).unwrap();
             serde_json::to_writer(
                 notice.as_file_mut(),
