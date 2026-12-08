@@ -45,7 +45,19 @@ flowchart LR
 
 ---
 
-## 3. 設計原則
+## 3. 保存構造（2 層分離）とローカル MCP 運用契約
+
+| 層 | パス解決 | 保存対象と責務 |
+|---|---|---|
+| **案件フォルダ（正本・持ち運び可能）** | `<案件>/GFP/`（チャット起動時の `cwd`。`roots[0]` は絶対パスを書かず `GFP/` の親として導出） | `project.kdl`（案件識別・名称）、`sources.kdl`（受領スナップショット台帳）、`plan.gfp`（CAD 文書）、`estimate/sessions.kdl`（積算案）、`estimate/deliveries.jsonl`（納品台帳）、`tasks.kdl`（作業タスク）、`creo.kdl`（任意 Atlas 紐づけ）、`CLAUDE.md`（案件固有指示）、成果物 `見積_YYYYMMDD.csv`（同日 2 回目以降は `_2` 等の枝番を `create_new` で採番し既存 CSV を上書きしない） |
+| **マシン領域（ローカル作業状態）** | `dirs::data_local_dir()/works.gfp.app/`（※ Windows で Roaming AppData を指す `data_dir()` は使用禁止） | `settings.kdl`（全体設定・`references`）、`rules/estimate.md`（全案件共通の初期指示）、`projects/<uuid>/echoes.kdl`・`sessions/`（会話メタ・replay log）、`estimate/docs/<sha256>.pdf`（案件外 PDF の原本コピー）、`locks/`（プロセス間排他 flock）、`cache/pages/`（図面 PNG キャッシュ、上限 512 MB） |
+
+- **ローカル MCP バイナリ解決と版突合**: `gfp-app` は `GFP_*_BIN` → `canonicalize(current_exe())` の隣 → アプリサポート `bin/` → `PATH` の順で `gfp-estimate` / `gfp-plan` / `gfp-law` を解決し、`--version` で自身の版と突合する（不一致時は警告し GUI に表示）。
+- **スキーマ版と鍵集合ピン留め**: 積算セッションの内部スキーマ版は `gfp_case_format::SESSIONS_VERSION`（`crates/formats/gfp-case-format/src/lib.rs`）を唯一の正本とし、未知の未来版に対する書込は拒否してデータを保全する。永続化対象の構造体にキーを追加した際は `sessions_key_set_is_pinned` テストが版上げを強制し、旧バイナリによる未知キー消失を防ぐ。
+
+---
+
+## 4. 設計原則
 
 1. **Pure Core / Imperative Shell（純関数コアと I/O の分離）**:
    数量・金額計算、クロスチェック、図面の表示リスト・SVG・DXF・GLB 生成はすべて副作用のない決定論的関数として実装し、ファイル保存・プロセス起動・MCP 通信・WebView IPC と明確に分離します。
@@ -57,7 +69,7 @@ flowchart LR
    Agent の推論や自動抽出の曖昧さは隠蔽せず、要確定フラグ・根拠座標・確認事項（Confirmations）として構造化して提示し、有資格者・実務担当者による確認・確定を経て初めて成果品へ反映します（[`DISCLAIMER.md`](../DISCLAIMER.md)）。
 
 関連ドキュメント:
-- 案件フォルダ配置: [`PROJECT-LAYOUT.md`](PROJECT-LAYOUT.md)
-- ローカルファースト設計: [`LOCAL-FIRST.md`](LOCAL-FIRST.md)
+- ローカル MCP 接続・環境変数: [`MCP-SETUP.md`](MCP-SETUP.md)
+- KDL 保存契約・バックアップ保全: [`design/23-case-kdl.md`](design/23-case-kdl.md) / [`guide/23-case-kdl.md`](guide/23-case-kdl.md)
 - パッケージ・ワークスペース設計: [`design/22-package-workspace.md`](design/22-package-workspace.md)
-- デスクトップ配布設計: [`design/13-desktop-release.md`](design/13-desktop-release.md)
+- デスクトップ配布設計: [`design/13-desktop-release.md`](design/13-desktop-release.md) / [`guide/desktop-release.md`](guide/desktop-release.md)

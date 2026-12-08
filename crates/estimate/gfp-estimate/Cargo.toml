@@ -12,7 +12,7 @@ path = "src/main.rs"
 [dependencies]
 gfp-estimate-core = { path = "../gfp-estimate-core" }
 gfp-case-store = { path = "../../integrations/gfp-case-store" }
-# --mcp-stdio のデータ置き場を OS ごとに解決する（docs/PROJECT-LAYOUT.md §3.2）。
+# --mcp-stdio のデータ置き場を OS ごとに解決する（docs/ARCHITECTURE.md §3）。
 # data_dir() ではなく data_local_dir() を使うこと（Windows の Roaming 事故を避ける）。
 dirs = "6"
 # PDF ページ領域のレンダリング・表抽出 (RenderRegion / ExtractTable — 図面集リーダー層)

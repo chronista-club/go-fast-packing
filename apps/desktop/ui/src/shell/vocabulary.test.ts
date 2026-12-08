@@ -1,4 +1,4 @@
-// 語彙の決まり（CLAUDE.md、2026-11-15 裁定）: 利用者の Claude / Codex CLI は「Agent」と書く。「相棒」「エージェント」「AI」とは書かない。
+// 語彙の決まり（AGENTS.md、2026-11-15 裁定）: 利用者の Claude / Codex / Gemini CLI は「Agent」と書く。「相棒」「エージェント」「AI」とは書かない。
 // 画面の文言・Agent へ渡す文・注釈・テストの期待値を、まとめて見張る。画面（ui/src）のほか、検査スクリプト、native と crates の Rust も読む。
 import { expect, test } from "bun:test";
 import { lstatSync, readdirSync, readFileSync } from "node:fs";
@@ -37,6 +37,13 @@ const JAPANESE = "[ぁ-ゖァ-ヺー々一-鿿]";
 const PACKED = new RegExp(`(?:${JAPANESE}|\\u3000)Agent(?![A-Za-z0-9_:.\\-])|(?<![A-Za-z0-9_:.\\-])Agent(?:${JAPANESE}|\\u3000)`);
 // 入れ物（チャットパネル）を Agent と呼ぶ、決まった言い回し。相手の話としても読める言い方（開く・閉じる・位置・幅）は入れない。網羅ではない。
 const CONTAINER = /Agent (?:の)?(?:レール|パネル)|Agent の(?:開閉|左右)|Agent を畳[むんま]|「Agent は常駐」|Agent チャット/;
+// 頼むボタンの名前に相手の名（Agent）を入れない（「チャットで頼む」と書く）。複数行の JSX ボタンも検査する。
+const ASK_BUTTON = /(?:<(?:button|CUButton)\b[^>]*>[^<\n]*|label:\s*"[^"\n]*|（)Agent (?:に|へ|で)頼む/;
+const ASK_BUTTON_MULTILINE = /<(?:button|CUButton)\b[^>]*>[^<]*Agent (?:に|へ|で)頼む/;
+const textHits = (pattern: RegExp, paths: string[]): string[] => paths.flatMap((path) => {
+  const text = readFileSync(path, "utf8");
+  return pattern.test(text) ? [relative(repo, path)] : [];
+});
 
 test("見張る範囲に、画面・検査スクリプト・native・crates のソースが入っている", () => {
   expect(ui.length).toBeGreaterThan(50);
@@ -62,6 +69,11 @@ test("デスクトップの画面・検査スクリプト・native に、語と�
   expect(lines(AI_WORD, desktop)).toEqual([]);
 });
 
+test("頼むボタンの名前に Agent を入れない（「チャットで頼む」と書く）", () => {
+  expect(lines(ASK_BUTTON, own(ui))).toEqual([]);
+  expect(textHits(ASK_BUTTON_MULTILINE, own(ui))).toEqual([]);
+});
+
 test("見張りの式は違反を落とし、識別子と別の語は落とさない", () => {
   const sample = (text: string, pattern: RegExp) => hits(pattern, [["例", text]]).length;
   // 落とすもの
@@ -78,6 +90,11 @@ test("見張りの式は違反を落とし、識別子と別の語は落とさ�
   expect(sample("// \u3000Agent が直す", PACKED)).toBe(1);
   for (const text of ["Agent レール", "Agent のレール", "Agent のパネル", "Agent の開閉", "Agent の左右", "Agent を畳む", "Agent を畳んで", "「Agent は常駐」という原理", "Agent チャットの幅"])
     expect(sample(`// ${text}`, CONTAINER)).toBe(1);
+  expect(sample('<CUButton onClick={ask}>この修正を Agent に頼む</CUButton>', ASK_BUTTON)).toBe(1);
+  expect(sample('label: "資料を束ねる（Agent に頼む）"', ASK_BUTTON)).toBe(1);
+  expect(sample('<CUButton onClick={ask}>この修正をチャットで頼む</CUButton>', ASK_BUTTON)).toBe(0);
+  expect(ASK_BUTTON_MULTILINE.test('<CUButton\n  onClick={ask}\n>\n  この修正を Agent に頼む\n</CUButton>')).toBe(true);
+  expect(ASK_BUTTON_MULTILINE.test('<CUButton\n  onClick={ask}\n>\n  この修正をチャットで頼む\n</CUButton>')).toBe(false);
   // 落とさないもの
   expect(sample("// HTTP のユーザーエージェントを付ける", OLD_NAMES)).toBe(0);
   expect(sample("// 履歴は Actor::Agentとして積む", PACKED)).toBe(0);

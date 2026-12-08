@@ -41,7 +41,7 @@ stdio adapterは資格情報をnativeで読み、HTTPへ渡す。接続IDが変�
 この文脈は`creo::chat_context`が送信文の先頭へ追加する。共通初期指示の
 `rules/estimate.md`とは別経路で、Atlasの切替を理由に共通ファイルを書き換えない。
 共通ファイルは全案件の両方の Agent へhost起動時に渡し、再利用中は再読込しない。
-使用範囲と更新手順は[PROJECT-LAYOUT §4.3](../PROJECT-LAYOUT.md#43-共通指示はclaude--codexの起動時に渡す)を参照する。
+使用範囲と更新手順は[design 06](06-new-conversation.md#共通指示ファイルrulesestimatemdの注入契約)を参照する。
 共通ファイルへのAtlas利用手順追加と`AGENTS.md`化は、本設計の接続実装ではまだ行っていない。
 
 ## 検証と境界

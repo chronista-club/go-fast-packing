@@ -10,8 +10,20 @@
 文脈へ自動転記しない。続きの作業は既存の積算セッションと案件記録を参照させる。
 次のメッセージ送信時に、実ファイル`rules/estimate.md`の現在の内容を読み込む。
 コード内の雛形を既存ファイルへ同期する操作ではない。実ファイルを更新済みなら、
-再ビルド・Agent の往復切替は不要。共通指示の場所と更新手順は
-[PROJECT-LAYOUT §4.3](../PROJECT-LAYOUT.md#43-共通指示はclaude--codexの起動時に渡す)を参照する。
+再ビルド・Agent の往復切替は不要。
+
+## 共通指示ファイル（`rules/estimate.md`）の注入契約
+
+アプリサポート領域（`dirs::data_local_dir()/works.gfp.app/` または `GFP_APP_SUPPORT_DIR`）配下の `rules/estimate.md` **1 ファイルのみ**を全案件の GFP 内チャットへ起動時に渡す（`rules/` 配下の任意列挙はしない）。
+
+| タイミング | 振る舞い |
+|---|---|
+| アプリ起動時 | `workspace::ensure_scaffold` が不在時のみ `DEFAULT_RULES` から生成（既存の利用者編集は上書きしない） |
+| Claude Code host 起動時 | `host::system_prompt_cli_args` が `--append-system-prompt-file` で注入（不在時は省略） |
+| Codex host 起動時 | `codex_launch::config_overrides` が本文を `developer_instructions` へ設定（読取失敗時は起動エラー） |
+| 既存 host 再利用時 | 自動再読込・ファイル監視は行わない（「新しい会話」を開始した次の送信で再読込される） |
+
+案件固有の `<案件>/GFP/CLAUDE.md`（`cwd` 直下）や、送信ごとに先頭付与される Creo Atlas 文脈（[design 31](31-creo-integration.md)）とは独立した経路として扱う。
 
 ## 保存と実行
 

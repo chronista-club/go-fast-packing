@@ -17,7 +17,7 @@ root名は `gfp-sessions` / `gfp-sources` / `gfp-project` / `gfp-box-source` / `
 `gfp-preferences` / `gfp-echoes`。KDL表現の版はrootの `version=1`。
 積算の分割索引は `version=2` を使う（[design 26](26-session-kdl-references.md)）。
 CaseFileが参照を検証・展開してから、以下の単体文書codecへ渡す。
-内部モデルのschema版（積算6、資料1）は文書内の `version` フィールドとして保持する。
+内部モデルのschema版（積算は `gfp_case_format::SESSIONS_VERSION`、資料は `SOURCES_VERSION`）は文書内の `version` フィールドとして保持する。
 Projectは現行モデルのフィールドをそのまま持つ。
 
 ```kdl

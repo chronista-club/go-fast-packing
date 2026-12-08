@@ -158,6 +158,10 @@ else
 fi
 '''
 
+[tasks.health]
+description = "リポジトリ健全性セルフチェック (<1s: 常駐指示・Markdown リンク/パス・mise タスク・docs 構造・lockfile 点検)"
+run = "python3 scripts/health.py"
+
 [tasks.setup]
 description = "リリースに必要な cargo ツールを導入"
 run = "cargo install cargo-edit  # cargo set-version を提供"

@@ -33,7 +33,6 @@
 ```text
 apps/desktop/        native（gfp-app: tao + wry）+ ui（SolidJS 共通枠・案件・積算・CAD・会話）
 apps/portal/         公開サイト（gfp.works）
-apps/viewer/         3D Blueprint ビューア（.gfp / .glb）
 crates/cad/          cad-plan（建築CAD + gfp-plan MCP）/ cad-render（wgpu描画）/ cad-core / gfp-program
 crates/estimate/     gfp-estimate-core / gfp-estimate（ローカル積算 MCP）
 crates/formats/      cad-pdf / cad-dxf / cad-gltf / gfp-case-format
@@ -42,7 +41,7 @@ crates/law/          gfp-law（法令検索 MCP）
 scripts/release/     macOS / Windows 配布パッケージ組立・スモーク検証
 ```
 
-詳細な依存関係は [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)、ローカルファースト設計は [docs/LOCAL-FIRST.md](docs/LOCAL-FIRST.md)、仕様・設計文書一覧は [docs/README.md](docs/README.md) を参照してください。
+詳細な依存関係と保存構造は [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)、ローカル MCP 接続は [docs/MCP-SETUP.md](docs/MCP-SETUP.md)、仕様・設計文書一覧は [docs/README.md](docs/README.md) を参照してください。
 
 ---
 

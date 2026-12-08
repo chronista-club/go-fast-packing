@@ -1,15 +1,14 @@
 # 01. 積算の共通基盤
 
 > **Status**: Implemented（2026-10-28、現行責務を照合。末尾の検証記録は各実施時点のもの）
-> **Related**: 設計記録、[ARCHITECTURE](../ARCHITECTURE.md)、[LOCAL-FIRST](../LOCAL-FIRST.md)
+> **Related**: 設計記録、[ARCHITECTURE](../ARCHITECTURE.md)、[design 23](23-case-kdl.md)
 > **対象**: `crates/estimate/gfp-estimate-core/`, `crates/estimate/gfp-estimate/src/estimate_session/`, `apps/desktop/native/src/estimate.rs`, `apps/desktop/native/src/phases.rs`, `apps/desktop/ui/src/`
 
 ## 目的と範囲
 
 Claude / Codex 対応に先立ち、積算の計算とファイル契約をサーバ・GUIから独立させる。
 当初の共通整理（2026-09-13）はREST/MCPの接続方法、案件フォルダ、当時のsessions.json v4、
-CSV、単価・チェック規則を維持して行った。現在の保存版はcoreの `storage::SESSIONS_VERSION`
-（v6）を参照し、版の経緯は [LOCAL-FIRST](../LOCAL-FIRST.md) に記す。
+CSV、単価・チェック規則を維持して行った。現在の保存版は `gfp_case_format::SESSIONS_VERSION` を唯一の正本とし、鍵集合ピン留め原則は [ARCHITECTURE](../ARCHITECTURE.md) に記す。
 後続のCodex/Claude Chatは [共有チャット基盤](11-shared-agent-chat.md) で扱う。
 
 ## 構成
@@ -18,8 +17,8 @@ CSV、単価・チェック規則を維持して行った。現在の保存版�
   `estimate/model` は建築モデル契約、`estimate/checks` は検査規則、`estimate/mod` は数量・積算生成。
   `cad-core` の図面分類とschema/serde等の契約ライブラリにだけ依存し、GUI・HTTP・DB・PDFライブラリに依存しない。保存先を選んだりファイルを書いたりしない。
 - `cad-core::drawing`: 図面名称・図番から分野を分類する共通規則。PDF側の既存公開パスも再exportで維持する。
-- `gfp-estimate`: PDFと永続化のI/O、共通の初期積算準備、REST/MCP/Unison adapter。
-  計算ヘルパーをRESTから借りず、各入口が同じ共通処理を使う。
+- `gfp-estimate`: PDFと永続化のI/O、共通の初期積算準備、ローカル stdio MCP adapter。
+  各ツールが同じ共通計算処理を使う。
 - `gfp-app`: 1回読んだsessionsから工程と明細の表示用部分型を導く。
   `session_snapshot` が読取結果を保持し、各画面が部分型へ投影する。
   表示用型をサーバの全量型へ無理に統合しない。金額と保存版はcoreを参照する。
@@ -42,8 +41,8 @@ MCP の initialize・GetSession・積算士 prompt と skill・KDL の説明も�
 
 ## 検証
 
-既存の積算・CSV・共有fixtureテストをcoreへ移し、サーバ側には保存・API契約の検証を残す。
-読取不能の回帰を先に確認する。core/backend、apps/web-legacy、apps/desktop/uiのテストをCI必須にする。
+既存の積算・CSV・共有fixtureテストをcoreへ移し、サーバ側には保存・MCP契約の検証を残す。
+読取不能の回帰を先に確認する。core/backend および `apps/desktop/ui` のテストをCI必須にする。
 native起動・検証の前にapps/desktop/uiを生成し、古いUIの埋込を防ぐ。
 
 ## やってはいけない
@@ -58,7 +57,7 @@ native起動・検証の前にapps/desktop/uiを生成し、古いUIの埋込を
 - 2026-09-13: 共通整理を先行し、Codex対応はVP参照で後続とする方針で着手。
 - 2026-09-13: core分離・prepare・共通読取・sources分離・CI/mise整備を実装。
   core 152件、backend 133件（9 ignored）、native 240件（2 ignored）、図面分類15件、
-  apps/desktop/ui 93件、apps/web-legacy 26件が通過。`mise run check`（native Clippy / TS型検査を含む）と両Web buildも通過。
+  apps/desktop/ui 93件（および当時の web UI 26件）が通過。`mise run check`（native Clippy / TS型検査を含む）も通過。
   native実機UI・署名起動とGitHub CIは別途確認。
 - 2026-10-27: A2 / B-15。工種チェックへ解決済みの用途を渡し、住宅の硝子を建具への包含確認として案内する。
 

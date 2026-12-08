@@ -1,8 +1,8 @@
 # 20. 積算 MCP のファイル境界
 
 > **Status**: Implemented (Mac。Windows の OS 制限は未検証)
-> **Related**: 設計記録、[local-first](../LOCAL-FIRST.md)、[Codex の権限](08-codex-permissions.md)
-> **対象**: `crates/gfp-estimate/src/{file_boundary,main,delivery}.rs`、`estimate_session/`、`crates/gfp-app/src/echoes/mcp_local.rs`
+> **Related**: 設計記録、[ARCHITECTURE](../ARCHITECTURE.md)、[Codex の権限](08-codex-permissions.md)
+> **対象**: `crates/estimate/gfp-estimate/src/{file_boundary,main,delivery}.rs`、`estimate_session/`、`apps/desktop/native/src/echoes/{mcp_local,policy,host}.rs`
 
 ## 読むものと書くもの
 
@@ -11,7 +11,7 @@ Claude / Codex のコマンド用 sandbox と、積算 MCP 子プロセスの権
 明示する案件外 PDF の取込は維持する。Downloads 等の PDF は原本ストアへコピーする。
 この入口は「任意のローカル PDF を指定して読める」契約であり、案件内限定の読取権限とは説明しない。
 
-共有できる `sessions.json` / `sources.json` の値から解決する原本は、案件内と既存の原本ストアに限る。
+共有できる `sessions.kdl` / `sources.kdl` の値から解決する原本は、案件内と既存の原本ストアに限る。
 SHA-256 をパスとして扱わず、64 桁の hex として検証する。ケース相対パスの既存検証を残し、
 ディレクトリ fd から NOFOLLOW で開く。コピーの原本も同じ SHA-256 照合を通す。
 資料台帳・セッション・納品台帳の親や末尾がリンクに置換されても、別の保存先を辿らない。
@@ -53,6 +53,13 @@ fd 相対のファイル操作と OS の制限を併用する。sandbox を起�
 ハッシュ照合と私有コピーには 256 MiB の上限を設ける。照合前に fd のサイズを確認し、
 読取中に増えた場合も上限 + 1 byte で打ち切る。大きすぎる案件内候補があっても、
 上限内でハッシュが一致する既存コピーがあれば利用できる。
+
+## Claude Code チャットの図面原本保護（2 層境界）
+
+積算 MCP 自身のファイル境界に加え、`gfp-app` が起動する Claude Code 本体に対しても図面原本を書き換えさせない 2 層保護を掛ける:
+
+1. **第 1 層（`can_use_tool` パスポリシー、`echoes/policy.rs`）**: `cwd` を `<案件>/GFP/` に固定し、**`--add-dir` は渡さない**（渡すと案件全体が `cwd` 扱いになり原本の `Edit` が承認を通らなくなる）。APFS / Google Drive の NFD と Agent 入力の NFC を正規化して比較し、`<案件>/GFP/` 外の案件資料・`references` 配下は **Read を自動 allow、Write/Edit を自動 deny**（外向き symlink 越しの書込は `crosses_symlink` で承認カードへ落とす）。
+2. **第 2 層（OS Seatbelt sandbox、`echoes/host.rs::sandbox_settings_json`）**: ユーザーの個人設定（`~/.claude/settings.json` の `Bash(...)` 事前許可等）が第 1 層を迂回しても原本が書き換わらないよう、macOS では `--settings '{"sandbox":{"enabled":true,"allowUnsandboxedCommands":false,"failIfUnavailable":true}}'` を注入し、Bash の書込先を OS レベルで `cwd`（`<案件>/GFP/`）と一時領域に限定する（Windows は非対応・Linux は `bubblewrap` 依存のため macOS 限定注入）。
 
 ## 検証
 

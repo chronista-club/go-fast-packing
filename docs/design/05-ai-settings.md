@@ -1,8 +1,8 @@
 # 05. アプリ設定による Agent の選択と会話の区切り
 
 > **Status**: Active
-> **Related**: 設計記録、[engine軸](../ECHOES-ENGINES.md)、[案件表示](04-app-view-errors.md)
-> **対象**: `echoes/preferences.rs`、`echoes/store.rs`、`app/ai_settings.rs`、`web-bundle/src/components/AiSettings.tsx`
+> **Related**: 設計記録、[共有チャット](11-shared-agent-chat.md)、[案件表示](04-app-view-errors.md)
+> **対象**: `echoes/preferences.rs`、`echoes/store.rs`、`app/ai_settings.rs`、`apps/desktop/ui/src/shell/components/AppSettings.tsx`
 
 ## 振る舞い
 
