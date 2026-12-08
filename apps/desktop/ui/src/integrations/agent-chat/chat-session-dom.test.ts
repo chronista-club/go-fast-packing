@@ -36,7 +36,7 @@ afterEach(() => {
   for (const win of windows.splice(0)) win.happyDOM.abort();
 });
 
-function mountApp() {
+function mountApp(settleSettings = true) {
   const win = new Window({
     settings: {
       enableJavaScriptEvaluation: true,
@@ -59,12 +59,14 @@ function mountApp() {
   win.eval(bundle);
   const latest = (type: string) =>
     messages.filter((m) => m.cmd?.type === type).at(-1)?.cmd;
-  emit("gfp:ai-settings", {
-    request_id: latest("get_settings")!.request_id,
-    engine: "agy",
-    installed: { claude: true, codex: true, agy: true },
-    error: null,
-  });
+  if (settleSettings) {
+    emit("gfp:ai-settings", {
+      request_id: latest("get_settings")!.request_id,
+      engine: "agy",
+      installed: { claude: true, codex: true, agy: true },
+      error: null,
+    });
+  }
   return { win, doc: win.document, messages, emit, latest };
 }
 
@@ -134,8 +136,18 @@ test("Gemini の stop_turn は request_id 一致の応答だけを反映し、�
   expect(sendBtn?.disabled).toBe(false);
 });
 
-test("案件未選択時はチャットの入力欄・画像添付・送信ボタンを非活性にして案内を表示し、案件選択で活性化する", () => {
-  const m = mountApp();
+test("案件未選択時は設定読込前を含めチャットの入力欄・画像添付・送信ボタンを非活性にして「送信」ラベルと案内を維持し、案件選択で活性化する", () => {
+  const m = mountApp(false);
+  const bootSendBtn = m.doc.querySelector<HTMLButtonElement>(".chat-input button:last-of-type")!;
+  expect(bootSendBtn.disabled).toBe(true);
+  expect(bootSendBtn.textContent?.trim()).toBe("送信");
+
+  m.emit("gfp:ai-settings", {
+    request_id: m.latest("get_settings")!.request_id,
+    engine: "agy",
+    installed: { claude: true, codex: true, agy: true },
+    error: null,
+  });
   m.emit("gfp:echoes-sessions", { active_project_id: "", projects: [] });
 
   const textarea = m.doc.querySelector<HTMLTextAreaElement>(".chat-input textarea")!;

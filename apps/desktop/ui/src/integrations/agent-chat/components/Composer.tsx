@@ -90,7 +90,7 @@ export default function Composer(props: ComposerProps) {
         </button>
       </Show>
       <button onClick={props.onSend} disabled={props.busy || props.disabled}>
-        {props.busy ? "…" : "送信"}
+        {!props.disabled && props.busy ? "…" : "送信"}
       </button>
     </div>
     <Show when={props.controls}>{props.controls}</Show>

@@ -12,22 +12,31 @@ pub fn replay_events(session_id: &str) -> Vec<EchoesEvent> {
 }
 
 pub fn replay_events_for(session_id: &str, in_flight: bool) -> Vec<EchoesEvent> {
+    wrap_replay_events(body_events(session_id), in_flight)
+}
+
+pub fn body_events(session_id: &str) -> Vec<EchoesEvent> {
     let Some(path) = transcript_path(session_id) else {
-        return wrap_replay_events(Vec::new(), in_flight);
+        return Vec::new();
     };
     let Ok(raw) = std::fs::read_to_string(&path) else {
         tracing::warn!("transcript 読込失敗 (replay skip): {}", path.display());
-        return wrap_replay_events(Vec::new(), in_flight);
+        return Vec::new();
     };
-    wrap_replay_events(events_from_lines(&raw), in_flight)
+    cap_replay_events(events_from_lines(&raw))
 }
 
-fn wrap_replay_events(mut events: Vec<EchoesEvent>, in_flight: bool) -> Vec<EchoesEvent> {
+fn cap_replay_events(mut events: Vec<EchoesEvent>) -> Vec<EchoesEvent> {
     if events.len() > REPLAY_EVENT_CAP {
         let drop = events.len() - REPLAY_EVENT_CAP;
         tracing::debug!("transcript replay: {drop} 件の古い event を切り詰め");
         events.drain(..drop);
     }
+    events
+}
+
+fn wrap_replay_events(events: Vec<EchoesEvent>, in_flight: bool) -> Vec<EchoesEvent> {
+    let events = cap_replay_events(events);
     let mut out = Vec::with_capacity(events.len() + 2);
     out.push(EchoesEvent::ReplayStart);
     out.extend(events);
