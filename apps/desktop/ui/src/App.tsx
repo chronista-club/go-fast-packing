@@ -942,6 +942,7 @@ export default function App() {
               stopDisabled={activeEngine() === "codex" ? (!chat.codexQueue?.turn_id || (!!chat.codexInput && chat.codexInput.status === "sending")) : false}
               stopping={!!interrupt() && !interrupt()?.error}
               value={input()}
+              disabled={activeId() == null}
               busy={activeBusy() || settings().pending != null || settings().engine == null}
               onInput={setInput}
               onSend={doSend}

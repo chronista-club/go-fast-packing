@@ -1,7 +1,7 @@
 import { afterEach, beforeAll, expect, test } from "bun:test";
 import { build } from "esbuild";
 import { solidPlugin } from "../../../scripts/solid-plugin.mjs";
-import { Window, type HTMLButtonElement } from "happy-dom";
+import { Window, type HTMLButtonElement, type HTMLTextAreaElement } from "happy-dom";
 
 let bundle: string;
 const windows: Window[] = [];
@@ -132,4 +132,33 @@ test("Gemini の stop_turn は request_id 一致の応答だけを反映し、�
     (b) => b.textContent?.trim() === "送信",
   );
   expect(sendBtn?.disabled).toBe(false);
+});
+
+test("案件未選択時はチャットの入力欄・画像添付・送信ボタンを非活性にして案内を表示し、案件選択で活性化する", () => {
+  const m = mountApp();
+  m.emit("gfp:echoes-sessions", { active_project_id: "", projects: [] });
+
+  const textarea = m.doc.querySelector<HTMLTextAreaElement>(".chat-input textarea")!;
+  const attachBtn = m.doc.querySelector<HTMLButtonElement>('button[aria-label="画像を添付"]')!;
+  const sendBtn = () =>
+    [...m.doc.querySelectorAll<HTMLButtonElement>(".chat-input button")].find(
+      (b) => b.textContent?.trim() === "送信",
+    );
+
+  expect(textarea.disabled).toBe(true);
+  expect(textarea.placeholder).toBe("左のサイドバーでプロジェクトを選ぶとチャットできます");
+  expect(attachBtn.disabled).toBe(true);
+  expect(sendBtn()).toBeDefined();
+  expect(sendBtn()!.disabled).toBe(true);
+
+  m.emit("gfp:echoes-sessions", {
+    active_project_id: "case-a",
+    projects: [{ id: "case-a", name: "案件A", engine: "agy", last_active_ms: 1 }],
+  });
+  m.emit("gfp:pane-state", { project_id: "case-a", pane: null });
+
+  expect(textarea.disabled).toBe(false);
+  expect(textarea.placeholder).toBe("メッセージを入力（Enter で送信 / Shift+Enter で改行）");
+  expect(attachBtn.disabled).toBe(false);
+  expect(sendBtn()!.disabled).toBe(false);
 });
