@@ -453,6 +453,10 @@ export function foldInto(s: ChatState, ev: EchoesEvent): void {
       s.pendingPermissions = [];
       break;
 
+    case "replay_end":
+      s.streaming = ev.in_flight;
+      break;
+
     case "user_message":
       s.turns.push({ role: "user", text: ev.text });
       break;

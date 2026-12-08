@@ -73,4 +73,20 @@ describe("codex_message（item 単位の発話）", () => {
     foldInto(s, msg("t/m", "", false));
     expect(s.turns).toEqual([]);
   });
+
+  test("replay_end は TurnCompleted を含まない Claude 等の過去発話 replay 後も in_flight に合わせて streaming を確定する", () => {
+    const idle = emptyChatState();
+    foldInto(idle, { kind: "replay_start" });
+    foldInto(idle, { kind: "user_message", text: "こんにちは" });
+    foldInto(idle, { kind: "message_chunk", text: "過去のアシスタント応答" });
+    expect(idle.streaming).toBe(true);
+    foldInto(idle, { kind: "replay_end", in_flight: false });
+    expect(idle.streaming).toBe(false);
+
+    const running = emptyChatState();
+    foldInto(running, { kind: "replay_start" });
+    foldInto(running, { kind: "message_chunk", text: "生成中の応答" });
+    foldInto(running, { kind: "replay_end", in_flight: true });
+    expect(running.streaming).toBe(true);
+  });
 });

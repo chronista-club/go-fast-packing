@@ -20,7 +20,7 @@ use crate::appearance_window::{self, CloseTarget, EditorWindow, PanelCommand};
 use crate::auth::{EchoesCommand, IpcMessage};
 use crate::echoes::codex_host::CodexHostConfig;
 use crate::echoes::pool::{LanePool, default_cap};
-use crate::echoes::transcript::replay_events;
+use crate::echoes::transcript::replay_events_for;
 use crate::echoes::{
     AgyAgentHost, AgyHostConfig, ChatHost, CodexAgentHost, DEFAULT_PERMISSION_MODE,
     EchoesAgentHost, EchoesEvent, EchoesHostConfig, EngineKind, McpAuth, PermissionDecision,
@@ -1079,11 +1079,12 @@ async fn echoes_attach(
     };
     let resume_sid = Some(view.session_id.clone()).filter(|s| !s.is_empty());
     let resolved_engine = resolve_engine(Some(&view));
-    {
+    let in_flight = {
         let mut rt = runtime.lock().await;
         rt.pool.touch(&project_id);
         rt.active_project_id = project_id.clone();
-    }
+        rt.activity.is_busy(&project_id)
+    };
     tracing::info!(
         target: "echoes",
         "attach project={project_id} engine={} resume={}",
@@ -1101,15 +1102,17 @@ async fn echoes_attach(
     match resolved_engine {
         EngineKind::Claude => match resume_sid {
             Some(sid) => {
-                for ev in replay_events(&sid) {
+                for ev in replay_events_for(&sid, in_flight) {
                     let _ = proxy.send_event(UserEvent::Eval(echoes_event_to_js(&project_id, &ev)));
                 }
             }
             None => {
-                let _ = proxy.send_event(UserEvent::Eval(echoes_event_to_js(
-                    &project_id,
-                    &EchoesEvent::ReplayStart,
-                )));
+                for ev in [
+                    EchoesEvent::ReplayStart,
+                    EchoesEvent::ReplayEnd { in_flight },
+                ] {
+                    let _ = proxy.send_event(UserEvent::Eval(echoes_event_to_js(&project_id, &ev)));
+                }
             }
         },
         EngineKind::Codex | EngineKind::Agy => {
@@ -1126,6 +1129,10 @@ async fn echoes_attach(
             {
                 let _ = proxy.send_event(UserEvent::Eval(echoes_event_to_js(&project_id, &ev)));
             }
+            let _ = proxy.send_event(UserEvent::Eval(echoes_event_to_js(
+                &project_id,
+                &EchoesEvent::ReplayEnd { in_flight },
+            )));
         }
     }
     // 承認状態を GUI へ（**replay の後**に送る — ReplayStart が会話状態をクリアするので、
