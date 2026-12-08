@@ -149,3 +149,39 @@ test("工程の配信も、集め始めた順の番号より古いものは捨�
   state = receiveFacts(state, { project_id: "p1", facts: facts("後"), seq: 1 });
   expect(state.facts.get("p1")?.store_error).toBe("後");
 });
+
+test("初回復元完了後でも外部 Navigate の pane-state は画面へ即時反映し、遅延した通常復元は無視する", () => {
+  let state = activateProject(emptyProjectView(), "a");
+  state = receivePane(state, {
+    project_id: "a",
+    pane: { last_screen: "project", companion_open: true, companion_side: "right" },
+  });
+  expect(state.paneRestored).toBe(true);
+  expect(state.shell.screen).toBe("project");
+
+  // 遅延・重複した通常の初回復元イベントはこれまで通り無視する
+  const afterLateRestore = receivePane(state, {
+    project_id: "a",
+    pane: { last_screen: "sources", companion_open: false, companion_side: "left" },
+  });
+  expect(afterLateRestore.shell.screen).toBe("project");
+  expect(afterLateRestore.shell.companionOpen).toBe(true);
+
+  // Unison control の Navigate（navigate: true）は初回復元後でも反映され、予約保存フラグも降ろす
+  const withDeferred = { ...state, paneSaveDeferred: true, paneEdits: { screen: "sources" as const } };
+  const navigated = receivePane(withDeferred, {
+    project_id: "a",
+    navigate: true,
+    pane: {
+      last_screen: "cad",
+      cad_step: "plan",
+      companion_open: false,
+      companion_side: "right",
+    },
+  });
+  expect(navigated.shell.screen).toBe("cad");
+  expect(navigated.shell.cadStep).toBe("plan");
+  expect(navigated.shell.companionOpen).toBe(false);
+  expect(navigated.paneSaveDeferred).toBe(false);
+  expect(navigated.paneEdits).toEqual({});
+});

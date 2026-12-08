@@ -536,6 +536,16 @@ pub(super) fn pane_state_to_js(
     )
 }
 
+pub(super) fn pane_navigate_to_js(
+    project_id: &str,
+    pane: &crate::echoes::store::PaneState,
+) -> String {
+    event_js(
+        "gfp:pane-state",
+        &serde_json::json!({ "project_id": project_id, "pane": pane, "navigate": true }),
+    )
+}
+
 fn phases_to_js(project_id: &str, facts: &phases::PhaseFacts, seq: u64) -> String {
     event_js(
         "gfp:phases",
@@ -1187,6 +1197,12 @@ mod pane_event_tests {
         assert_eq!(d["pane"]["last_screen"], "estimate");
         assert_eq!(d["pane"]["companion_open"], true);
         assert_eq!(d["pane"]["companion_side"], "left");
+        assert!(d.get("navigate").is_none());
+
+        let nav = detail_of(&pane_navigate_to_js("p1", &pane));
+        assert_eq!(nav["project_id"], "p1");
+        assert_eq!(nav["navigate"], true);
+        assert_eq!(nav["pane"]["last_screen"], "estimate");
     }
 
     #[test]

@@ -3,7 +3,8 @@ mod case_open;
 mod case_view;
 mod creo;
 use case_view::{
-    ViewHost, echoes_emit_facts, echoes_scan_sources, echoes_update_snapshot, pane_state_to_js,
+    ViewHost, echoes_emit_facts, echoes_scan_sources, echoes_update_snapshot, pane_navigate_to_js,
+    pane_state_to_js,
 };
 
 use std::collections::HashMap;
@@ -1443,9 +1444,9 @@ async fn handle_control_call(
                 .map_err(|_| "案件情報を読めません".to_string())?
                 .set_pane_state(&project_id, next_pane.clone())
                 .map_err(|e| e.to_string())?;
-            let _ = proxy.send_event(UserEvent::Eval(pane_state_to_js(
+            let _ = proxy.send_event(UserEvent::Eval(pane_navigate_to_js(
                 &project_id,
-                Some(&next_pane),
+                &next_pane,
             )));
             Ok(serde_json::json!({
                 "project_id": project_id,

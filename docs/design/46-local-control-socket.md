@@ -15,8 +15,9 @@
 ## やってはいけない
 
 - ループバック以外の外部インターフェース（`0.0.0.0` や `[::]`）で `"control"` チャネルをリッスンしない。
-- WebView 側の表示更新を飛ばして裏の store だけを書き換えない（必ず `echoes_attach` / `pane_state_to_js` / `EchoesEvent::UserMessage` を通して画面と状態を一致させる）。
+- WebView 側の表示更新を飛ばして裏の store だけを書き換えない（必ず `echoes_attach` / `pane_navigate_to_js`（`navigate: true` 付き `gfp:pane-state`）/ `EchoesEvent::UserMessage` を通して画面と状態を一致させる。初回復元用の `pane_state_to_js` を `Navigate` に流用すると WebView の `paneRestored` ガードに弾かれるため区別する）。
 
 ## Status log
 
 - 2026-11-29: 設計記録。`club-unison` + `gfp-app-control.kdl` による `"control"` チャネルと `gfp-app --control` クライアントを実装。
+- 2026-12-08: `Navigate` 配信を `navigate: true` 付き `gfp:pane-state`（`pane_navigate_to_js`）に分離し、初回 attach 完了後（`paneRestored === true`）でも画面遷移が即時反映されるよう修正。
