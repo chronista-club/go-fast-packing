@@ -1,21 +1,9 @@
-//! コンプライアンス規則の読み込み + 適合チェック
-//!
-//! `fixtures/rules/<layer>/<id>.toml` をパースし、各サンプルに対して
-//! 所属層の規則がどれだけ「評価可能」「合格」「違反」かを集計する。
-//!
-//! ## 設計
-//!
-//! 各規則は自然言語で `check` 式を持つが、現時点では DSL を実装せず
-//! 規則 ID ごとにハードコードされた Rust 関数でチェックする。
-//! 未対応の規則は `Unknown` として扱う。
-
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
 use crate::error::{PdfError, Result};
 
-/// 単一規則の定義 (rules/*/ *.toml)
 #[derive(Debug, Clone, Deserialize)]
 pub struct RuleFile {
     pub layer: String,
@@ -43,20 +31,14 @@ pub struct RuleEntry {
     pub applicable_to: Vec<String>,
 }
 
-/// チェック結果
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub enum CheckStatus {
-    /// 合格
     Pass,
-    /// 違反
     Fail,
-    /// 該当なし (例: 住宅ルールを商業施設には適用しない)
     NotApplicable,
-    /// チェック未実装 (DSL解釈未対応)
     Unknown,
 }
 
-/// 1 サンプル × 1 規則 の評価結果
 #[derive(Debug, Clone, Serialize)]
 pub struct ComplianceCheck {
     pub layer: String,
@@ -67,7 +49,6 @@ pub struct ComplianceCheck {
     pub message: Option<String>,
 }
 
-/// 全てのルールファイルを rules/ ディレクトリから読み込み
 pub fn load_rules(rules_root: &Path) -> Result<Vec<RuleFile>> {
     let mut out = Vec::new();
     let layers = ["national", "regional", "authority", "inspector", "company"];
@@ -92,7 +73,6 @@ pub fn load_rules(rules_root: &Path) -> Result<Vec<RuleFile>> {
     Ok(out)
 }
 
-/// ルール読み込みの結果に含まれる層ごとの数を集計
 pub fn summarize_rule_counts(
     rules: &[RuleFile],
 ) -> std::collections::BTreeMap<String, RuleLayerInfo> {
@@ -111,12 +91,10 @@ pub struct RuleLayerInfo {
     pub rule_count: usize,
 }
 
-/// 指定層・指定IDのルールセットを探す
 pub fn find_ruleset<'a>(rules: &'a [RuleFile], layer: &str, id: &str) -> Option<&'a RuleFile> {
     rules.iter().find(|r| r.layer == layer && r.id == id)
 }
 
-/// デフォルトの rules ディレクトリ (CARGO_MANIFEST_DIR から解決)
 pub fn default_rules_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("..")
@@ -127,18 +105,10 @@ pub fn default_rules_dir() -> PathBuf {
         .join("rules")
 }
 
-/// 1 サンプル (Project) に対して規則セットを評価
-///
-/// 評価戦略:
-/// 1. `applicable_to` が指定されており、サンプル category と一致しなければ `NotApplicable`
-/// 2. ID ベースのハードコードされた判定 (意-001 〜 014 等)
-/// 3. ID 未対応でも `check` 式が DSL でパース可能なら DSL で評価
-/// 4. 上記全て該当せず `CheckStatus::Unknown`
 pub fn evaluate_ruleset(project: &cad_core::Project, ruleset: &RuleFile) -> Vec<ComplianceCheck> {
     evaluate_ruleset_for_category(project, ruleset, None)
 }
 
-/// カテゴリ情報付きで規則セットを評価 (applicable_to 判定が機能する)
 pub fn evaluate_ruleset_for_category(
     project: &cad_core::Project,
     ruleset: &RuleFile,
@@ -146,7 +116,6 @@ pub fn evaluate_ruleset_for_category(
 ) -> Vec<ComplianceCheck> {
     let mut results = Vec::new();
     for rule in &ruleset.rules {
-        // 1. applicable_to 判定
         if let Some(cat) = sample_category
             && !crate::check_dsl::is_applicable_to_category(&rule.applicable_to, cat)
         {
@@ -164,11 +133,9 @@ pub fn evaluate_ruleset_for_category(
             continue;
         }
 
-        // 2. ID ベースのハードコード判定
         let hardcoded = evaluate_rule(project, &ruleset.id, rule);
         let (status, message) = match hardcoded {
             CheckStatus::Unknown => {
-                // 3. DSL で再評価
                 if let Some(check_expr) = rule.check.as_deref() {
                     let outcome = crate::check_dsl::evaluate_check(project, check_expr);
                     (outcome.status, outcome.message)
@@ -191,11 +158,8 @@ pub fn evaluate_ruleset_for_category(
     results
 }
 
-/// 1 規則の判定
 fn evaluate_rule(project: &cad_core::Project, ruleset_id: &str, rule: &RuleEntry) -> CheckStatus {
-    // 規則 ID で分岐
     match (ruleset_id, rule.id.as_str()) {
-        // BIM 図面審査入出力基準 (意-001〜019)
         ("bim-review", "ext-001-site-boundary") => project
             .primary_site()
             .filter(|s| !s.boundaries.is_empty())
@@ -261,15 +225,12 @@ fn evaluate_rule(project: &cad_core::Project, ruleset_id: &str, rule: &RuleEntry
             .map(|_| CheckStatus::Pass)
             .unwrap_or(CheckStatus::Fail),
 
-        // placeholder は常に Pass (まだ実装されてない層のダミー)
         (_, "placeholder") => CheckStatus::NotApplicable,
 
-        // その他の未実装ルール
         _ => CheckStatus::Unknown,
     }
 }
 
-/// 複数ルールセットを一度に評価
 pub fn evaluate_multiple_rulesets(
     project: &cad_core::Project,
     rulesets: &[&RuleFile],
@@ -277,7 +238,6 @@ pub fn evaluate_multiple_rulesets(
     evaluate_multiple_rulesets_for_category(project, rulesets, None)
 }
 
-/// カテゴリ情報付きで複数ルールセットを評価
 pub fn evaluate_multiple_rulesets_for_category(
     project: &cad_core::Project,
     rulesets: &[&RuleFile],
@@ -326,7 +286,6 @@ applicable_to = ["commercial"]
     #[test]
     fn test_load_actual_rules_dir() {
         let path = default_rules_dir();
-        // Git管理下の公開ルール。不在はfixtureの省略ではなく探索パスの不具合。
         assert!(path.is_dir(), "rules dir not found: {path:?}");
         let rules = load_rules(&path).expect("load rules");
         assert!(!rules.is_empty(), "少なくとも1つのルールファイルがあるべき");
@@ -334,13 +293,11 @@ applicable_to = ["commercial"]
         let summary = summarize_rule_counts(&rules);
         println!("rule layer summary: {:?}", summary);
 
-        // national 層には少なくとも1つ
         assert!(summary.contains_key("national"));
     }
 
     #[test]
     fn test_evaluate_bim_review_all_pass() {
-        // 最低限の Project を構築 (意-001, 003, 004, 005, 006, 012, 013, 014 が揃う)
         use cad_core::*;
         let mut project = Project::new("テスト");
         let mut site = Site::new("敷地");
@@ -444,7 +401,6 @@ applicable_to = ["commercial"]
 
     #[test]
     fn test_evaluate_bim_review_missing_features() {
-        // 空の Project → すべて Fail
         let project = cad_core::Project::new("空");
         let ruleset = RuleFile {
             layer: "national".into(),

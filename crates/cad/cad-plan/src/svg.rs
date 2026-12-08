@@ -1,10 +1,3 @@
-//! 平面図の描画。Agent が「見る」ための SVG と、vision 用の png。
-//!
-//! 単位は mm のまま viewBox に載せる (1 px = 10 mm)。北が上 (文書の y は上向き、SVG は下向き)。
-//! 要素には `data-kind` / `data-name` を付け、テストと将来の UI が記号で引けるようにする。
-//! 下図 (`underlay`) は頁の png を data URI で埋めて半透明で敷く — SVG 1 枚で完結させる
-//! (gfp-app の図面パネルは `<img>` の data URL で描くので、外部参照は解決されない)。
-
 use std::fmt::Write as _;
 
 use base64::Engine as _;
@@ -17,14 +10,11 @@ use crate::{
     },
 };
 
-// 既存の公開パスを維持する。型の所有元は描画先に依存させない。
 pub use crate::render_types::{RenderError, UnderlayImage};
 
-/// 階の平面図をSVGに描く。下図画像の読込は呼出側の責務。
 pub fn render_floor(plan: &Plan, floor_name: &str) -> Result<String, RenderError> {
     render_floor_with(plan, floor_name, None)
 }
-/// 既存の入口。配置を表示リストに導出してからSVGへ直列化する。
 pub fn render_floor_with(
     plan: &Plan,
     floor_name: &str,
@@ -35,12 +25,10 @@ pub fn render_floor_with(
     )?))
 }
 
-/// SVG を png に描く (vision 用)。1 px = 10 mm の 2 倍で描く。
 pub fn render_png(svg: &str) -> Result<Vec<u8>, RenderError> {
     crate::png::render(svg, 2.0)
 }
 
-/// 表示リストを書くだけの純関数。配置計算は行わず、数値書式・属性順・groupを保持する。
 pub fn render_display_list(list: &DisplayList) -> Result<String, UnsupportedLengthUnit> {
     for command in &list.commands {
         let style = match command {
@@ -64,12 +52,10 @@ pub fn render_display_list(list: &DisplayList) -> Result<String, UnsupportedLeng
     Ok(write_display_list(list))
 }
 
-/// 紙面縮尺・画面の拡大率を必要とする単位。従来SVGは図面mmだけを描く。
 #[derive(Debug, Clone, Copy, PartialEq, thiserror::Error)]
 #[error("このSVG経路に長さの換算規約がない: {0:?}")]
 pub struct UnsupportedLengthUnit(pub Length);
 
-// floor_display_list が生成するスタイルは DrawingMm のみ。
 fn write_display_list(list: &DisplayList) -> String {
     let mut out = String::new();
     let [x, y, w, h] = list.view_box;

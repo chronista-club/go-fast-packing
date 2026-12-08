@@ -1,4 +1,3 @@
-//! 設計記録: 部屋を分け、必要な壁を同じ編集結果に含める。
 use cad_plan::edit::{Command, EditError, apply, apply_with_summary};
 use cad_plan::{parse, store, validate};
 use serde_json::{Value, json};
@@ -254,7 +253,6 @@ fn names_are_scoped_to_rooms_on_the_floor_and_escaped() {
 
 #[test]
 fn concave_room_rejects_outside_chords_and_boundary_touches_but_accepts_inside() {
-    // U字の切欠きを横切る線は外。下の長方形を切り出す線は内。
     let text = r#"gfp version=1; building "家" { floor "1F" level=0 height=2900 {
 point "A" x=0 y=0; point "B" x=6000 y=0; point "C" x=6000 y=6000;
 point "D" x=4000 y=6000; point "E" x=4000 y=2000; point "F" x=2000 y=2000;
@@ -277,7 +275,6 @@ room "LDK" { corners "A" "B" "C" "D" "E" "F" "G" "H"; }
 
 #[test]
 fn invalid_split_lines_are_distinguished_from_invalid_original_corners() {
-    // L字: M→C は輪郭を横切り、Q→P は凹角Dに触れ、N→E は辺D→Eに沿う。
     let text = r#"gfp version=1; building "家" { floor "1F" level=0 height=2900 {
 point "A" x=0 y=0; point "B" x=6000 y=0; point "C" x=6000 y=2000;
 point "D" x=2000 y=2000; point "E" x=2000 y=6000; point "F" x=0 y=6000;
@@ -285,7 +282,6 @@ point "M" x=0 y=4000; point "Q" x=4000 y=0; point "P" x=0 y=4000; point "N" x=20
 room "LDK" { corners "A" "B" "C" "D" "E" "F"; }
 } }"#;
     assert!(validate(text).unwrap().1.is_ok());
-    // 先に全ケースを実行し、三つとも表示文言を固定する。
     let errors: Vec<_> = [("M", "C"), ("Q", "P"), ("N", "E")]
         .map(|(from, to)| {
             apply(text, &command(input(from, to)))
@@ -411,7 +407,7 @@ fn one_history_undo_restores_both_room_and_wall_and_redo_reapplies_them() {
         ))
     })
     .unwrap();
-    assert_eq!(saved.history.entries.len(), 2); // baseline + 1操作
+    assert_eq!(saved.history.entries.len(), 2);
     assert_eq!(
         parse(&saved.text).unwrap().building.floors[0].walls.len(),
         1

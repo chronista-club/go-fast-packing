@@ -1,5 +1,3 @@
-//! cad-pdf のエラー型
-
 use thiserror::Error;
 
 #[derive(Debug, Error)]

@@ -1,16 +1,12 @@
 use cad_core::*;
 use std::io::Write;
 
-/// DXF 文字エンコーディング
 #[derive(Debug, Clone, Copy)]
 pub enum DxfEncoding {
-    /// UTF-8（AutoCAD 2007+ 向け）
     Utf8,
-    /// Shift-JIS（Jw_cad 向け）
     ShiftJis,
 }
 
-/// gfp-cad モデルを DXF ファイルに出力
 pub struct DxfExporter {
     pub encoding: DxfEncoding,
 }
@@ -20,17 +16,14 @@ impl DxfExporter {
         Self { encoding }
     }
 
-    /// Jw_cad 向け（Shift-JIS）
     pub fn for_jwcad() -> Self {
         Self::new(DxfEncoding::ShiftJis)
     }
 
-    /// AutoCAD 向け（UTF-8）
     pub fn for_autocad() -> Self {
         Self::new(DxfEncoding::Utf8)
     }
 
-    /// Building を DXF に出力
     pub fn export<W: Write>(
         &self,
         bldg: &Building,
@@ -39,22 +32,21 @@ impl DxfExporter {
         let mut dxf = DxfWriter::new(out, self.encoding);
         let mut report = ExportReport::default();
 
-        // HEADER
         dxf.section("HEADER")?;
+        // DXF 規格値: AC1009=R12（Jw_cad 互換）、$INSUNITS 4=mm、ANSI_932=Shift_JIS。
         dxf.pair(9, "$ACADVER")?;
-        dxf.pair(1, "AC1009")?; // R12
+        dxf.pair(1, "AC1009")?;
         dxf.pair(9, "$INSUNITS")?;
-        dxf.pair(70, "4")?; // mm
+        dxf.pair(70, "4")?;
         if matches!(self.encoding, DxfEncoding::Utf8) {
             dxf.pair(9, "$DWGCODEPAGE")?;
             dxf.pair(3, "UTF-8")?;
         } else {
             dxf.pair(9, "$DWGCODEPAGE")?;
-            dxf.pair(3, "ANSI_932")?; // Shift-JIS
+            dxf.pair(3, "ANSI_932")?;
         }
         dxf.endsec()?;
 
-        // TABLES - レイヤー定義
         dxf.section("TABLES")?;
         dxf.pair(0, "TABLE")?;
         dxf.pair(2, "LAYER")?;
@@ -80,10 +72,8 @@ impl DxfExporter {
         dxf.pair(0, "ENDTAB")?;
         dxf.endsec()?;
 
-        // ENTITIES
         dxf.section("ENTITIES")?;
 
-        // 通り芯
         let grid = &bldg.grid;
         let x_max = grid
             .x_axes
@@ -139,9 +129,7 @@ impl DxfExporter {
             report.entities += 2;
         }
 
-        // 各階
         for floor in &bldg.floors {
-            // 壁
             for wall in &floor.walls {
                 let layer = if wall.kind.is_exterior() {
                     "GFP_WALL_EXT"
@@ -171,7 +159,6 @@ impl DxfExporter {
                 report.entities += 1;
             }
 
-            // 開口
             for opening in &floor.openings {
                 if let Some(wall) = floor.walls.iter().find(|w| w.id == opening.wall_id) {
                     let dx = wall.end.x - wall.start.x;
@@ -206,7 +193,6 @@ impl DxfExporter {
                 }
             }
 
-            // 空間（部屋）名
             for space in &floor.spaces {
                 if space.boundary.len() < 3 {
                     continue;
@@ -227,7 +213,6 @@ impl DxfExporter {
             }
         }
 
-        // タイトル
         dxf.text(
             x_max / 2.0 - 2000.0,
             y_max + 4000.0,
@@ -239,14 +224,11 @@ impl DxfExporter {
 
         dxf.endsec()?;
 
-        // EOF
         dxf.pair(0, "EOF")?;
 
         Ok(report)
     }
 }
-
-// --- DXF 低レベルライター ---
 
 struct DxfWriter<'a, W: Write> {
     out: &'a mut W,
@@ -310,7 +292,6 @@ impl<'a, W: Write> DxfWriter<'a, W> {
         closed: bool,
         layer: &str,
     ) -> Result<(), Box<dyn std::error::Error>> {
-        // DXF R12 では POLYLINE + VERTEX + SEQEND
         self.pair(0, "POLYLINE")?;
         self.pair(8, layer)?;
         self.pair(66, "1")?;

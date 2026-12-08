@@ -1,4 +1,3 @@
-//! 文書の数値変更、壁・開口の追加・削除、部屋の分割。検証・保存は呼出側の責務。
 mod node;
 mod opening;
 mod point;
@@ -37,7 +36,6 @@ impl OpeningKind {
     }
 }
 
-/// 同操作の from/to が使う仮の参照名と、新設候補の座標（mm）。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct NewPoint {
     pub name: String,
@@ -45,7 +43,6 @@ pub struct NewPoint {
     pub y: f64,
 }
 
-/// 部屋の分割線に足す壁。既存の壁があればそのまま使う。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SplitWall {
     pub kind: String,
@@ -145,7 +142,6 @@ impl Axis {
 }
 
 impl Command {
-    /// 履歴の見出し。文書と同じ語彙と入力値を残す。
     pub fn summary(&self) -> String {
         let mut summary = match self {
             Self::MovePoint { floor, name, x, y } => {
@@ -246,13 +242,10 @@ impl Command {
     }
 }
 
-/// 対象の値だけを書き換える。構文・対象・入力値を見るが、文書全体の検証は行わない。
-/// エラーなら入力はそのまま。保存・プレビュー時の validate は呼出側で行う。
 pub fn apply(text: &str, command: &Command) -> Result<String, EditError> {
     apply_with_summary(text, command).map(|result| result.text)
 }
 
-/// 同じ文書から導いた本文と履歴の見出し。採番した名前・削除した種類も確定している。
 #[derive(Debug, Clone)]
 pub struct AppliedEdit {
     pub text: String,
@@ -265,17 +258,14 @@ impl AppliedEdit {
         &self.summary
     }
 
-    /// 追加した壁・開口、分割で生まれた部屋の確定名。それ以外の編集では None。
     pub fn added(&self) -> Option<&str> {
         self.added.as_deref()
     }
 }
 
-/// 文書依存の採番と見出しを一度に確定する。validate・保存は呼出側の責務。
 pub fn apply_with_summary(text: &str, command: &Command) -> Result<AppliedEdit, EditError> {
     let updates = updates(command)?;
     let mut doc = KdlDocument::parse_v2(text).map_err(|e| EditError::Document(e.to_string()))?;
-    // 将来のparserが表記を正規化する場合も、無関係な本文を黙って書き換えない。
     if doc.to_string() != text {
         return Err(EditError::Document("原文の表記を保持できない".into()));
     }
@@ -287,7 +277,6 @@ pub fn apply_with_summary(text: &str, command: &Command) -> Result<AppliedEdit, 
         Some(v) if (0..=i128::from(crate::SUPPORTED_VERSION)).contains(&v) => {}
         _ => return Err(EditError::Document("未対応の gfp version".into())),
     }
-    // 点の新設もこの呼出しのローカルな本文だけに行う。後段が失敗したら公開しない。
     if let Command::AddWall {
         floor,
         from,
@@ -325,7 +314,6 @@ pub fn apply_with_summary(text: &str, command: &Command) -> Result<AppliedEdit, 
             }
             _ => unreachable!(),
         }
-        // 仮参照を確定し、pointsを空にして既存の壁・部屋の編集へ渡す（再帰は一段だけ）。
         let mut applied = apply_with_summary(&next, &resolved)?;
         if !added_points.is_empty() {
             let names = added_points
@@ -333,7 +321,6 @@ pub fn apply_with_summary(text: &str, command: &Command) -> Result<AppliedEdit, 
                 .map(|name| format!("{name:?}"))
                 .collect::<Vec<_>>()
                 .join("・");
-            // 既存の見出しを解析しない。利用者の部屋名にも同じ語句が入り得る。
             applied.summary.push_str(&format!("（点 {names} を足す）"));
         }
         return Ok(applied);
@@ -495,7 +482,6 @@ fn floor_target<'a>(
     select(children(floor)?, kinds, Some(name))
 }
 
-// None = 通り芯の2番目の位置引数。Some = 名前付き属性。
 type Update = (Option<&'static str>, KdlValue, String);
 fn updates(command: &Command) -> Result<Vec<Update>, EditError> {
     let mut out = Vec::new();
@@ -505,7 +491,7 @@ fn updates(command: &Command) -> Result<Vec<Update>, EditError> {
                 field: field.into(),
             });
         }
-        // Mmはi128とf64を受ける。巨大な整数値は指数表記にして整数parserのoverflowを避ける。
+        // KDL の i128 整数パーサ溢れを避けるため 2^127 以上は指数表記にする。
         let repr = if value.abs() >= 2_f64.powi(127) {
             format!("{value:e}")
         } else {
@@ -541,7 +527,6 @@ fn updates(command: &Command) -> Result<Vec<Update>, EditError> {
                     });
                 }
                 let value = KdlValue::String(v.clone());
-                // 常に引用する。文書の既存のkind表記に揃える。
                 out.push((Some("kind"), value, format!("\"{v}\"")));
             }
         }
@@ -590,7 +575,6 @@ fn updates(command: &Command) -> Result<Vec<Update>, EditError> {
             );
         }
         Command::SplitRoom { wall, .. } => {
-            // 壁の入力検査は AddWall と一つにする。既存壁を使う場合も不正値は拒否。
             return match wall {
                 Some(wall) => updates(&Command::AddWall {
                     floor: String::new(),

@@ -1,34 +1,18 @@
-//! Building → Mesh 列生成 (DRY のハブ)
-//!
-//! この層が、glb 出力 (`glb.rs`) と Wasm 公開 (`wasm.rs`, Phase 1-2) の**共通**
-//! mesh データ生成ロジック。JS 側で Mesh を再実装する代わりに Wasm 経由でこの
-//! 関数を呼び、Three.js に流し込む設計。
-
 use cad_core::{Building, SpaceUseType, WallKind};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 pub const MM_TO_M: f64 = 0.001;
 
-/// 1 本のメッシュ (壁 or 空間) + セマンティック情報
-///
-/// 三角形メッシュのジオメトリ + どの建築要素 (Wall/Space) に由来するか
-/// + 表示色。JS 側のクリック UI はこの情報で室名・用途・面積などを表示できる。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Mesh {
-    /// ノード名 (e.g. "Wall_EW-S", "Space_Cm売場")
     pub name: String,
-    /// 由来要素
     pub kind: MeshKind,
-    /// 頂点座標 (X_gltf, Y_gltf 高さ, Z_gltf) を flat に並べた配列 (長さ = 3 × 頂点数)
     pub positions: Vec<f32>,
-    /// 三角形インデックス (長さ = 3 × 三角形数)
     pub indices: Vec<u32>,
-    /// PBR baseColorFactor [r, g, b, a]
     pub color: [f32; 4],
 }
 
-/// メッシュの由来 — JS 側の詳細パネルで使う
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum MeshKind {
@@ -36,9 +20,7 @@ pub enum MeshKind {
         wall_id: Uuid,
         symbol: String,
         wall_kind: String,
-        /// 壁長 (m)
         length: f64,
-        /// 壁厚 (m)
         thickness: f64,
         is_exterior: bool,
     },
@@ -46,7 +28,6 @@ pub enum MeshKind {
         space_id: Uuid,
         use_type: String,
         is_habitable: bool,
-        /// 面積 (m²)
         area: f64,
     },
 }
@@ -74,10 +55,6 @@ impl MeshStats {
     }
 }
 
-/// Building から描画用 Mesh 列を生成する (DRY の核)
-///
-/// glb 出力・Wasm・Three.js いずれの経路でもこの関数 1 本が真実源。
-/// ここに仕様変更を入れれば全派生物に伝播する。
 pub fn build_meshes(bldg: &Building) -> Vec<Mesh> {
     let mut out = Vec::new();
 
@@ -106,8 +83,6 @@ pub fn build_meshes(bldg: &Building) -> Vec<Mesh> {
                 kind: MeshKind::Wall {
                     wall_id: wall.id,
                     symbol: wall.symbol.clone(),
-                    // M-4: 安定文字列契約 (`Debug` ではなく `Display`/`as_str` 経由)
-                    // → enum バリアント名変更や #[kdl(rename)] 変更が JS 側に波及しない
                     wall_kind: wall.kind.to_string(),
                     length,
                     thickness: wall.thickness * MM_TO_M,
@@ -150,8 +125,6 @@ pub fn build_meshes(bldg: &Building) -> Vec<Mesh> {
     out
 }
 
-// -------- 色 --------
-
 fn wall_color(kind: &WallKind) -> [f32; 4] {
     match kind {
         WallKind::Exterior => [0.55, 0.55, 0.60, 1.0],
@@ -181,11 +154,8 @@ fn space_color(use_type: &SpaceUseType) -> [f32; 4] {
 }
 
 fn space_use_label(use_type: &SpaceUseType) -> String {
-    // M-4: 安定文字列契約 (`Debug` ではなく `Display`/`as_str` 経由)
     use_type.to_string()
 }
-
-// -------- ジオメトリ --------
 
 /// 壁芯 (x1,y1) → (x2,y2) に厚み thickness、高さ height の直方体を生成
 /// glTF は Y-up。cad-core の XY を glTF の XZ に、床高さを Y に割当
@@ -233,7 +203,6 @@ pub(crate) fn wall_box(
     (verts, idx)
 }
 
-/// ポリゴン boundary から薄いスラブ (厚み slab_h) を Fan triangulate で生成
 pub(crate) fn slab_from_polygon(
     boundary: &[(f64, f64)],
     base_y: f64,
@@ -342,7 +311,7 @@ mod tests {
         let s = MeshStats::from_meshes(&meshes);
         assert_eq!(s.wall_meshes, 1);
         assert_eq!(s.space_meshes, 1);
-        assert_eq!(s.vertices, 16); // 24+24 / 3 = 16
+        assert_eq!(s.vertices, 16);
         assert_eq!(s.indices, 54);
     }
 }

@@ -1,20 +1,3 @@
-//! Phase P6: constraint 充足型 placement solver v1
-//!
-//! P2 stub (translate.rs 内の shelf packing) を置換する。v1 は外部 CP/ILP 依存
-//! なしの構成的ヒューリスティック:
-//!
-//! - **region-fit 矩形** (P6.1): 正方形固定をやめ、wing strip の奥行に fit する
-//!   矩形 (面積保存) で配置。wing 内は面積降順 (big-rocks-first)
-//! - **axis 整列は soft** (P6.1): visual axis の外部 anchor partner を持つ
-//!   program は、cursor から前方の free 位置のうち target に最近接の位置へ
-//!   jump する。exact 整列は他 program との両立不能ケースがあるため保証せず、
-//!   「軸が遮られない」こと自体は [`crate::check_visual_axes`] が検証する
-//! - obstacle avoid (P6.2) / feasibility 報告 (P6.3) / adjacency 改善 (P6.4)、
-//!   4戦略の候補生成 (P5.3)。候補選択はoverflow件数をsoft得点より優先する
-//!
-//! solver core は pure (`solve` は Building を触らない)。配置結果の書き込みは
-//! [`apply_placements`] に分離する。座標は mm、原点 SW、北 +y。
-
 pub mod intent;
 pub mod pack;
 pub mod report;
@@ -32,7 +15,6 @@ use cad_core::units::Point2D;
 use crate::spec::{DesignSpec, ProgramSpec};
 use crate::translate::{DEFAULT_PROGRAM_AREA_SQM, DEFAULT_SITE_DIMENSIONS_M, TSUBO_TO_SQM};
 
-/// 軸平行矩形 (mm)。`x0 <= x1`, `y0 <= y1`。
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Rect {
     pub x0: f64,
@@ -58,7 +40,6 @@ impl Rect {
         self.w() * self.h() / 1_000_000.0
     }
 
-    /// x/y を入れ替えた Rect (縦長 wing を横長 canonical 空間で扱うため)
     pub fn transpose(&self) -> Rect {
         Rect {
             x0: self.y0,
@@ -68,13 +49,11 @@ impl Rect {
         }
     }
 
-    /// interior が交差するか (辺・頂点の接触は false)
     pub fn intersects_interior(&self, o: &Rect) -> bool {
         self.x0 < o.x1 && o.x0 < self.x1 && self.y0 < o.y1 && o.y0 < self.y1
     }
 }
 
-/// solver が決定した 1 配置。
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Placement {
     pub space: String,
@@ -83,7 +62,6 @@ pub struct Placement {
     pub rect: Rect,
 }
 
-/// solver より前に確定している配置 (courtyard 等、既設 boundary の AABB)。
 #[derive(Debug, Clone)]
 pub struct PrePlaced {
     pub name: String,
@@ -91,39 +69,25 @@ pub struct PrePlaced {
     pub rect: Rect,
 }
 
-/// solver の結果。
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct SolverReport {
     pub placements: Vec<Placement>,
-    /// P6.3: spec-side の面積超過 + 配置中の強制措置の構造化報告。
-    /// 空 = ここで扱う容量・配置の違反報告なし。軸・素材・生成後の数値検証は別。
     pub infeasibilities: Vec<Infeasibility>,
-    /// P6.4: adjacency/facing soft constraint の評価と swap 改善の結果。
-    /// pair も unresolved も無い spec では None
     pub adjacency: Option<AdjacencyReport>,
-    /// P5.2 (A2): character/isolation intent の評価。宣言が無い spec では None
     pub intent: Option<IntentReport>,
-    /// P5.3: 順序戦略毎の候補評価 (採用候補は selected=true)。常に 4 件
     pub candidates: Vec<CandidateSummary>,
 }
 
-/// adjacency swap 改善の最大 pass 数 (改善が無ければ早期 break)
 const MAX_SWAP_PASSES: usize = 20;
 
-/// P5.3: 候補生成の pack 順序戦略。決定論的 (乱数不使用)。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum OrderStrategy {
-    /// 面積降順 (big-rocks-first、P6 の既定)
     AreaDesc,
-    /// 面積昇順
     AreaAsc,
-    /// spec 記述順
     SpecOrder,
-    /// spec 記述の逆順
     SpecOrderRev,
 }
 
-/// 候補戦略の固定試行順。tie は先頭側を優先 (= AreaDesc が既定であり続ける)
 const STRATEGIES: [OrderStrategy; 4] = [
     OrderStrategy::AreaDesc,
     OrderStrategy::AreaAsc,
@@ -131,29 +95,16 @@ const STRATEGIES: [OrderStrategy; 4] = [
     OrderStrategy::SpecOrderRev,
 ];
 
-/// 候補 1 つの評価サマリ (P5.3)。
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct CandidateSummary {
     pub strategy: OrderStrategy,
     pub overflow_count: usize,
-    /// adjacency swap 改善後の gap 総和 (mm)
     pub adjacency_score_mm: f64,
-    /// A2 intent penalty 総和 (mm)
     pub intent_penalty_mm: f64,
-    /// soft 条件のスコア (小さいほど良い): adjacency + intent。
-    /// 候補比較は overflow_count を先に比較し、同数のときだけこの値を使う。
     pub ranking_score: f64,
-    /// 最終採用された候補か
     pub selected: bool,
 }
 
-/// DesignSpec から placement を解く (pure — Building には触らない)。
-///
-/// pipeline: feasibility 判定 (P6.3) → **順序戦略 4 種で候補生成** (P5.3、各候補は
-/// obstacle-aware shelf pack (P6.1/P6.2) + adjacency swap 改善 (P6.4)) →
-/// overflow 件数を優先し、同数なら adjacency + intent penalty が最小の候補を採用。
-/// 同 floor では「既設 (`pre_placed`) + 配置済み全 rect」を obstacle として共有し、
-/// floor 内 pairwise overlap ゼロを invariant とする。
 pub fn solve(
     spec: &DesignSpec,
     boundaries: &[cad_core::site::Boundary],
@@ -165,10 +116,8 @@ pub fn solve(
 
     let axis_targets = axis_targets(spec, boundaries);
 
-    // P6.3: 配置前に spec-side の面積収支を判定 (infeasible でも配置は続行)
     let spec_infeasibilities = report::check_feasibility(spec, site_w_mm, site_d_mm, pre_placed);
 
-    // level → wing → programs (spec 記述順を保持)。BTreeMap で処理順を決定論化
     let mut base_groups: BTreeMap<(i64, String), Vec<&ProgramSpec>> = BTreeMap::new();
     for prog in &spec.programs {
         let level_key = level_key_mm(prog.level_m);
@@ -178,7 +127,6 @@ pub fn solve(
 
     let (pairs, unresolved) = score::collect_pairs(spec);
 
-    // P5.3: 各戦略で候補を生成して複合スコアで ranking
     let mut outcomes = Vec::with_capacity(STRATEGIES.len());
     let mut summaries = Vec::with_capacity(STRATEGIES.len());
     for strategy in STRATEGIES {
@@ -209,7 +157,6 @@ pub fn solve(
         outcomes.push((outcome, intent));
     }
 
-    // 制約違反をsoft得点で相殺しない。tieは先頭戦略 = AreaDescで安定。
     let best_idx = summaries
         .iter()
         .enumerate()
@@ -261,7 +208,6 @@ pub fn solve(
     }
 }
 
-/// 戦略に従って wing 内の pack 順序を並べ替える (入力は spec 記述順)。
 fn order_programs(progs: &mut [&ProgramSpec], strategy: OrderStrategy) {
     match strategy {
         OrderStrategy::AreaDesc => {
@@ -275,7 +221,6 @@ fn order_programs(progs: &mut [&ProgramSpec], strategy: OrderStrategy) {
     }
 }
 
-/// 1 候補 = pack + adjacency swap 局所改善 (P6.4) の結果。
 struct CandidateOutcome {
     pack: PackResult,
     adjacency_initial: f64,
@@ -283,7 +228,6 @@ struct CandidateOutcome {
     swaps_applied: usize,
 }
 
-/// 与えられた初期順序から pack し、pairs があれば swap 局所改善する。
 fn improve_candidate(
     mut groups: BTreeMap<(i64, String), Vec<&ProgramSpec>>,
     site_w_mm: f64,
@@ -311,7 +255,6 @@ fn improve_candidate(
                         groups.get_mut(&key).unwrap().swap(i, j);
                         let cand =
                             pack_all(&groups, site_w_mm, site_d_mm, axis_targets, pre_placed);
-                        // 受理条件: overflow 非増加 + score の strict decrease
                         let accept = cand.overflow_count() <= best.overflow_count() && {
                             let s = layout_score(pairs, &cand.placements, pre_placed);
                             s + 1e-6 < best_score && {
@@ -324,10 +267,10 @@ fn improve_candidate(
                             swaps_applied += 1;
                             improved = true;
                         } else {
-                            groups.get_mut(&key).unwrap().swap(i, j); // revert
+                            groups.get_mut(&key).unwrap().swap(i, j);
                         }
                         if best_score <= 1e-9 {
-                            break 'outer; // 全 pair 接触 = これ以上改善不能
+                            break 'outer;
                         }
                     }
                 }
@@ -346,7 +289,6 @@ fn improve_candidate(
     }
 }
 
-/// pack_all の結果 (swap 改善で比較・差し替えする単位)。
 struct PackResult {
     placements: Vec<Placement>,
     pack_infeasibilities: Vec<Infeasibility>,
@@ -361,7 +303,6 @@ impl PackResult {
     }
 }
 
-/// groups の順序どおりに全 floor を pack する (P6.2 の obstacle 共有込み)。
 fn pack_all(
     groups: &BTreeMap<(i64, String), Vec<&ProgramSpec>>,
     site_w_mm: f64,
@@ -376,7 +317,6 @@ fn pack_all(
     let mut obstacles: Vec<Rect> = Vec::new();
 
     for ((level_key, wing), progs) in groups {
-        // floor が変わったら obstacle を既設のみで初期化
         if current_level != Some(*level_key) {
             current_level = Some(*level_key);
             obstacles = pre_placed
@@ -423,7 +363,6 @@ fn pack_all(
     }
 }
 
-/// placements + 既設 (courtyard 等) の name → Rect map。
 fn placed_map<'a>(
     placements: &'a [Placement],
     pre_placed: &'a [PrePlaced],
@@ -450,8 +389,6 @@ fn level_key_mm(level_m: f64) -> i64 {
     (level_m * 1000.0).round() as i64
 }
 
-/// solver の placement を Building の Space.boundary に書き込む。
-/// 既に boundary を持つ Space (courtyard 等) は上書きしない。
 pub fn apply_placements(building: &mut Building, report: &SolverReport) {
     for p in &report.placements {
         let level_mm = p.level_m * 1000.0;
@@ -497,12 +434,6 @@ fn program_area_sqm(prog: &ProgramSpec) -> f64 {
         .unwrap_or(DEFAULT_PROGRAM_AREA_SQM)
 }
 
-/// P3.8 → P6.1: visual axis の外部 anchor (`<dir>-garden`) を partner に持つ
-/// program の整列 target 点を解決する。
-///
-/// 制約 (意図的な scope、P3.8 から継承):
-/// - partner が外部 anchor の場合のみ (Space-to-Space は placement と循環依存)
-/// - 各 program は最初に hit した axis でのみ整列 (multi-axis 未対応)
 fn axis_targets(
     spec: &DesignSpec,
     boundaries: &[cad_core::site::Boundary],
@@ -557,8 +488,6 @@ mod tests {
 
     #[test]
     fn default_wing_program_avoids_courtyard() {
-        // 24m×12m site 中央に courtyard (9000,3000)-(15000,9000)。
-        // default wing (full site) の 36m² ×2: 2 つ目は courtyard を飛び越える
         let spec = mk_spec(
             (24.0, 12.0),
             vec![
@@ -584,11 +513,10 @@ mod tests {
 
     #[test]
     fn placement_continues_despite_infeasibility() {
-        // BCR 超過 spec でも全 program に placement が出る (現状互換)
         let spec = DesignSpec {
             site: SiteSpec {
                 dimensions: Some((18.0, 18.0)),
-                bcr: Some(0.1), // 32.4 m² 予算に 2 program で大幅超過
+                bcr: Some(0.1),
                 ..Default::default()
             },
             programs: vec![
@@ -619,13 +547,8 @@ mod tests {
         assert!(restored.adjacency.is_none(), "pair の無い spec では None");
     }
 
-    // ── P5.3: 候補 ranking ──────────────────────────────
-
     #[test]
     fn candidate_ranking_picks_strategy_with_best_intent() {
-        // spec 順 [bedroom(4坪, quiet-zone), bath(3坪), ldk(18坪, 騒音源)] @ north wing。
-        // AreaDesc/AreaAsc はどちらも bedroom が ldk に隣接して penalty、
-        // SpecOrder は bath (3149mm) が緩衝になり penalty 0 → SpecOrder が選ばれる
         let mut bedroom = mk_program("bedroom-study", 0.0, 4.0, Some("north"));
         bedroom.character = Some("quiet-zone".into());
         let bath = mk_program("bathroom", 0.0, 3.0, Some("north"));
@@ -649,7 +572,6 @@ mod tests {
             0.0,
             "採用 layout の intent は selected candidate と一致"
         );
-        // AreaDesc は penalty を持つ (ranking で負けた理由が見える)
         let area_desc = report
             .candidates
             .iter()
@@ -660,7 +582,6 @@ mod tests {
 
     #[test]
     fn tie_prefers_first_strategy_area_desc() {
-        // intent も adjacency も無い spec → 全候補 score 0 → 先頭 AreaDesc を採用 (安定性)
         let spec = mk_spec(
             (18.0, 18.0),
             vec![
@@ -674,13 +595,8 @@ mod tests {
         assert_eq!(selected.ranking_score, 0.0);
     }
 
-    // ── P6.4: adjacency swap 改善 ──────────────────────────────
-
     #[test]
     fn swap_improves_adjacency_score() {
-        // north strip に [big 18坪, mid 4坪, small 2坪] (面積降順)。
-        // big–small が adjacent_to だが初期配置では mid が間に挟まる →
-        // swap (mid↔small) で small が big に接して gap 0 になる
         let mut programs = vec![
             mk_program("big", 0.0, 18.0, Some("north")),
             mk_program("mid", 0.0, 4.0, Some("north")),
@@ -705,7 +621,6 @@ mod tests {
         assert_eq!(adj.pairs.len(), 1);
         assert!(adj.pairs[0].gap_mm < 1e-6);
 
-        // 改善後も overlap ゼロ
         for i in 0..report.placements.len() {
             for j in (i + 1)..report.placements.len() {
                 assert!(
@@ -722,8 +637,6 @@ mod tests {
 
     #[test]
     fn improvement_does_not_increase_overflow() {
-        // wing に入り切らない構成 (overflow 1 件) で、adjacency 改善を回しても
-        // RegionOverflow の件数が「pair 無し版」を超えない
         let mk = |with_pair: bool| {
             let mut programs = vec![
                 mk_program("big", 0.0, 20.0, Some("north")),
@@ -752,8 +665,6 @@ mod tests {
 
     #[test]
     fn axes_still_pass_after_improvement() {
-        // adjacency swap が走る spec に visual axis を足しても、改善後の layout で
-        // check_visual_axes が PASSED を維持する
         use crate::spec::VisualAxisSpec;
         let mut programs = vec![
             mk_program("big", 0.0, 18.0, Some("north")),
@@ -778,8 +689,6 @@ mod tests {
 
     #[test]
     fn no_pairwise_overlap_invariant() {
-        // 12m×12m site (strip 4m が中央 courtyard と交差する寸法) + 複数 wing +
-        // default の混成。1F の全 rect (courtyard 含む) が pairwise interior 非交差
         let spec = mk_spec(
             (12.0, 12.0),
             vec![

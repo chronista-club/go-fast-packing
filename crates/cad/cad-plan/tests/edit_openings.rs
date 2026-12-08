@@ -1,5 +1,3 @@
-//! 設計記録: 開口の新設・削除は既存の本文を保持する。
-//! 設計記録: 追加結果から確定名を受け取る。
 use cad_plan::edit::{Command, EditError, apply};
 use cad_plan::{geometry::floor_geometry, svg::render_floor, validate};
 use serde_json::{Value, json};
@@ -182,7 +180,6 @@ fn deletion_preserves_surrounding_comments_blank_lines_and_other_floors() {
     );
     assert_eq!(apply(text, &remove("D1")).unwrap(), expected);
     cad_plan::parse(&expected).unwrap();
-    // コメント化した属性は削除対象の行に属する。別の有効ノードへ復活させない。
     let text = "gfp version=1\nbuilding \"家\" { floor \"1F\" level=0 height=2900 {\n  door \"D1\" wall=\"W\" at=1 width=1 height=1 /- width=99 // 残す注記\n} }\n";
     let expected =
         "gfp version=1\nbuilding \"家\" { floor \"1F\" level=0 height=2900 {\n  // 残す注記\n} }\n";

@@ -1,26 +1,3 @@
-//! 図面集の目次抽出 — 図面集リーダー層 第三スライス (IndexSheets)。
-//!
-//! ## 位置づけ (2026-07-14)
-//!
-//! 図面集 PDF の各ページ右下タイトル欄から {図面番号・図面名・分野} を決定論で拾い、
-//! ページ→図面のマップを返す。生 PDF と完全 cad-core モデル (Phase 2) の間を埋める層で、
-//! 幾何抽出なしで成立する (AI 積算士が図面集を navigate するための目次)。
-//!
-//! ## なぜ word 層 + ラベルアンカリングか (実データ検証、大和リース A3 図面)
-//!
-//! タイトル欄は「図面番号」「図面名称」「工事名称」等のラベルと値が並ぶミニ帳票で、
-//! 値はラベルの**右〜右下にオフセット**する (例: 図面番号ラベル y=803 → 値 AG-01 y=810)。
-//! [`crate::table::extract_table`] の行クラスタリングはラベルと値を別行に割ってしまい
-//! 空間関係が失われるため、ここでは [`crate::table::extract_words`] の座標付き word 層を
-//! 使い、ラベル word の右下近傍を値として拾う (ラベルアンカリング)。
-//!
-//! ## 決定論に徹する (needs_vision で RenderRegion へ委譲)
-//!
-//! text 層が読める限りサーバ側の純関数で完結する。埋込 CID で化ける図面は word が空になり、
-//! `needs_vision=true` を立てて [`crate::render::render_region`] (vision) に委ねる
-//! (`suspect_decimal → RenderRegion` と同型)。値が拾えなくても `raw_text` (タイトル欄全文)
-//! を常に返すのでロスレス — 積算士が目視で補える。
-
 use std::path::Path;
 
 use serde::Serialize;
@@ -29,38 +6,22 @@ use crate::error::{PdfError, Result};
 use crate::render::Region;
 use crate::table::{TextWord, extract_words_with_page_size};
 
-/// 図面集の 1 ページ = 1 図面の目次エントリ。
 #[derive(Debug, Clone, Serialize)]
 pub struct SheetEntry {
-    /// ページ番号 (1 始まり)
     pub page: usize,
-    /// 図面番号 (例: "AG-01")。タイトル欄で拾えなければ None。
     pub drawing_no: Option<String>,
-    /// 図面名称 (例: "工事区分表(1)")。拾えなければ None。
     pub name: Option<String>,
-    /// 分野 (意匠 / 構造 / 電気 / 機械設備 / 外構)。best-effort 推定、確信が無ければ None。
     pub discipline: Option<String>,
-    /// 決定論で図番**または**図面名が取れなかった — RenderRegion (vision) で補読すべきページ。
-    /// (B2, MCP-FEEDBACK-2026-08-30: 旧仕様の「両方取れなかった時のみ」では、図面名だけ
-    /// 取れたページの図番欠落が黙って通り、目次の出典台帳としての役目が崩れる)
     pub needs_vision: bool,
-    /// タイトル欄領域の全 word を読み順で連結した生テキスト (ロスレスなフォールバック)。
     pub raw_text: String,
 }
 
-/// 図面集全体の目次。
 #[derive(Debug, Clone, Serialize)]
 pub struct SheetIndex {
-    /// PDF の総ページ数
     pub page_count: usize,
     pub sheets: Vec<SheetEntry>,
 }
 
-/// 図面集 PDF の目次を返す。`start_page`/`end_page` は 1 始まり (省略時は全ページ)。
-///
-/// 各ページのタイトル欄 ([`Region::title_block`]) をword層で読み、
-/// ラベルアンカリングで {図面番号・図面名・分野} を決定論抽出する。
-/// ページ数と走査範囲の寸法をそれぞれ1回のpdfinfoで取得する。
 pub fn index_sheets(
     pdf_path: &Path,
     start_page: Option<usize>,
@@ -111,7 +72,6 @@ pub fn index_sheets(
     })
 }
 
-/// 読めないページはvisionへ渡す。実行失敗の扱いをページ分類から分離する。
 fn page_entry(page: usize, extracted: Result<crate::table::WordLayer>) -> Result<SheetEntry> {
     Ok(match extracted {
         Ok(layer) => classify_page(page, &layer.words),
@@ -127,7 +87,6 @@ fn page_entry(page: usize, extracted: Result<crate::table::WordLayer>) -> Result
     })
 }
 
-/// PDF の総ページ数を返す。`pdfinfo` (poppler) の "Pages:" 行を読む。
 pub fn page_count(pdf_path: &Path) -> Result<usize> {
     let output = crate::process::output(crate::process::command("pdfinfo").arg(pdf_path))?;
     if !output.status.success() {
@@ -145,20 +104,13 @@ pub fn page_count(pdf_path: &Path) -> Result<usize> {
         .ok_or_else(|| PdfError::Extract("pdfinfo 出力から Pages: を読めませんでした".to_string()))
 }
 
-/// タイトル欄の word 群から 1 ページ分の目次エントリを組む。
 fn classify_page(page: usize, words: &[TextWord]) -> SheetEntry {
     let raw_text = raw_text_of(words);
 
-    // CAD 出力では「E-02」が「E」「-」「02」の 3 word に割れる (実測) ので、ハイフン前後の
-    // 空白を詰める (台帳の図番照合 = R4 の差分検出で同一視できるように)。
     let drawing_no = value_after_label(words, "図面番号").map(|v| normalize_drawing_no(&v));
-    // 「図面名称」が一般的だが「図面名」表記もあるため両方試す
     let name = value_after_label(words, "図面名称").or_else(|| value_after_label(words, "図面名"));
     let discipline = classify_discipline(name.as_deref(), drawing_no.as_deref());
 
-    // 図番・図面名のどちらかが欠けたら vision で補読すべき、という印 (B2)。
-    // 「どちらか拾えれば十分」だと図番 null が黙って通り、目次を数量拾いの
-    // 出典台帳にする設計意図が静かに崩れる (M-003 実測)。
     let needs_vision = drawing_no.is_none() || name.is_none();
 
     SheetEntry {
@@ -171,7 +123,6 @@ fn classify_page(page: usize, words: &[TextWord]) -> SheetEntry {
     }
 }
 
-/// word を読み順 (上→下、左→右) に連結する。
 fn raw_text_of(words: &[TextWord]) -> String {
     let mut ws: Vec<&TextWord> = words.iter().collect();
     ws.sort_by(|a, b| a.y0.total_cmp(&b.y0).then(a.x0.total_cmp(&b.x0)));
@@ -181,17 +132,8 @@ fn raw_text_of(words: &[TextWord]) -> String {
         .join(" ")
 }
 
-/// 横ギャップ上限の下限 (pt)。値セルの中央に置かれた短い値まで届く幅 (≈ 42mm)。
-///
-/// ラベル寸法比例 (`aw*2` / `ah*6`) だけだと、極小フォントのラベル (実測: 高さ 2.8pt・
-/// 幅 8.4pt → 上限 16.8pt) で値セルに届かない。値はセル中央寄せが多く、短い名前ほど
-/// ラベルから離れる (実測: 「特記仕様書（１）」は 51pt、「配置図」は 67pt)。
-/// 広げても隣のセルを盗まないのは、ラベル行の**次のラベル**を境界にして候補を切るため
-/// (`value_after_label` の `cell_end`)。候補は近い順に選ぶので、近くに値があれば上限は効かない。
 const H_CAP_MIN_PT: f64 = 120.0;
 
-/// 図番の表記ゆれを詰める: ハイフン (半角 / 全角 / ダッシュ) の前後の空白を除く。
-/// 全角→半角の変換はしない (Ｍ－003 のような原本表記を保つ。照合側で正規化する)。
 fn normalize_drawing_no(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len());
     let chars: Vec<char> = raw.chars().collect();
@@ -212,24 +154,12 @@ fn normalize_drawing_no(raw: &str) -> String {
     out.trim().to_string()
 }
 
-/// ラベル word の近傍の値を拾う (ラベルアンカリング)。
-///
-/// タイトル欄は 2 形式ある:
-/// - **横並び** (大和リース型): 値がラベルの右〜右下にオフセットする
-/// - **縦 2 段組** (M-003 型、日本の図面で主流): ラベル行の直下に値行が並ぶ
-///
-/// 判定順: ① ラベルと**同じ視覚行**の右に値があればそれ (横並び) → ② ラベルの**真下**
-/// (x が重なる) に値があればそれ (2 段組) → ③ 右〜右下の近傍 (右下オフセット)。
-/// ② を ③ より先に見るのは、2 段組では**隣のセル**の値 (縮尺の 1/200) も「右下」に入り、
-/// 真下の本命 (Ｍ－003) より横距離で勝ってしまうため (M-003 実測、
-/// 回帰テスト `two_row_title_block_anchors_below`)。
 fn value_after_label(words: &[TextWord], label: &str) -> Option<String> {
     let anchor = words.iter().find(|w| w.text.contains(label))?;
     let ah = (anchor.y1 - anchor.y0).abs().max(1.0);
     let aw = (anchor.x1 - anchor.x0).abs().max(1.0);
     let acy = (anchor.y0 + anchor.y1) / 2.0;
     let v_tol = ah * 2.5;
-    // 横ギャップの上限 (誤った値を返すより None にして raw_text フォールバックに委ねる)。
     let h_cap = (aw * 2.0).max(ah * 6.0).max(H_CAP_MIN_PT);
 
     let others = || {
@@ -239,9 +169,6 @@ fn value_after_label(words: &[TextWord], label: &str) -> Option<String> {
             .filter(|w| !looks_like_label(&w.text))
     };
 
-    // 隣のセルの境界 = ラベル行でラベルより右にある**次のラベル語**の x0。ここより右は
-    // 別のセル (2 段組で図番セルが空のとき、隣の縮尺の値 1/200 を図番にしない)。
-    // 次のラベルが無ければ無限 (境界なし)。
     let cell_end = words
         .iter()
         .filter(|w| looks_like_label(&w.text))
@@ -249,8 +176,6 @@ fn value_after_label(words: &[TextWord], label: &str) -> Option<String> {
         .map(|w| w.x0)
         .fold(f64::INFINITY, f64::min);
 
-    // 右〜右下の候補 (横方向に近い順 → 縦距離が近い順。同じ y 帯に受領印「年 月 日」等が
-    // 同居するため、縦近さより横近さを優先する)。隣のセルは候補にしない。
     let mut right: Vec<&TextWord> = others()
         .filter(|w| w.x0 >= anchor.x1 - 2.0 && w.x0 < cell_end - 0.5)
         .filter(|w| w.x0 - anchor.x1 <= h_cap)
@@ -263,15 +188,11 @@ fn value_after_label(words: &[TextWord], label: &str) -> Option<String> {
                 .total_cmp(&(center_y(b) - acy).abs()),
         )
     });
-    // ① 同じ視覚行 (縦中心がラベル高さ以内) の右隣 — 横並びタイトル欄。見るのは横に一番近い
-    // 候補だけ。同じ行でも遠い語 (78pt 先の受領印「年」) が、右隣の少し下にある値 (AG-01) に
-    // 勝たないように (Poppler 26.10 で「年」の縦中心がラベル高さの内側に入った、2026-10-25 実測)。
     let same_row = right
         .first()
         .filter(|w| (center_y(w) - acy).abs() <= ah)
         .copied();
 
-    // ② 真下 (x が重なり、縦に 1〜2 行分だけ下) — 2 段組タイトル欄。縦距離 → x 位置の近さ。
     let mut below: Vec<&TextWord> = others()
         .filter(|w| w.x1 > anchor.x0 - 2.0 && w.x0 < anchor.x1 + aw)
         .filter(|w| {
@@ -287,17 +208,12 @@ fn value_after_label(words: &[TextWord], label: &str) -> Option<String> {
         )
     });
 
-    // ③ 右下オフセット (大和リース型で真下判定に掛からない配置)。
     let seed: &TextWord = same_row
         .or_else(|| below.first().copied())
         .or_else(|| right.first().copied())?;
     let scy = center_y(seed);
     let sh = (seed.y1 - seed.y0).abs().max(1.0);
 
-    // seed と同じ視覚行 (縦中心が近い) の word を左→右に並べ、横ギャップが開くか
-    // 隣セルの境界 (`cell_end`) に当たるまで連結。2 段組では隣セルの値が同じ値行に並ぶ
-    // (Ｍ－003 の右 20pt に縮尺の 1/200) ため、横ギャップだけでは切れない。境界をラベル語で
-    // 取るのは、同じ行に割れた値 (「衛生設備」「平面図」) を切らないため。
     let mut run: Vec<&TextWord> = words
         .iter()
         .filter(|w| (center_y(w) - scy).abs() <= sh * 0.7)
@@ -326,9 +242,6 @@ fn center_y(w: &TextWord) -> f64 {
     (w.y0 + w.y1) / 2.0
 }
 
-/// タイトル欄の定番ラベル語 — 値の探索候補から除外する。2 段組タイトル欄では
-/// ラベルの右隣に**別セルのラベル**が同じ行に並ぶため、除外しないとラベル語を
-/// 値と誤認する (誤値より None が安全 = 本モジュールの原則)。
 fn looks_like_label(text: &str) -> bool {
     [
         "図面番号",
@@ -339,7 +252,6 @@ fn looks_like_label(text: &str) -> bool {
         "依頼番号",
         "縮尺",
         "尺度",
-        // 極小ラベル横長型タイトル欄 (2026-09-02 実測): 「JOB No,」「TEL」「承認 / 検図」の欄
         "JOB",
         "TEL",
         "承認",
@@ -349,7 +261,6 @@ fn looks_like_label(text: &str) -> bool {
     .any(|l| text.contains(l))
 }
 
-// 既存の公開パスは保ち、分野の判定規則は cad-core と共有する。
 pub use cad_core::drawing::classify_discipline;
 
 #[cfg(test)]
@@ -359,7 +270,6 @@ mod tests {
     use crate::table::extract_words;
     use std::process::Command;
 
-    // 設計記録: pdfinfo→pdftotext→分類の接続を実PDFで確認する。
     #[test]
     fn index_generated_pdf() {
         let tmp = tempfile::tempdir().unwrap();
@@ -372,7 +282,6 @@ mod tests {
         assert!(index.sheets[0].needs_vision);
     }
 
-    // 実Popplerを透過wrapperで数える。環境変数は別test processだけへ渡し、並列テストへ漏らさない。
     #[cfg(unix)]
     fn run_counted_index(mode: &str, expected_info: usize, expected_text: usize) -> Vec<String> {
         use std::os::unix::fs::PermissionsExt;
@@ -505,7 +414,6 @@ fi\n"
             "empty" => (5, 4),
             _ => (1, 4),
         };
-        // 単ページAPIとの結果を比較する。wrapperは同じ失敗条件を両経路へ適用する。
         let expected: Vec<SheetEntry> = (start..=end)
             .map(|page| {
                 page_entry(
@@ -535,7 +443,6 @@ fi\n"
         );
     }
 
-    // 設計記録: 資源上限を「文字を拾えなかった」に変換しない。
     #[test]
     fn execution_limit_aborts_indexing_instead_of_becoming_vision_fallback() {
         let result = page_entry(2, Err(PdfError::ExecutionLimit("timeout".into())));
@@ -555,7 +462,6 @@ fi\n"
         }
     }
 
-    /// 実データ (大和リース A3 図面 page1 タイトル欄) の座標でラベルアンカリングを検証。
     fn yamato_title_block() -> Vec<TextWord> {
         vec![
             tw("工事名称", 846.12, 766.58, 872.63, 773.21),
@@ -572,16 +478,12 @@ fi\n"
 
     #[test]
     fn drawing_no_anchored_to_label() {
-        // 「図面番号」ラベルの右下 = AG-01 を拾う (左にある 75-5001=依頼番号 は拾わない)
         let no = value_after_label(&yamato_title_block(), "図面番号");
         assert_eq!(no.as_deref(), Some("AG-01"));
     }
 
     #[test]
     fn date_stamp_on_the_label_row_does_not_beat_the_adjacent_value() {
-        // Poppler 26.10 の座標 (2026-10-25 実測): 右へ 78pt 先の受領印「年 月 日」は縦中心が
-        // ラベルと 6.1pt (ラベル高 6.6 以内 = 同じ行)、右隣 11pt の AG-01 は 7.9pt 下。
-        // 同じ行だからと遠い「年」を取らず、横に近い AG-01 を取る。
         let mut words = yamato_title_block();
         words.extend([
             tw("年", 1116.41, 809.27, 1123.77, 816.64),
@@ -596,7 +498,6 @@ fi\n"
 
     #[test]
     fn drawing_name_anchored_to_label() {
-        // 「図面名称」ラベルの直右下 = 工事区分表(1)。工事名称の値は拾わない
         let name = value_after_label(&yamato_title_block(), "図面名称");
         assert_eq!(name.as_deref(), Some("工事区分表(1)"));
     }
@@ -607,7 +508,6 @@ fi\n"
         assert_eq!(e.page, 1);
         assert_eq!(e.drawing_no.as_deref(), Some("AG-01"));
         assert_eq!(e.name.as_deref(), Some("工事区分表(1)"));
-        // 図番プレフィックス A → 意匠 (名称に分野キーワードが無いのでプレフィックスで判定)
         assert_eq!(e.discipline.as_deref(), Some("意匠"));
         assert!(!e.needs_vision);
         assert!(e.raw_text.contains("図面番号"));
@@ -624,9 +524,6 @@ fi\n"
 
     #[test]
     fn unlabeled_prose_not_misdetected_as_drawing_no() {
-        // 過去の text-heuristic IndexSheets は ラベル無し形式で散文 (A4 / H600 / No.2 等) を
-        // 図面番号に誤認して破綻した。label-anchoring は「図面番号」ラベルが無ければ
-        // 何も拾わない = 誤検出せず needs_vision に倒す (誤値より None が安全)。
         let words = vec![
             tw("担当者サイン", 800.0, 760.0, 860.0, 768.0),
             tw("A4", 900.0, 760.0, 915.0, 768.0),
@@ -663,23 +560,17 @@ fi\n"
             classify_discipline(Some("外構図"), None).as_deref(),
             Some("外構")
         );
-        // 屋根伏図・天井伏図は generic「伏図」では構造にしない (意匠)
         assert_eq!(classify_discipline(Some("天井伏図"), None), None);
-        // キーワードもプレフィックスも無ければ None
         assert_eq!(classify_discipline(Some("工事区分表"), None), None);
     }
 
-    /// 縦 2 段組タイトル欄 (M-003 実測型、B2): ラベル行の直下に値行が並ぶ。
-    /// 右探索は隣のラベル (縮尺) をラベル語ガードで弾き、真下の値を拾う。
     #[test]
     fn two_row_title_block_anchors_below() {
         let words = vec![
-            // ラベル行
             tw("工事名称", 500.0, 760.0, 526.0, 768.0),
             tw("図面名称", 700.0, 760.0, 726.0, 768.0),
             tw("図面番号", 950.0, 760.0, 976.0, 768.0),
             tw("縮尺", 1000.0, 760.0, 1014.0, 768.0),
-            // 値行 (各ラベルの真下)
             tw("架空製作所第1工場新築工事", 490.0, 772.0, 690.0, 780.0),
             tw("衛生設備平面図", 695.0, 772.0, 800.0, 780.0),
             tw("Ｍ－003", 948.0, 772.0, 980.0, 780.0),
@@ -697,7 +588,6 @@ fi\n"
         assert!(!e.needs_vision);
     }
 
-    /// B2: 図面名だけ取れて図番が null のページは vision へ倒す (黙って通さない)
     #[test]
     fn missing_drawing_no_needs_vision_even_if_name_found() {
         let words = vec![
@@ -710,8 +600,6 @@ fi\n"
         assert!(e.needs_vision, "図番欠落は黙って通さず vision へ");
     }
 
-    /// 工場電気設備図 p2 の実測座標 (2026-09-02): ラベルが極小 (高さ 2.8pt) で、図面名の値セルは
-    /// 51pt 右。図番は「E」「-」「02」に割れる。横並びタイトル欄 (工事名 / 図面名 / 縮尺・図面番号)。
     fn sample_wide_title_block() -> Vec<TextWord> {
         vec![
             tw("工事名", 981.09, 772.96, 989.49, 775.76),
@@ -729,7 +617,6 @@ fi\n"
         ]
     }
 
-    /// 極小ラベル + 広い値セル (極小ラベル横長型): 横ギャップ上限の下限 (`H_CAP_MIN_PT`) で図面名に届く。
     #[test]
     fn tiny_label_reaches_wide_value_cell() {
         let words = sample_wide_title_block();
@@ -753,9 +640,6 @@ fi\n"
         assert!(!e.needs_vision);
     }
 
-    /// 工場意匠図 p7 の実測座標: 値「配置図」がセル中央にあり、ラベル右端から 67pt 離れる。
-    /// 60pt の上限では届かなかった (図面本体ページだけ図面名が欠け、短い名前ほど落ちる偏り)。
-    /// 同じ行の左下に TEL / 電話番号、下の行に 縮尺 / JOB No, / 図面番号 / 設計完了日 が並ぶ。
     #[test]
     fn centered_short_value_within_widened_cap() {
         let words = vec![
@@ -789,8 +673,6 @@ fi\n"
         assert!(!e.needs_vision);
     }
 
-    /// 2 段組で図番セルが**空**のとき、上限を広げても隣セル (縮尺) の値を図番にしない。
-    /// ラベル行の次のラベル (縮尺) が境界になる。誤値より None (raw_text へ委ねる)。
     #[test]
     fn empty_cell_does_not_steal_neighbour_value() {
         let words = vec![
@@ -819,7 +701,6 @@ fi\n"
         assert_eq!(normalize_drawing_no(" AG-01 "), "AG-01");
     }
 
-    /// 図面種別語 (平面図) は分野ではない — プレフィックスがあればそちら、無ければ意匠。
     #[test]
     fn drawing_type_words_yield_to_prefix() {
         assert_eq!(
@@ -845,7 +726,6 @@ fi\n"
         );
     }
 
-    /// サンプル和文 PDF（ラベル付きタイトル欄なし）では散文を図番に誤検出せず needs_vision に倒す。
     #[test]
     fn index_sheets_unlabeled_pdf_falls_back_to_vision() {
         if Command::new("pdfinfo").arg("-v").output().is_err() {

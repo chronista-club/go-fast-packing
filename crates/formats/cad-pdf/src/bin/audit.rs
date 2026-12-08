@@ -1,14 +1,3 @@
-//! gfp-audit — 積算評価 CLI
-//!
-//! 使い方:
-//! ```sh
-//! cargo run -p cad-pdf --bin gfp-audit --release
-//!   → sample/fixtures/manifest.toml を読み込み、target/audit-report.md と audit-report.json を生成
-//!
-//! cargo run -p cad-pdf --bin gfp-audit --release -- --fixtures <dir> --out <dir>
-//!   → カスタムパスを指定
-//! ```
-
 use cad_pdf::{
     AccuracySummary, Manifest, default_rules_dir, load_rules,
     measure_accuracy_for_sample_with_rules,
@@ -91,7 +80,6 @@ fn main() {
         println!("📖 規則セット {} 件読み込み", rules.len());
     }
 
-    // residential / commercial で expected 値があるサンプルを対象に
     let targeted: Vec<&cad_pdf::Sample> = manifest
         .samples
         .iter()
@@ -139,12 +127,10 @@ fn main() {
     );
     println!("📊 JSON:     {}", json_path.display());
 
-    // 見どころダイジェスト
     println!();
     print_digest(&summary);
 }
 
-/// 提出用テンプレート: Markdown にヘッダー (案件名、日時、凡例) を強化
 fn render_report_with_header(summary: &AccuracySummary) -> String {
     let mut out = String::new();
     out.push_str("# GFP 積算・法規適合 評価レポート\n\n");
@@ -158,7 +144,6 @@ fn render_report_with_header(summary: &AccuracySummary) -> String {
     ));
     out.push_str("**生成元**: gfp-audit CLI (cad-pdf)  \n\n");
 
-    // 🏢 案件サマリーカード (First View — 各案件の主要数字を一覧)
     out.push_str("## 🏢 案件サマリー\n\n");
     out.push_str("<div class=\"case-grid\">\n\n");
     for s in &summary.samples {
@@ -172,7 +157,6 @@ fn render_report_with_header(summary: &AccuracySummary) -> String {
     out
 }
 
-/// 1案件のサマリーカード (HTML として埋め込み、Markdown パーサで保持される)
 fn render_case_card(r: &cad_pdf::AccuracyReport) -> String {
     let (pass, fail, na, unknown) = count_statuses_of(r);
     let applicable = pass + fail;
@@ -331,7 +315,6 @@ fn print_digest(summary: &AccuracySummary) {
     println!("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
 }
 
-/// Markdown を HTML に変換 (簡易CSS付き、A4印刷対応)
 fn markdown_to_html(md: &str) -> String {
     use pulldown_cmark::{Options, Parser, html};
     let mut opts = Options::empty();

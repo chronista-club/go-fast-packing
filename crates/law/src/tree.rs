@@ -1,34 +1,22 @@
-//! PageIndex 型の階層ツリー構築・条番号正規化・条文抽出・未施行改正差分（すべて純関数）。
-//!
-//! ベクトル DB やチャンク分割を行わず、法令 Markdown の見出し階層（章・節・条・附則）を
-//! 4 桁連番 `node_id` 付きのツリーに変換し、Agent が目次ツリーから対象条文へ直接到達できるようにする。
-
 use serde::{Deserialize, Serialize};
 
 use crate::frontmatter::{AmendmentMeta, parse_frontmatter};
 
-/// PageIndex 階層ツリーの 1 ノード（章・節・款・条・附則）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LawNode {
     /// 4 桁連番（`"0000"`, `"0001"`, ...）。PageIndex の `node_id` と同型。
     pub node_id: String,
-    /// Markdown の見出し深さ（`#` の個数、1〜6）。
     pub level: usize,
-    /// 見出し文字列（例: `"第一章　総則"`, `"第二条（用語の定義）"`）。
     pub title: String,
     /// 条見出しの場合の正規化条番号キー（本則: `"1"`, `"2"`, `"7-2"`、附則配下: `"附則:1"` 等）。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub article: Option<String>,
-    /// 1 始まりの開始行番号（見出し行）。
     pub start_line: usize,
-    /// 1 始まりの終了行番号（子ノードも含めた範囲の末尾行）。
     pub end_line: usize,
-    /// 下位ノード。
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub children: Vec<LawNode>,
 }
 
-/// 抽出した 1 ノード分の条文本文と位置情報。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExtractedNode {
     pub node_id: String,
@@ -42,12 +30,10 @@ pub struct ExtractedNode {
     pub upcoming_diff: Option<UpcomingArticleDiff>,
 }
 
-/// 未施行改正（`upcoming`）との条単位比較結果。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UpcomingArticleDiff {
     pub upcoming_revision_id: String,
     pub amendment: Option<AmendmentMeta>,
-    /// true = この条文自体が未施行改正で変更される。false = 法令に未施行改正はあるがこの条は不変。
     pub changed: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub upcoming_content: Option<String>,
@@ -63,7 +49,6 @@ struct FlatHeading {
     tree_end_line: usize,
 }
 
-/// Markdown 本文から PageIndex 階層ツリーを決定論的に構築する（純関数）。
 pub fn build_tree(markdown: &str) -> Vec<LawNode> {
     let lines: Vec<&str> = markdown.lines().collect();
     let total_lines = lines.len().max(1);
@@ -105,7 +90,6 @@ pub fn build_tree(markdown: &str) -> Vec<LawNode> {
         });
     }
 
-    // 各見出しのサブツリー終了行（同レベル以上の次の見出しの直前行）を計算
     for i in 0..headings.len() {
         let lvl = headings[i].level;
         for j in (i + 1)..headings.len() {
@@ -154,7 +138,6 @@ fn build_nested(headings: &[FlatHeading]) -> Vec<LawNode> {
     roots
 }
 
-/// ツリーを親 `parent_node_id` および深さ `max_depth`（1 = 直下のみ）で絞り込む（純関数）。
 pub fn filter_tree(
     roots: &[LawNode],
     parent_node_id: Option<&str>,
@@ -200,7 +183,6 @@ fn prune_depth(mut node: LawNode, remaining: usize) -> LawNode {
     node
 }
 
-/// `node_ids` または `articles`（`"第2条"`, `"2"`, `"第七条の二"`, `"7-2"` 等）で条文ノードを抽出する（純関数）。
 pub fn extract_nodes(
     markdown: &str,
     node_ids: &[String],
@@ -266,7 +248,6 @@ fn compute_upcoming_diff(
     flatten_nodes(&up_tree, &mut up_flat);
     let up_lines: Vec<&str> = upcoming_md.lines().collect();
 
-    // 同じ article キー、または同じ title のノードを探す
     let matched = up_flat
         .iter()
         .find(|n| node.article.is_some() && n.article == node.article)
@@ -299,7 +280,6 @@ fn slice_lines(lines: &[&str], start_line: usize, end_line: usize) -> String {
     lines[s..e].join("\n").trim_end().to_string()
 }
 
-/// 法令内のキーワード検索ヒット。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SearchHit {
     pub node_id: String,
@@ -310,7 +290,6 @@ pub struct SearchHit {
     pub snippet: String,
 }
 
-/// 1 法令内でキーワードを検索し、最も具体的な（最深の）PageIndex ノードに紐づけて返す（純関数）。
 pub fn search_in_markdown(markdown: &str, query: &str, max_hits: usize) -> Vec<SearchHit> {
     let q = query.trim();
     if q.is_empty() || max_hits == 0 {
@@ -334,7 +313,6 @@ pub fn search_in_markdown(markdown: &str, query: &str, max_hits: usize) -> Vec<S
         if !line.to_lowercase().contains(&q_lower) {
             continue;
         }
-        // line_no を含む最も深い（最後に開始した）ノードを特定
         let owner = flat
             .iter()
             .rfind(|n| n.start_line <= line_no && line_no <= n.end_line)
@@ -379,7 +357,6 @@ fn parse_atx_heading(line: &str) -> Option<(usize, String)> {
     (!title.is_empty()).then_some((hashes, title))
 }
 
-/// 附則見出しであれば識別タグ（制定附則は `"附則"`、改正附則 `附　則（令和二年…）` は `"附則(令和二年…)"`）を返す（純関数）。
 fn supplementary_heading_tag(title: &str) -> Option<String> {
     let compact: String = title
         .chars()
@@ -396,7 +373,6 @@ fn supplementary_heading_tag(title: &str) -> Option<String> {
     None
 }
 
-/// 見出し（例: `"第二条（用語の定義）"`, `"第七条の二"`, `"第一条"`）から正規化条番号キー（`"2"`, `"7-2"`, `"1"`）を抽出する（純関数）。
 pub fn parse_article_key(title: &str) -> Option<String> {
     let head = title.split([' ', '　', '（', '(']).next()?.trim();
     let rest = head.strip_prefix('第')?;
@@ -417,7 +393,6 @@ pub fn parse_article_key(title: &str) -> Option<String> {
     Some(key)
 }
 
-/// 利用者や Agent が指定した条番号（`"第2条"`, `"第二条"`, `"2"`, `"7-2"`, `"第7条の2"`, `"附則第1条"` 等）を正規化キーへ変換する（純関数）。
 pub fn normalize_article_query(raw: &str) -> Option<String> {
     let mut s: String = raw
         .trim()
@@ -432,13 +407,11 @@ pub fn normalize_article_query(raw: &str) -> Option<String> {
         prefix = "附則:";
         s = after_suppl.to_string();
     }
-    // すでに "2" や "7-2" の形ならそのまま
     if s.split('-')
         .all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()))
     {
         return Some(format!("{prefix}{s}"));
     }
-    // "第" が無ければ補って parse_article_key に通す
     let candidate = if s.starts_with('第') {
         s
     } else if s.contains('条') {
@@ -449,7 +422,6 @@ pub fn normalize_article_query(raw: &str) -> Option<String> {
     parse_article_key(&candidate).map(|k| format!("{prefix}{k}"))
 }
 
-/// 漢数字またはアラビア数字（1〜9999）を整数に変換する（純関数）。
 pub fn parse_kanji_or_ascii_num(s: &str) -> Option<u32> {
     let trimmed = s.trim();
     if trimmed.is_empty() {

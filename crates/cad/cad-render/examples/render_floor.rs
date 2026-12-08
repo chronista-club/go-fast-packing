@@ -1,8 +1,3 @@
-//! 図面文書の 1 つの階を、GPU と今の SVG の両方で画像にして見比べる。
-//!
-//! `cargo run --release -p cad-render --example render_floor -- <plan.gfp> <階> <出力先> [倍率]`
-//! 倍率は「1 px = 10 mm」の何倍で描くか（既定 2。SVG の PNG と同じ）。
-
 use std::path::PathBuf;
 use std::time::Instant;
 
@@ -36,7 +31,6 @@ fn main() {
     let (device, queue) = headless().expect("GPU が無い");
     let mut renderer = Renderer::new(device, queue, OFFSCREEN_FORMAT);
     let t = Instant::now();
-    // `GFP_RENDER_NO_TEXT=1` で文字を省く。フォントの違いを除いて、線と塗りだけを比べるため。
     let no_text = std::env::var_os("GFP_RENDER_NO_TEXT").is_some();
     let mut font_ms = 0.0;
     if !no_text {
@@ -49,7 +43,6 @@ fn main() {
     let uploaded = renderer.upload(&geometry);
     let upload_ms = t.elapsed().as_secs_f64() * 1000.0;
 
-    // SVG の PNG と同じ大きさ（1 px = 10 mm の `scale` 倍）で描く。
     let px = |mm: f32| ((mm / list.mm_per_px as f32).round() * scale).ceil() as u32;
     let (width, height) = (px(drawing.size[0]), px(drawing.size[1]));
     let camera = Camera::fit(drawing.size, [width as f32, height as f32]);
@@ -75,7 +68,6 @@ fn main() {
     }
     std::fs::write(out.join("svg.svg"), &svg).expect("SVG を書けない");
 
-    // 今の経路（SVG を resvg で画像にしたもの）と画素で比べる。倍率 2 のときだけ大きさが合う。
     let reference = cad_plan::svg::render_png(&svg).expect("SVG を画像にできない");
     std::fs::write(out.join("svg.png"), &reference).expect("PNG を書けない");
     let reference = resvg::tiny_skia::Pixmap::decode_png(&reference).expect("PNG を読めない");
@@ -88,7 +80,6 @@ fn main() {
             if d > 64 {
                 far += 1;
             }
-            // 差が大きいほど赤く。
             diff[i * 4..i * 4 + 3].copy_from_slice(&[255, 255 - d, 255 - d]);
         }
         let n = (width * height) as f64;
@@ -119,10 +110,8 @@ fn main() {
     );
 }
 
-/// 見比べ用の PNG。resvg が使っている tiny-skia の書き出しを借りる。
 fn write_png(path: &std::path::Path, rgba: &[u8], width: u32, height: u32) {
     let mut pixmap = resvg::tiny_skia::Pixmap::new(width, height).expect("画像を確保できない");
-    // 背景は不透明なので、そのまま写してよい。
     pixmap.data_mut().copy_from_slice(rgba);
     pixmap.save_png(path).expect("PNG を書けない");
 }

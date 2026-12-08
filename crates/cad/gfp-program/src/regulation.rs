@@ -1,80 +1,38 @@
-//! Phase P3.1 + P4.3 (A1 zoning regulation): bcr / far / height-limit check
-//!
-//! Site の建ぺい率 (bcr) / 容積率 (far) / 高さ制限 (height-limit-m) を超えていない
-//! か check し、結果を struct で返す。違反は tracing::warn! でも emit。
-//!
-//! P4.3 で statutory check (法定選択肢照合) を追加: spec に書かれた bcr/far/height
-//! が当該用途地域の法定選択肢 ([`ZoningKind::bcr_options`] 等) に含まれるかを検証。
-//! 含まれない値は「法的に存在し得ない都市計画」= spec 自体の誤りとして fail 扱い。
-//!
-//! ## スコープ外 (P4.3 時点)
-//!
-//! - **斜線制限 (建基法 56 条)・日影規制 (56 条の 2)**: 鳥籠 (birdcage) の幾何領域
-//!   であり gfp-core / kernel が担う。本 module は数値 regulation のみ
-//! - 角地 / 防火地域内耐火建築の bcr +10% 緩和 (53 条 3 項)、前面道路幅員による
-//!   容積率低減 (52 条 2 項): spec に入力 field が無いため対象外
-//!
-//! ## P2 stub の制約
-//!
-//! cad-core の `Building::building_area()` / `total_floor_area()` は `AreaZone`
-//! 依存だが、P2 stub では AreaZone を生成していないため使えない (常に 0)。本
-//! module は **直接 Space.boundary を集計** する近似値を使う。AreaZone を正し
-//! く synthesize するのは Phase P4 以降の課題 (建築面積 = 外壁中心線の水平投影、
-//! 厳密には Space 合計とは異なる)。
-
 use cad_core::Project;
 use serde::{Deserialize, Serialize};
 
 use crate::spec::SiteSpec;
 use crate::zoning::ZoningKind;
 
-/// A1 zoning regulation check の結果。
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct RegulationCheck {
     pub site_area_sqm: f64,
-    /// 用途地域 (P3.10 で記録)
     pub zoning: Option<ZoningKind>,
     pub bcr: BcrCheck,
     pub far: FarCheck,
     pub height: HeightCheck,
-    /// P4.3: spec 記述値が用途地域の法定選択肢に含まれるかの照合
     pub statutory: ZoningStatutoryCheck,
-    /// すべての check が pass (= regulation 全充足) か。statutory も fold される
     pub all_passed: bool,
 }
 
-/// P4.3: 用途地域別の法定選択肢照合 (建基法 52 / 53 / 55 条)。
-///
-/// 各 field の `None` = zoning か対応する spec 値が未指定で判定不能 (= fail 扱いしない)。
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ZoningStatutoryCheck {
     pub zoning: Option<ZoningKind>,
-    /// spec.bcr が法定選択肢 (`bcr_options`) に含まれるか
     pub bcr_statutory: Option<bool>,
-    /// spec.far が法定選択肢 (`far_options`) に含まれるか
     pub far_statutory: Option<bool>,
-    /// 低層系のみ: height_limit_m が 10/12 のいずれかに一致するか。
-    /// 非低層系 (絶対高さ制限なし) は常に None
     pub height_statutory: Option<bool>,
-    /// Some(false) が 1 つでもあれば false
     pub passed: bool,
 }
 
-/// 建ぺい率 (Building Coverage Ratio) check
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct BcrCheck {
-    /// spec で指定された limit (e.g., 0.5 = 50%)
     pub limit_pct: f64,
-    /// 1F の Space 合計 (m²、stub 近似)
     pub building_area_sqm: f64,
-    /// 実際の比率 = building_area / site_area
     pub actual_pct: f64,
-    /// limit_sqm - actual_sqm (正なら余裕、負なら超過)
     pub margin_sqm: f64,
     pub passed: bool,
 }
 
-/// 容積率 (Floor Area Ratio) check
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct FarCheck {
     pub limit_pct: f64,
@@ -84,7 +42,6 @@ pub struct FarCheck {
     pub passed: bool,
 }
 
-/// 高さ制限 check
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct HeightCheck {
     pub limit_m: f64,
@@ -93,14 +50,12 @@ pub struct HeightCheck {
     pub passed: bool,
 }
 
-/// SiteSpec と translated Project から A1 zoning regulation を check する。
 pub fn check_regulation(site_spec: &SiteSpec, project: &Project) -> RegulationCheck {
     let site = project.sites.first();
     let site_area_sqm = site.map(|s| s.site_area()).unwrap_or(0.0);
 
     let building = site.and_then(|s| s.buildings.first());
 
-    // 1F = level == 0 の Floor、その Space.boundary 合計 = 建築面積 (stub 近似)
     let building_area_sqm = building
         .map(|b| {
             b.floors
@@ -112,7 +67,6 @@ pub fn check_regulation(site_spec: &SiteSpec, project: &Project) -> RegulationCh
         })
         .unwrap_or(0.0);
 
-    // 全 Floor の Space 合計 = 延床面積 (stub 近似、地下も含む)
     let total_floor_area_sqm = building
         .map(|b| {
             b.floors
@@ -123,7 +77,6 @@ pub fn check_regulation(site_spec: &SiteSpec, project: &Project) -> RegulationCh
         })
         .unwrap_or(0.0);
 
-    // 建物全高 (m) = max(level + height) - min(level)、地下も含めた最大スパン
     let max_height_m = building
         .map(|b| {
             if b.floors.is_empty() {
@@ -139,7 +92,7 @@ pub fn check_regulation(site_spec: &SiteSpec, project: &Project) -> RegulationCh
                 .iter()
                 .map(|f| f.level)
                 .fold(f64::INFINITY, f64::min);
-            (max_top - min_bottom) / 1000.0 // mm → m
+            (max_top - min_bottom) / 1000.0
         })
         .unwrap_or(0.0);
 
@@ -166,10 +119,8 @@ pub fn check_regulation(site_spec: &SiteSpec, project: &Project) -> RegulationCh
     }
 }
 
-/// P4.3: spec 記述の bcr/far/height_limit が用途地域の法定選択肢に含まれるか照合。
 fn statutory_check(site_spec: &SiteSpec) -> ZoningStatutoryCheck {
     let Some(zoning) = site_spec.zoning else {
-        // zoning 未指定 → 照合不能、fail 扱いにはしない
         return ZoningStatutoryCheck {
             passed: true,
             ..Default::default()
@@ -337,7 +288,7 @@ mod tests {
             vec![ProgramSpec {
                 name: "small".into(),
                 level_m: 0.0,
-                area_tsubo: Some(5.0), // ≈16.5 m²
+                area_tsubo: Some(5.0),
                 ..Default::default()
             }],
             mk_site_spec(Some(0.5), Some(1.0), Some(10.0)),
@@ -352,7 +303,6 @@ mod tests {
 
     #[test]
     fn bcr_violation_when_oversized() {
-        // Site 18×18 = 324 m²、bcr 0.1 → limit 32.4 m²、program 50 坪 ≈ 165 m²
         let spec = mk_spec(
             vec![ProgramSpec {
                 name: "huge".into(),
@@ -371,7 +321,6 @@ mod tests {
 
     #[test]
     fn zoning_is_recorded_in_check_result() {
-        // P3.10 (A1): SiteSpec.zoning が parse 済の場合、 RegulationCheck.zoning にそのまま記録される
         let spec = mk_spec(
             vec![ProgramSpec {
                 name: "small".into(),
@@ -416,8 +365,6 @@ mod tests {
         assert!(reg.all_passed);
     }
 
-    // ── P4.3: statutory check (法定選択肢照合) ──────────────────────────────
-
     fn mk_zoned_site(
         zoning: Option<ZoningKind>,
         bcr: Option<f64>,
@@ -445,7 +392,6 @@ mod tests {
 
     #[test]
     fn courtyard_statutory_passes() {
-        // 中庭スタジオ相当: 一低 + bcr 50% + far 100% + 高さ 10m → 全て法定選択肢内
         let spec = mk_spec(
             small_program(),
             mk_zoned_site(
@@ -466,7 +412,6 @@ mod tests {
 
     #[test]
     fn bcr_outside_statutory_options_fails() {
-        // 一低に bcr 70% は法定選択肢 (30/40/50/60) に無い → spec の誤り
         let spec = mk_spec(
             small_program(),
             mk_zoned_site(Some(ZoningKind::Type1LowResidential), Some(0.7), None, None),
@@ -483,7 +428,6 @@ mod tests {
 
     #[test]
     fn height_13m_in_low_rise_fails() {
-        // 低層系の絶対高さ制限は 10m or 12m のみ (建基法 55 条)
         let spec = mk_spec(
             small_program(),
             mk_zoned_site(
@@ -501,7 +445,6 @@ mod tests {
 
     #[test]
     fn no_zoning_skips_statutory() {
-        // zoning 未指定なら照合不能 → 全 field None で passed
         let spec = mk_spec(
             small_program(),
             mk_zoned_site(None, Some(0.7), Some(9.9), Some(13.0)),
@@ -516,7 +459,6 @@ mod tests {
 
     #[test]
     fn height_statutory_none_for_non_low_rise() {
-        // 商業地域に絶対高さ制限は無い → height_statutory は常に None (31m でも fail しない)
         let spec = mk_spec(
             small_program(),
             mk_zoned_site(

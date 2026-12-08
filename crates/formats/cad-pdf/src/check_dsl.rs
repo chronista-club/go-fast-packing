@@ -1,19 +1,7 @@
-//! 規則の `check` 式を解釈する簡易 DSL
-//!
-//! 対応する構文:
-//! - `subject.property OP literal` — 例: `railing.height_mm >= 1100`
-//! - OP: `>=`, `<=`, `>`, `<`, `==`, `!=`
-//!
-//! 評価戦略:
-//! - subject が複数要素を持つ場合 (例: railing)、**全要素が条件を満たす** と Pass
-//! - 対象要素が空集合なら `NotApplicable` (「該当設備なし」)
-//! - モデルにプロパティが存在しない場合は `Unknown` (「モデル未対応」)
-
 use cad_core::Project;
 
 use crate::compliance::CheckStatus;
 
-/// `check` 式を評価
 pub fn evaluate_check(project: &Project, expr: &str) -> CheckOutcome {
     let parsed = match parse_check(expr) {
         Some(p) => p,
@@ -22,7 +10,6 @@ pub fn evaluate_check(project: &Project, expr: &str) -> CheckOutcome {
     evaluate_parsed(project, &parsed)
 }
 
-/// 評価結果
 #[derive(Debug, Clone)]
 pub struct CheckOutcome {
     pub status: CheckStatus,
@@ -56,7 +43,6 @@ impl CheckOutcome {
     }
 }
 
-/// パース結果: 左辺 OP 右辺 (両辺は Expr)
 #[derive(Debug, Clone, PartialEq)]
 pub struct ParsedCheck {
     pub left: Expr,
@@ -64,21 +50,15 @@ pub struct ParsedCheck {
     pub right: Expr,
 }
 
-/// 式の項
 #[derive(Debug, Clone, PartialEq)]
 pub enum Expr {
-    /// 数値リテラル
     Literal(f64),
-    /// subject.property アクセス
     SubjectProp { subject: String, property: String },
-    /// 除算 (最も頻用)
     Div(Box<Expr>, Box<Expr>),
-    /// 乗算
     Mul(Box<Expr>, Box<Expr>),
 }
 
 impl Expr {
-    /// このExpr が参照する subject 名を列挙 (重複あり)
     pub fn referenced_subjects(&self) -> Vec<String> {
         match self {
             Expr::Literal(_) => Vec::new(),
@@ -115,14 +95,6 @@ impl CompareOp {
     }
 }
 
-/// 式文字列を ParsedCheck にパース
-///
-/// 対応構文:
-/// - `subject.property OP expr`
-/// - `expr OP subject.property`
-/// - `expr` は `literal | subject.property | expr / expr | expr * expr`
-///
-/// 例: `space.floor_area_sqm >= space.floor_area_sqm / 7`
 pub fn parse_check(s: &str) -> Option<ParsedCheck> {
     let s = s.trim();
     let ops: &[(&str, CompareOp)] = &[
@@ -149,10 +121,8 @@ pub fn parse_check(s: &str) -> Option<ParsedCheck> {
     None
 }
 
-/// Expr をパース (`*` `/` はあるが `+` `-` は非対応、優先度は左結合)
 fn parse_expr(s: &str) -> Option<Expr> {
     let s = s.trim();
-    // `/` を右から探す (左結合、最外)
     if let Some(idx) = find_top_level_op(s, &['/', '*']) {
         let (op_char, left_str, right_str) = (
             s.as_bytes()[idx] as char,
@@ -171,7 +141,6 @@ fn parse_expr(s: &str) -> Option<Expr> {
     parse_atom(s)
 }
 
-/// 最後 (右端) のトップレベル演算子を探す (左結合のため右から消費)
 fn find_top_level_op(s: &str, ops: &[char]) -> Option<usize> {
     let bytes = s.as_bytes();
     for i in (0..bytes.len()).rev() {
@@ -185,11 +154,9 @@ fn find_top_level_op(s: &str, ops: &[char]) -> Option<usize> {
 
 fn parse_atom(s: &str) -> Option<Expr> {
     let s = s.trim();
-    // 数値リテラル
     if let Ok(v) = s.parse::<f64>() {
         return Some(Expr::Literal(v));
     }
-    // subject.property (property は chained でも可: `openings.len()` 等)
     if let Some((sub, prop)) = s.split_once('.') {
         let subject = sub.trim().to_string();
         let property = prop.trim().to_string();
@@ -200,18 +167,10 @@ fn parse_atom(s: &str) -> Option<Expr> {
     None
 }
 
-/// プロパティ文字列を正規化: `openings.len()` → `openings.len`
 fn normalize_property(prop: &str) -> String {
     prop.trim().trim_end_matches("()").to_string()
 }
 
-/// パース済みチェックを Project に対して評価
-///
-/// 戦略:
-/// - 両辺の subject 参照を集める
-/// - 単一の subject (または subject 参照なし) の場合のみ評価
-/// - 各インスタンスごとに左辺・右辺を評価、比較
-/// - forall (全インスタンスが満たせば Pass)
 fn evaluate_parsed(project: &Project, chk: &ParsedCheck) -> CheckOutcome {
     let subs: std::collections::HashSet<String> = chk
         .left
@@ -227,7 +186,6 @@ fn evaluate_parsed(project: &Project, chk: &ParsedCheck) -> CheckOutcome {
     let subject = subs.iter().next().cloned();
     match subject.as_deref() {
         None => {
-            // 両辺リテラル
             let lv = evaluate_expr(&chk.left, None);
             let rv = evaluate_expr(&chk.right, None);
             match (lv, rv) {
@@ -256,7 +214,6 @@ fn evaluate_parsed(project: &Project, chk: &ParsedCheck) -> CheckOutcome {
     }
 }
 
-/// Expr を評価: cur = 現在の subject インスタンス (プロパティ提供者)
 fn evaluate_expr(expr: &Expr, cur: Option<&dyn PropFetcher>) -> Option<f64> {
     match expr {
         Expr::Literal(v) => Some(*v),
@@ -277,7 +234,6 @@ fn evaluate_expr(expr: &Expr, cur: Option<&dyn PropFetcher>) -> Option<f64> {
     }
 }
 
-/// プロパティ取得 trait
 trait PropFetcher {
     fn fetch(&self, subject: &str, property: &str) -> Option<f64>;
     fn label(&self) -> String;
@@ -329,7 +285,6 @@ impl PropFetcher for SpaceF<'_> {
     }
 }
 
-/// Space の壁に属する開口部の有効面積を集計
 fn sum_opening_area(sf: &SpaceF<'_>, area_fn: impl Fn(&cad_core::Opening) -> f64) -> Option<f64> {
     let openings: Vec<&cad_core::Opening> = sf
         .floor
@@ -338,13 +293,11 @@ fn sum_opening_area(sf: &SpaceF<'_>, area_fn: impl Fn(&cad_core::Opening) -> f64
         .filter(|o| sf.space.wall_ids.contains(&o.wall_id))
         .collect();
     if openings.is_empty() {
-        // 開口部データなし → モデル未対応として扱う
         return None;
     }
     Some(openings.iter().map(|o| area_fn(o)).sum())
 }
 
-/// 廊下 (Space.use_type==Hallway)
 struct CorridorF<'a>(&'a cad_core::Space);
 impl PropFetcher for CorridorF<'_> {
     fn fetch(&self, subject: &str, property: &str) -> Option<f64> {
@@ -361,7 +314,6 @@ impl PropFetcher for CorridorF<'_> {
     }
 }
 
-/// 防火区画
 struct FireCompartmentF<'a>(&'a cad_core::FireCompartment);
 impl PropFetcher for FireCompartmentF<'_> {
     fn fetch(&self, subject: &str, property: &str) -> Option<f64> {
@@ -389,7 +341,6 @@ fn min_side_of_boundary(pts: &[cad_core::Point2D]) -> Option<f64> {
             min = d;
         }
     }
-    // 閉じる辺 (最後→最初)
     if pts.len() >= 3 {
         let d = pts[pts.len() - 1].distance_to(&pts[0]);
         if d < min {
@@ -436,7 +387,6 @@ impl PropFetcher for SiteF<'_> {
     }
 }
 
-/// Floor — `.len()` 構文で各コレクションサイズを取得
 struct FloorF<'a>(&'a cad_core::Floor);
 impl PropFetcher for FloorF<'_> {
     fn fetch(&self, subject: &str, property: &str) -> Option<f64> {
@@ -538,7 +488,6 @@ fn evaluate_with_corridors(project: &Project, chk: &ParsedCheck) -> CheckOutcome
     if items.is_empty() {
         return CheckOutcome::not_applicable("廊下 Space なし");
     }
-    // boundary が空の廊下が含まれる可能性: 現状 PDF パーサーは位置のみで boundary 未構築
     let has_boundary = items.iter().any(|s| s.boundary.len() >= 2);
     if !has_boundary {
         return CheckOutcome::not_applicable(
@@ -562,7 +511,6 @@ fn evaluate_with_stairs(project: &Project, _chk: &ParsedCheck) -> CheckOutcome {
     if items.is_empty() {
         return CheckOutcome::not_applicable("階段 Space なし");
     }
-    // tread_mm/riser_mm はモデル未対応
     CheckOutcome::not_applicable(
         "階段の踏面/蹴上は Space モデルに未格納 (将来 Stair サブモデル追加)",
     )
@@ -601,7 +549,6 @@ fn eval_forall<F: PropFetcher>(chk: &ParsedCheck, iter: impl Iterator<Item = F>)
                 }
             }
             _ => {
-                // プロパティ取得失敗 = モデル未対応 → NotApplicable
                 return CheckOutcome::not_applicable(format!(
                     "{} のプロパティがモデル未対応",
                     item.label()
@@ -612,7 +559,6 @@ fn eval_forall<F: PropFetcher>(chk: &ParsedCheck, iter: impl Iterator<Item = F>)
     CheckOutcome::pass()
 }
 
-/// rule の `applicable_to` と sample_category を照合
 pub fn is_applicable_to_category(applicable_to: &[String], sample_category: &str) -> bool {
     if applicable_to.is_empty() {
         return true;
@@ -623,7 +569,6 @@ pub fn is_applicable_to_category(applicable_to: &[String], sample_category: &str
 }
 
 fn category_matches(rule_cat: &str, sample_cat: &str) -> bool {
-    // 正規化: residential-multi/single のような細分類は residential に属する
     let sample_base = match sample_cat {
         c if c.starts_with("residential") => "residential",
         c if c.starts_with("commercial") => "commercial",
@@ -669,10 +614,8 @@ mod tests {
 
     #[test]
     fn parse_division_expression() {
-        // `space.floor_area_sqm / 7` 形式をパースできる
         let p = parse_check("space.daylight_effective_area_sqm >= space.floor_area_sqm / 7")
             .expect("parse");
-        // 右辺は Div(SubjectProp, Literal(7))
         match &p.right {
             Expr::Div(a, b) => {
                 assert!(matches!(a.as_ref(), Expr::SubjectProp { .. }));
@@ -728,7 +671,6 @@ mod tests {
             &["residential".into()],
             "commercial"
         ));
-        // residential-multi は residential にマッチ
         assert!(is_applicable_to_category(
             &["residential-multi".into()],
             "residential"
@@ -777,7 +719,6 @@ mod tests {
             Point2D::new(7000.0, 7000.0),
             Point2D::new(0.0, 7000.0),
         ];
-        // Space 49sqm
         let mut space = Space::new("居間", boundary, SpaceUseType::LivingRoom);
         space.ceiling_height = Some(2400.0);
         floor.spaces.push(space);
@@ -785,8 +726,6 @@ mod tests {
         site.buildings.push(building);
         project.sites.push(site);
 
-        // floor_area / 7 = 49 / 7 = 7.0
-        // 左辺も space.floor_area_sqm で 49 → 49 >= 7 で Pass
         let chk = parse_check("space.floor_area_sqm >= space.floor_area_sqm / 7").unwrap();
         let r = evaluate_parsed(&project, &chk);
         assert_eq!(r.status, CheckStatus::Pass);
@@ -794,7 +733,6 @@ mod tests {
 
     #[test]
     fn void_floor_area_is_zero_while_boundary_area_is_preserved() {
-        // C2: 設計記録。空隙を床量として規則へ渡さない。
         let floor = cad_core::Floor::new("1F", 0.0, 3000.0);
         let space = cad_core::Space::new(
             "void",

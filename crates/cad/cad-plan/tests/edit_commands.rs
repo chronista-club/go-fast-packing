@@ -1,4 +1,3 @@
-//! 設計記録 / spec 16 REQ-PLAN-018: 数値入力の直接編集。対象以外のバイトを保持する。
 use cad_plan::edit::{Axis, Command, EditError, apply};
 use cad_plan::{geometry::floor_geometry, parse};
 

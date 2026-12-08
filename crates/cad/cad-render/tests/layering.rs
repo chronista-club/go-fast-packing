@@ -1,8 +1,5 @@
-//! 層の決まりを見張る。図面文書の crate を知ってよいのは `adapter` だけ（docs/design/41）。
-
 use std::path::{Path, PathBuf};
 
-/// `dir` の下の Rust のファイルを、入れ子の folder まで集める。
 fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
     for entry in
         std::fs::read_dir(dir).unwrap_or_else(|e| panic!("{} を読めない: {e}", dir.display()))
@@ -16,12 +13,10 @@ fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// 説明文を除いた、コードの部分。
 fn code(line: &str) -> &str {
     line.split("//").next().unwrap_or("")
 }
 
-/// `adapter` の外で見つかった、図面文書の crate への参照。
 fn references_outside_the_adapter(src: &Path) -> Vec<String> {
     let adapter = src.join("adapter.rs");
     let mut files = Vec::new();
@@ -32,8 +27,6 @@ fn references_outside_the_adapter(src: &Path) -> Vec<String> {
             .unwrap_or_else(|e| panic!("{} を読めない: {e}", path.display()));
         for (i, line) in text.lines().enumerate() {
             let code = code(line);
-            // adapter の外では、参照そのものを見つける。adapter の中では、外へ出し直す書き方
-            // （`pub use` と `pub type`）を見つける。出し直すと、ほかのファイルが adapter 経由で使えてしまう。
             let outward = code.trim_start().starts_with("pub")
                 && (code.contains("use ") || code.contains("type "));
             let bad = code.contains("cad_plan") && (path != adapter || outward);
@@ -57,7 +50,6 @@ fn only_the_adapter_knows_the_plan_crate() {
 
 #[test]
 fn the_guard_sees_nested_folders_and_re_exports() {
-    // 見張りそのものの検査。仮の src を作り、見つけるべき 3 つと、見逃してよい 2 つを置く。
     let root = std::env::temp_dir().join(format!("cad-render-layering-{}", std::process::id()));
     let src = root.join("src");
     std::fs::create_dir_all(src.join("inner")).unwrap();

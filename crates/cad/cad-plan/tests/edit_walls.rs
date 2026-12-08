@@ -1,4 +1,3 @@
-//! 設計記録 / spec 16: 壁を足す・消す。既存本文と参照を保つ。
 use cad_plan::edit::{Command, EditError, apply, apply_with_summary};
 use cad_plan::{geometry::floor_geometry, parse, svg::render_floor};
 use serde_json::{Value, json};
@@ -58,7 +57,7 @@ fn grid_points_work_on_another_floor_and_explicit_height_is_optional() {
         let mut input = add();
         input["floor"] = json!("2F");
         input["from"] = json!("X1/Y1");
-        input["to"] = json!("X5/Y1"); // 別階の同じ端点の壁は重複ではない。
+        input["to"] = json!("X5/Y1");
         input["kind"] = json!("exterior");
         input["height"] = json!(height);
         let edited = apply_with_summary(&text, &command(input)).unwrap();
@@ -94,7 +93,6 @@ fn wall_names_share_global_numbering_and_escape_explicit_names() {
             .any(|w| w.name == name)
     );
     assert_eq!(apply(&edited.text, &remove(name)).unwrap(), SAMPLE);
-    // 他階の名前も採番に含む。
     let other = SAMPLE.replace(
         "\n}\n",
         "\n floor \"2F\" level=3000 height=2700 { point \"W3\" x=1 y=2; }\n}\n",

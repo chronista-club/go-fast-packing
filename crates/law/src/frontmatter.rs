@@ -1,10 +1,5 @@
-//! `houritsu` の YAML frontmatter 解析（純関数）。
-//!
-//! 各法令 Markdown 先頭の `---\n...\n---` から法令メタデータと `revision_id` を決定論的に読み取る。
-
 use serde::{Deserialize, Serialize};
 
-/// 改正法令の情報（frontmatter の `amendment:` ブロック）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct AmendmentMeta {
     pub law_id: Option<String>,
@@ -14,7 +9,6 @@ pub struct AmendmentMeta {
     pub enforced: Option<String>,
 }
 
-/// 法令 1 本のメタデータ（frontmatter）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LawMeta {
     pub law_id: String,
@@ -24,16 +18,13 @@ pub struct LawMeta {
     pub abbrev: Option<String>,
     pub law_type: Option<String>,
     pub category: Option<String>,
-    /// `<法令ID>_<施行日>_<改正法令ID>` — 保存・引用に使う安定キー（commit SHA は使わない）。
     pub revision_id: String,
     pub enforcement_comment: Option<String>,
     pub amendment: Option<AmendmentMeta>,
     pub source: Option<String>,
-    /// 本文が始まる 1 始まりの行番号。
     pub body_start_line: usize,
 }
 
-/// Markdown 先頭の YAML frontmatter を解析する（純関数）。
 pub fn parse_frontmatter(markdown: &str) -> Result<LawMeta, String> {
     let mut lines = markdown.lines().enumerate();
     let Some((_, first)) = lines.next() else {

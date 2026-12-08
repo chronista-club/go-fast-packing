@@ -1,15 +1,9 @@
-//! Mesh 列 → glTF 2.0 Binary (.glb) シリアライザ
-//!
-//! mesh.rs の `build_meshes` が生成した汎用 Mesh を glb バイナリに焼く。
-//! ここは「ファイルフォーマットの知識」だけを持ち、ジオメトリ生成には関与しない。
-
 use byteorder::{LittleEndian, WriteBytesExt};
 use serde_json::{Value, json};
 use std::io::Write;
 
 use crate::mesh::{Mesh, MeshStats};
 
-/// Mesh 列を .glb バイナリにシリアライズ
 pub fn meshes_to_glb(scene_name: &str, meshes: &[Mesh]) -> (Vec<u8>, MeshStats) {
     let stats = MeshStats::from_meshes(meshes);
     let glb = GlbBuilder::from_meshes(meshes).into_glb(scene_name);
@@ -38,7 +32,6 @@ impl<'a> GlbBuilder<'a> {
                 continue;
             }
 
-            // positions
             let pos_offset = bin.len();
             for v in &m.positions {
                 bin.write_f32::<LittleEndian>(*v).unwrap();
@@ -64,7 +57,6 @@ impl<'a> GlbBuilder<'a> {
                 "max": max_p
             }));
 
-            // indices
             let idx_offset = bin.len();
             for v in &m.indices {
                 bin.write_u32::<LittleEndian>(*v).unwrap();

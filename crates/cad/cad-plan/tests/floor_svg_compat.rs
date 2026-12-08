@@ -1,4 +1,3 @@
-//! 設計記録 / spec 40: 97169e5 の SVG をbyte単位で保つ。
 #[path = "common/floor_cases.rs"]
 mod floor_cases;
 

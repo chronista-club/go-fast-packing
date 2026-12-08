@@ -1,9 +1,3 @@
-//! 清書の PDF (spec 16 REQ-PLAN-016)。平面図と展開図を A3 横の頁にして 1 つの PDF にする。
-//!
-//! 図は SVG をそのまま使う (同じ図を 2 通りに描かない)。展開図は元から A3 の mm、平面図は標準の縮尺
-//! (1:50 / 1:100 …) で A3 に載せた図面にする。頁は krilla でベクタと文字のまま書き (書体は使った字だけ埋め込む)、
-//! 原寸 (100%) で印刷すると縮尺どおり。下図の画像と壁候補 (なぞるための補助) は清書に入れない。
-
 use std::fmt::Write as _;
 
 use krilla::Document;
@@ -19,12 +13,9 @@ use crate::elev::{
 use crate::model::Plan;
 use crate::svg::{RenderError, render_floor};
 
-/// 平面図の縮尺 (分母)。図が収まる最小の分母
 const PLAN_SCALES: &[f64] = &[50.0, 100.0, 150.0, 200.0, 300.0, 500.0];
-/// mm → pt
 const PT_PER_MM: f32 = 72.0 / 25.4;
 
-/// 平面図の SVG のルートの viewBox (幅, 高さ、mm)
 fn view_box(svg: &str) -> Option<(f64, f64)> {
     let rest = &svg[svg.find("viewBox=\"")? + 9..];
     let vals: Vec<f64> = rest[..rest.find('"')?]
@@ -37,13 +28,11 @@ fn view_box(svg: &str) -> Option<(f64, f64)> {
     }
 }
 
-/// 階の平面図を A3 横の図面にする (標準の縮尺、題と縮尺つき)。下図と壁候補は描かない
 pub fn floor_sheet(plan: &Plan, floor_name: &str) -> Result<String, RenderError> {
     Ok(floor_sheet_with_scale(plan, floor_name)?.0)
 }
 
 fn floor_sheet_with_scale(plan: &Plan, floor_name: &str) -> Result<(String, f64), RenderError> {
-    // なぞるための補助 (sketch) を外した写しで描く (underlay は render_floor が敷かない)
     let mut clean = plan.clone();
     for f in clean.building.floors.iter_mut() {
         if f.name == floor_name {
@@ -66,7 +55,6 @@ fn floor_sheet_with_scale(plan: &Plan, floor_name: &str) -> Result<(String, f64)
         AREA_TOP + (avail_h - dh) / 2.0,
     );
 
-    // 平面図の SVG を入れ子の <svg> にして、縮尺どおりの大きさで紙に置く (書体は和文のあるものを先に)
     let body = svg
         .find('>')
         .map(|i| &svg[i + 1..])
@@ -111,7 +99,6 @@ fn floor_sheet_with_scale(plan: &Plan, floor_name: &str) -> Result<(String, f64)
     Ok((out, scale))
 }
 
-/// 文書の図面 (階ごとに平面図、続けてその階の展開図) を (題, SVG) で並べる
 pub fn sheets(plan: &Plan) -> Result<Vec<(String, String)>, RenderError> {
     let mut out = Vec::new();
     for floor in &plan.building.floors {
@@ -127,7 +114,6 @@ pub fn sheets(plan: &Plan) -> Result<Vec<(String, String)>, RenderError> {
     Ok(out)
 }
 
-/// A3 横の SVG の図面を頁にして PDF にする
 pub fn sheets_pdf(sheets: &[(String, String)]) -> Result<Vec<u8>, String> {
     let opt = usvg::Options {
         fontdb: crate::png::fonts(),
@@ -149,7 +135,6 @@ pub fn sheets_pdf(sheets: &[(String, String)]) -> Result<Vec<u8>, String> {
     doc.finish().map_err(|e| format!("PDF を書けない: {e:?}"))
 }
 
-/// 文書の図面を全部 1 つの PDF にする (図が 1 枚も無ければ理由)
 pub fn document_pdf(plan: &Plan) -> Result<Vec<u8>, String> {
     let sheets = sheets(plan).map_err(|e| e.to_string())?;
     if sheets.is_empty() {

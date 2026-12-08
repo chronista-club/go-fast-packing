@@ -1,14 +1,3 @@
-//! 全サンプルPDFでの精度レポート (manifest.toml 駆動)
-//!
-//! 実行:
-//! ```sh
-//! cargo test -p cad-pdf --test accuracy_report -- --nocapture
-//! ```
-//!
-//! 生成される成果物:
-//! - `target/accuracy-report.md` — Markdown (Slack/Notion/PR貼付け)
-//! - `target/accuracy-report.json` — JSON (ダッシュボード/CI)
-
 use cad_pdf::{
     AccuracySummary, Manifest, default_rules_dir, load_rules,
     measure_accuracy_for_sample_with_rules,
@@ -42,7 +31,6 @@ fn generate_accuracy_report() {
     let rules = load_rules(&default_rules_dir()).unwrap_or_default();
     println!("ルールセット読み込み: {} 件", rules.len());
 
-    // PDF 解析対象のみ抽出（residential / commercial のサンプル）
     let targeted: Vec<&cad_pdf::Sample> = manifest
         .samples
         .iter()

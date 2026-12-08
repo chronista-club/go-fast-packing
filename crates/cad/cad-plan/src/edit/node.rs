@@ -1,4 +1,3 @@
-//! 要素の選択・名前の採番とKDLの引用。
 use super::{EditError, unique};
 use crate::geom::Pt;
 use kdl::{KdlDocument, KdlEntry, KdlEntryFormat, KdlNode, KdlValue};
@@ -53,9 +52,8 @@ pub(super) fn child_doc(node: &KdlNode) -> Result<&KdlDocument, EditError> {
 pub(super) fn quoted_entry(key: Option<&str>, value: &str) -> KdlEntry {
     let mut entry = KdlEntry::new(value);
     entry.set_name(key);
-    // Rust の文字列 Debug と KDL v2 は \0 だけ書式が異なる。
-    // 文字単位で処理し、利用者の入力のバックスラッシュと取り違えない。
     let mut repr = String::from("\"");
+    // KDL v2 は Rust の escape_debug と \0 / \' の扱いが異なるため文字単位で書式化する。
     for ch in value.chars() {
         if ch == '\0' {
             repr.push_str("\\u{0}");
@@ -76,7 +74,6 @@ pub(super) fn quoted_entry(key: Option<&str>, value: &str) -> KdlEntry {
 
 fn collect_names<'a>(doc: &'a KdlDocument, names: &mut std::collections::HashSet<&'a str>) {
     for node in doc.nodes() {
-        // model の名前を持つ要素だけ。underlay のパスや note/finish の本文は採番を消費しない。
         if matches!(
             node.name().value(),
             "building"
@@ -103,8 +100,6 @@ fn collect_names<'a>(doc: &'a KdlDocument, names: &mut std::collections::HashSet
     }
 }
 
-/// check::Points と同じ参照規則。編集対象は曖昧な点を後勝ちで解決しない。
-/// 文書全体の型検証を要求せず、必要な点だけを構文木から一意に読む。
 pub(super) fn resolve_point(
     doc: &KdlDocument,
     nodes: &KdlDocument,

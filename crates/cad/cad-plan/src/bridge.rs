@@ -1,6 +1,3 @@
-//! cad-core への一方向の橋。文書を `cad_core::Building` に写し、既存の派生 (dxf / glb / JSON) を
-//! そのまま使う。cad-core 側は変えない (「別々に変更できる」原則)。
-
 use std::collections::HashMap;
 
 use cad_core::{
@@ -16,7 +13,6 @@ fn p2(p: Pt) -> Point2D {
     Point2D::new(p.x, p.y)
 }
 
-/// 文書 → cad-core Building。解決できない要素 (未定義の点を参照する壁など) は写さない。
 pub fn to_building(plan: &Plan) -> Building {
     let mut b = Building::new(&plan.building.name);
     b.metadata.primary_use = plan.building.use_.clone();
@@ -92,7 +88,6 @@ pub fn to_building(plan: &Plan) -> Building {
                     AreaZoneKind::FloorArea,
                     boundary.clone(),
                 ));
-                // 建築面積は最初の階 (最下階) の外壁の輪で近似する
                 if index == 0 {
                     b.building_area_zones.push(AreaZone::new(
                         format!("BA-{}", i + 1),
@@ -167,7 +162,6 @@ fn use_type(use_: Option<&str>) -> SpaceUseType {
     }
 }
 
-/// DXF (R12)。`encoding` は "jwcad" (Shift-JIS、既定) か "autocad" (UTF-8)。
 pub fn export_dxf(plan: &Plan, encoding: &str) -> Result<Vec<u8>, String> {
     let b = to_building(plan);
     let exporter = match encoding.trim().to_ascii_lowercase().as_str() {
@@ -179,12 +173,10 @@ pub fn export_dxf(plan: &Plan, encoding: &str) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-/// glTF (.glb)。壁は箱、部屋は薄板 (既存 cad-gltf のまま)。
 pub fn export_glb(plan: &Plan) -> Result<Vec<u8>, String> {
     Ok(cad_gltf::export_building(&to_building(plan)).0)
 }
 
-/// cad-core Building の serde JSON (gfp-estimate の `/api/render/*` が受ける形)。
 pub fn export_json(plan: &Plan) -> Result<Vec<u8>, String> {
     serde_json::to_vec_pretty(&to_building(plan)).map_err(|e| e.to_string())
 }

@@ -1,19 +1,3 @@
-//! P5.2 (A2): program intent (character / isolation) の soft constraint 評価。
-//!
-//! design-spec の intent 宣言を「幾何で測定できるもの」と「できないもの」に分け、
-//! 前者は penalty (mm)、後者は Noted として記録する:
-//!
-//! | 宣言 | 評価 |
-//! |---|---|
-//! | `isolation "high"` | 同 level の他 Space との最小 gap ≥ 2000mm。単独 floor なら充足 |
-//! | `character "quiet-zone"` | 騒音源 (LivingRoom 用途 or soundproofing 宣言持ち) との同 level 最小 gap ≥ 3000mm |
-//! | `character "transitional"` | 道路側 (access-side) の敷地辺から 3000mm 以内 |
-//! | `isolation "floating-slab"` | 構造絶縁 → 幾何外、Noted |
-//! | その他 character (alien-insertion 等) | 美学的 intent → 幾何外、Noted |
-//!
-//! penalty は P5.3 の候補 ranking に組み込まれる。閾値は中庭スタジオ sample の
-//! スケール感 (縁側 ≈ 2m / 緩衝 ≈ 3m) からの v1 暫定値。
-
 use serde::{Deserialize, Serialize};
 
 use super::score::rect_gap_mm;
@@ -22,41 +6,30 @@ use crate::spec::DesignSpec;
 use crate::translate::map_use_type;
 use cad_core::SpaceUseType;
 
-/// isolation "high" が要求する同 level 最小 gap (mm)
 pub const ISOLATION_MIN_GAP_MM: f64 = 2_000.0;
-/// quiet-zone が騒音源に要求する同 level 最小 gap (mm)
 pub const QUIET_MIN_GAP_MM: f64 = 3_000.0;
-/// transitional が道路側敷地辺に要求する最大距離 (mm)
 pub const TRANSITIONAL_MAX_DIST_MM: f64 = 3_000.0;
 
-/// intent 1 宣言の評価結果。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum IntentStatus {
-    /// 測定可能で、閾値を満たした
     Satisfied,
-    /// 測定可能で、不足量 (mm)
     Penalty(f64),
-    /// 幾何で測定できない宣言 (記録のみ、ranking に影響しない)
     Noted,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct IntentEntry {
     pub space: String,
-    /// 宣言の原文 (例: "character=quiet-zone", "isolation=high")
     pub declaration: String,
     pub status: IntentStatus,
 }
 
-/// A2 intent 評価の結果。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct IntentReport {
     pub entries: Vec<IntentEntry>,
-    /// Penalty の総和 (mm)。0 = 測定可能な宣言は全充足
     pub total_penalty_mm: f64,
 }
 
-/// spec の intent 宣言を placement に対して評価する。宣言が無ければ None。
 pub fn check_intent(spec: &DesignSpec, placements: &[Placement]) -> Option<IntentReport> {
     let declared: Vec<&crate::spec::ProgramSpec> = spec
         .programs
@@ -67,13 +40,11 @@ pub fn check_intent(spec: &DesignSpec, placements: &[Placement]) -> Option<Inten
         return None;
     }
 
-    // name → (level_key, Rect)
     let placed: std::collections::HashMap<&str, (i64, Rect)> = placements
         .iter()
         .map(|p| (p.space.as_str(), (level_key_mm(p.level_m), p.rect)))
         .collect();
 
-    // 騒音源: LivingRoom 用途 or soundproofing 宣言持ち (D-65 防音 = 音を出す側)
     let noisy: Vec<&str> = spec
         .programs
         .iter()
@@ -98,7 +69,6 @@ pub fn check_intent(spec: &DesignSpec, placements: &[Placement]) -> Option<Inten
         if let Some(iso) = &prog.isolation {
             let status = match iso.as_str() {
                 "high" => {
-                    // 同 level の他 Space との最小 gap
                     let min_gap = placements
                         .iter()
                         .filter(|p| p.space != prog.name && level_key_mm(p.level_m) == level)
@@ -106,7 +76,7 @@ pub fn check_intent(spec: &DesignSpec, placements: &[Placement]) -> Option<Inten
                         .fold(f64::INFINITY, f64::min);
                     threshold_min(min_gap, ISOLATION_MIN_GAP_MM)
                 }
-                _ => IntentStatus::Noted, // floating-slab 等は構造領域
+                _ => IntentStatus::Noted,
             };
             entries.push(IntentEntry {
                 space: prog.name.clone(),
@@ -130,7 +100,6 @@ pub fn check_intent(spec: &DesignSpec, placements: &[Placement]) -> Option<Inten
                     threshold_min(min_gap, QUIET_MIN_GAP_MM)
                 }
                 "transitional" => {
-                    // 道路側の敷地辺からの距離
                     let (site_w_mm, site_d_mm) = (site_w_m * 1000.0, site_d_m * 1000.0);
                     let dist = match road_side {
                         "north" => (site_d_mm - rect.y1).max(0.0),
@@ -145,7 +114,6 @@ pub fn check_intent(spec: &DesignSpec, placements: &[Placement]) -> Option<Inten
                         IntentStatus::Penalty(dist - TRANSITIONAL_MAX_DIST_MM)
                     }
                 }
-                // alien-insertion / monolith-os / primary-workspace 等の美学的 intent
                 _ => IntentStatus::Noted,
             };
             entries.push(IntentEntry {
@@ -163,7 +131,7 @@ pub fn check_intent(spec: &DesignSpec, placements: &[Placement]) -> Option<Inten
             _ => None,
         })
         .sum::<f64>()
-        .max(0.0); // -0.0 の表示揺れを正規化
+        .max(0.0);
 
     Some(IntentReport {
         entries,
@@ -171,7 +139,6 @@ pub fn check_intent(spec: &DesignSpec, placements: &[Placement]) -> Option<Inten
     })
 }
 
-/// gap ≥ threshold で充足。隣がいない (INFINITY) も充足。
 fn threshold_min(min_gap: f64, threshold: f64) -> IntentStatus {
     if min_gap >= threshold {
         IntentStatus::Satisfied
@@ -243,7 +210,7 @@ mod tests {
         ]);
         let placements = [
             mk_placement("tea-room", 0.0, Rect::new(0.0, 0.0, 4_000.0, 4_000.0)),
-            mk_placement("ldk", 0.0, Rect::new(4_000.0, 0.0, 10_000.0, 4_000.0)), // 接触
+            mk_placement("ldk", 0.0, Rect::new(4_000.0, 0.0, 10_000.0, 4_000.0)),
         ];
         let report = check_intent(&spec, &placements).unwrap();
         assert_eq!(
@@ -255,8 +222,6 @@ mod tests {
 
     #[test]
     fn quiet_zone_measured_against_noisy_sources_only() {
-        // bedroom は ldk (LivingRoom = 騒音源) から 5m、無音の bathroom とは接触。
-        // quiet-zone は騒音源だけを見るので Satisfied
         let spec = mk_spec(vec![
             ProgramSpec {
                 name: "bedroom-study".into(),
@@ -277,8 +242,8 @@ mod tests {
         ]);
         let placements = [
             mk_placement("bedroom-study", 0.0, Rect::new(0.0, 0.0, 4_000.0, 4_000.0)),
-            mk_placement("ldk", 0.0, Rect::new(9_000.0, 0.0, 15_000.0, 4_000.0)), // gap 5000
-            mk_placement("bathroom", 0.0, Rect::new(4_000.0, 0.0, 6_000.0, 2_000.0)), // 接触
+            mk_placement("ldk", 0.0, Rect::new(9_000.0, 0.0, 15_000.0, 4_000.0)),
+            mk_placement("bathroom", 0.0, Rect::new(4_000.0, 0.0, 6_000.0, 2_000.0)),
         ];
         let report = check_intent(&spec, &placements).unwrap();
         let entry = report
@@ -301,13 +266,13 @@ mod tests {
             ProgramSpec {
                 name: "studio".into(),
                 level_m: 0.0,
-                soundproofing: Some("D-65".into()), // 防音宣言 = 騒音源
+                soundproofing: Some("D-65".into()),
                 ..Default::default()
             },
         ]);
         let placements = [
             mk_placement("bedroom-study", 0.0, Rect::new(0.0, 0.0, 4_000.0, 4_000.0)),
-            mk_placement("studio", 0.0, Rect::new(5_000.0, 0.0, 9_000.0, 4_000.0)), // gap 1000
+            mk_placement("studio", 0.0, Rect::new(5_000.0, 0.0, 9_000.0, 4_000.0)),
         ];
         let report = check_intent(&spec, &placements).unwrap();
         let entry = report
@@ -323,7 +288,6 @@ mod tests {
 
     #[test]
     fn transitional_measured_against_road_side() {
-        // access north、genkan が北辺から 2851mm → Satisfied / 南端配置 → Penalty
         let mk = |y0: f64, y1: f64| {
             let spec = mk_spec(vec![ProgramSpec {
                 name: "genkan".into(),
@@ -336,8 +300,8 @@ mod tests {
                 .status
                 .clone()
         };
-        assert_eq!(mk(12_000.0, 15_149.0), IntentStatus::Satisfied); // dist 2851
-        assert_eq!(mk(0.0, 3_000.0), IntentStatus::Penalty(12_000.0)); // dist 15000
+        assert_eq!(mk(12_000.0, 15_149.0), IntentStatus::Satisfied);
+        assert_eq!(mk(0.0, 3_000.0), IntentStatus::Penalty(12_000.0));
     }
 
     #[test]

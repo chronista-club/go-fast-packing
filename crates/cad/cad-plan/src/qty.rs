@@ -1,16 +1,3 @@
-//! 展開図からの数量 — 積算への接続 (spec 16 REQ-PLAN-014)。
-//!
-//! 積算セッションの通常明細への引継ぎ候補として返す: 工事種別・名称・仕様・
-//! 数量・単位・数量の確度と、その式。単価は持たない (積算の単価 DB・相場で決める)。gfp-plan と
-//! gfp-estimate はつながず、Agent が運ぶ (別々に変更できる状態を保つ)。
-//!
-//! 行にするのは、工事の範囲として書いてあるものだけ: 仕上は `finish` に書いた部位、建具は
-//! `keep=#false` (交換・新設) の開口。書いていなければ行を作らず、聞くことを `to_confirm` に返す
-//! (寸法しか無いメモから工事を決めつけない)。開口は扱いによらず壁・幅木から引く。
-//!
-//! 未記入の差引・列の合計の全幅・仮置きに頼る数量は推定 (`assumed`) にし、理由を `assumptions` に並べる。
-//! 平面から起こした展開図 (`room` あり) の天井・床は、その部屋の内法の輪の面積 (矩形とみなさない)。
-
 use std::collections::BTreeMap;
 
 use serde::Serialize;
@@ -20,43 +7,31 @@ use crate::elev::{
 };
 use crate::model::{Elevation, FaceOpening, Floor, Plan};
 
-/// 数量の確度 (積算の `quantity_confidence` と同じ語)
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Confidence {
-    /// 測った値だけから出た
     Confirmed,
-    /// 差引・列の合計・仮置き・面の幅の平均に頼る
     Assumed,
 }
 
-/// 積算の明細行 1 つ分の数量
 #[derive(Debug, Clone, Serialize)]
 pub struct QuantityItem {
-    /// 工事種別 (積算の category。"内装仕上工事" / "建具工事")
     pub category: String,
     pub name: String,
     pub spec: String,
-    /// 数量 (小数 2 桁に丸め)
     pub quantity: f64,
     pub unit: String,
     pub quantity_confidence: Confidence,
-    /// 数量の式 (積算の note に書く)
     pub basis: String,
-    /// 推定にした理由 (`"東: 左から 1 つ目の (890) は全幅 2,950 との差引"`)
     pub assumptions: Vec<String>,
 }
 
-/// 数量と、積算の前に利用者に聞くこと
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Quantities {
     pub items: Vec<QuantityItem>,
-    /// 文書に書かれていない工事の範囲・仕様・建具の扱い (`"和室: 工事の範囲と仕上が書かれていない …"`)
     pub to_confirm: Vec<String>,
 }
 
-/// 展開図の工事範囲・建具の記入状況。数量・採用状態ではない。
-/// 検証エラー時のReportでは算出せず、全配列が空の既定値を返す。
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct QuantityScopeReport {
     pub finishes: Vec<FinishStatus>,
@@ -64,7 +39,6 @@ pub struct QuantityScopeReport {
     pub to_confirm: Vec<String>,
 }
 
-/// 展開図全体の部位指定。未指定は「対象外を確認済み」の意味ではない。
 #[derive(Debug, Clone, Serialize)]
 pub struct FinishStatus {
     pub part: String,
@@ -72,7 +46,6 @@ pub struct FinishStatus {
     pub spec: Option<String>,
 }
 
-/// 面内の開口の扱い。ordinalはその面の記入順（1始まり）、永続IDではない。
 #[derive(Debug, Clone, Serialize)]
 pub struct OpeningStatus {
     pub face: String,
@@ -89,8 +62,6 @@ fn fitting_label(o: &FaceOpening) -> String {
         .unwrap_or_else(|| "開口".to_string())
 }
 
-/// Reportと数量出力で共有する、範囲・仕様・建具の問いの正本。
-/// 幾何は既存analyzeの結果を使う。文書の検証と永続化は呼び手の責務。
 pub(crate) fn scope_for_elevation(
     plan: &Plan,
     floor: &Floor,
@@ -127,7 +98,6 @@ pub(crate) fn scope_for_elevation(
             .collect(),
         to_confirm: Vec::new(),
     };
-    // 面が無い場合は既存のquantities同様、数量の問いを生成しない。
     if !analysis.faces.iter().any(|f| f.geom.is_some()) {
         return scope;
     }
@@ -177,18 +147,15 @@ fn round2(v: f64) -> f64 {
     (v * 100.0).round() / 100.0
 }
 
-/// 式の中の数の表示 (数量と同じ丸めで小数 2 桁。式と数量の末尾がずれないように)
 fn m2(v: f64) -> String {
     format!("{:.2}", round2(v) + 0.0)
 }
 
-/// 開口の呼び名 (名前が無ければ区間で)
 fn opening_who(name: Option<&str>, span: u32) -> String {
     name.map(str::to_string)
         .unwrap_or_else(|| format!("開口 (左から {span} つ目) "))
 }
 
-/// 建具の 1 まとまり (種類と内法が同じ開口)
 #[derive(Default)]
 struct Group {
     count: u32,
@@ -222,7 +189,6 @@ fn item(
     }
 }
 
-/// 区間 (1 始まり) の幅が推定になる理由 (差引の区間か、位置が仮置きか)
 fn span_reasons(f: &FaceAnalysis<'_>, span: u32, who: &str, guess: &[&str]) -> Vec<String> {
     let mut out = Vec::new();
     let Some(g) = &f.geom else { return out };
@@ -244,7 +210,6 @@ fn span_reasons(f: &FaceAnalysis<'_>, span: u32, who: &str, guess: &[&str]) -> V
     out
 }
 
-/// 開口の高さが推定になる理由 (仮置きか、上の帯からの差引か)
 fn height_reasons(fname: &str, who: &str, og: &OpeningGeom, guess: &[&str]) -> Vec<String> {
     match &og.derived {
         Some(from) => vec![format!(
@@ -258,14 +223,12 @@ fn height_reasons(fname: &str, who: &str, og: &OpeningGeom, guess: &[&str]) -> V
     }
 }
 
-/// 文書の展開図から、積算の明細行に渡す数量と、行にする前に聞くことを出す (展開図が無ければ空)
 pub fn quantities(plan: &Plan) -> Quantities {
     let mut items = Vec::new();
     let mut to_confirm = Vec::new();
     for floor in &plan.building.floors {
         for elev in &floor.elevations {
             let a = analyze(floor, elev);
-            // 同じ名前の部屋が別の階にもあれば「2F WC」（積算対象の選択は別途item_idで行う）
             let room = crate::elev::elevation_label(plan, &floor.name, &elev.name);
             let faces: Vec<&FaceAnalysis<'_>> =
                 a.faces.iter().filter(|f| f.geom.is_some()).collect();
@@ -275,7 +238,6 @@ pub fn quantities(plan: &Plan) -> Quantities {
 
             let scope = scope_for_elevation(plan, floor, elev, &a);
             to_confirm.extend(scope.to_confirm.iter().cloned());
-            // 工事の範囲: 書いた部位だけ行にする (仕様が無ければ聞く)
             let spec_of = |part: &str| -> Option<String> {
                 scope
                     .finishes
@@ -284,7 +246,6 @@ pub fn quantities(plan: &Plan) -> Quantities {
                     .map(|f| f.spec.clone().unwrap_or_else(|| "仕様未記入".to_string()))
             };
 
-            // --- 壁 (面の総 − 開口 − 柱の見付) と、周長 ---
             let (mut gross, mut openings, mut columns) = (0.0, 0.0, 0.0);
             let mut per_face = Vec::new();
             let mut wall_why = Vec::new();
@@ -310,7 +271,6 @@ pub fn quantities(plan: &Plan) -> Quantities {
                     let mut why = span_reasons(f, o.span, &who, &guess);
                     why.extend(height_reasons(fname, &who, og, &guess));
                     wall_why.extend(why.iter().cloned());
-                    // 床まで届く開口 (腰高 0) は幅木が切れる
                     if og.sill <= 0.0 {
                         floor_openings += og.x1 - og.x0;
                         base_why.extend(span_reasons(f, o.span, &who, &guess));
@@ -370,7 +330,6 @@ pub fn quantities(plan: &Plan) -> Quantities {
                 ));
             }
 
-            // --- 天井・床: 平面から起こした展開図は部屋の内法の輪、実測メモは東西の面の幅 × 南北の面の幅 (矩形とみなす) ---
             let linked = elev.room.as_deref().and_then(|rn| {
                 let room = floor.rooms.iter().find(|r| r.name == rn)?;
                 crate::unfold::inner_ring(plan, floor, room)
@@ -458,7 +417,6 @@ pub fn quantities(plan: &Plan) -> Quantities {
                 }
             }
 
-            // --- 廻り縁 (周長) と幅木 (周長 − 床まで届く開口) ---
             if let Some(spec) = spec_of("廻り縁") {
                 items.push(item(
                     FINISH,
@@ -493,7 +451,6 @@ pub fn quantities(plan: &Plan) -> Quantities {
                 ));
             }
 
-            // --- 建具 (交換・新設する開口を、種類と寸法ごとの箇所で) ---
             let mut groups: BTreeMap<(String, i64, i64), Group> = BTreeMap::new();
             for f in &faces {
                 let fname = &f.face.name;

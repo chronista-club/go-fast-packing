@@ -1,53 +1,30 @@
-//! Phase P4.2b (A8 素材戦略): forbidden material check
-//!
-//! design-spec の `materials.forbidden` (negative constraint) を、translate で
-//! 配布済みの仕上げ (Space.finishes + BuildingMetadata.primary_material) と照合
-//! し、結果を struct で返す。違反は tracing::warn! でも emit。
-//!
-//! ## マッチ規則
-//!
-//! kebab-case の **完全一致** のみ。部分一致は "aluminum-window-frame" vs
-//! "window" のような偽陽性を生むため採用しない (design-spec 側の語彙は
-//! kebab-case で統一されている前提)。
-
 use cad_core::Project;
 use serde::{Deserialize, Serialize};
 
 use crate::spec::MaterialsSpec;
 
-/// A8 forbidden material check の結果。
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct MaterialCheck {
-    /// spec で宣言された禁止素材 (kebab-case)
     pub forbidden: Vec<String>,
-    /// 配布済み素材のうち forbidden に一致したもの
     pub violations: Vec<MaterialViolation>,
-    /// violations が空なら true
     pub all_passed: bool,
 }
 
-/// forbidden 違反 1 件。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MaterialViolation {
-    /// 違反した Space 名 (Primary 違反時は Building 名)
     pub space: String,
-    /// 所属 Floor 名 (Primary 違反時は None)
     pub floor: Option<String>,
     pub surface: MaterialSurface,
-    /// forbidden に一致した素材名
     pub material: String,
 }
 
-/// 違反素材がどの面に配布されていたか。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MaterialSurface {
     Floor,
     Wall,
-    /// BuildingMetadata.primary_material
     Primary,
 }
 
-/// 配布済み finishes + primary_material を forbidden list と照合する。
 pub fn check_materials(materials: Option<&MaterialsSpec>, project: &Project) -> MaterialCheck {
     let forbidden: Vec<String> = materials.map(|m| m.forbidden.clone()).unwrap_or_default();
 
@@ -57,7 +34,6 @@ pub fn check_materials(materials: Option<&MaterialsSpec>, project: &Project) -> 
 
         for site in &project.sites {
             for building in &site.buildings {
-                // primary_material の照合
                 if let Some(primary) = &building.metadata.primary_material
                     && is_forbidden(primary)
                 {
@@ -69,7 +45,6 @@ pub fn check_materials(materials: Option<&MaterialsSpec>, project: &Project) -> 
                     });
                 }
 
-                // 各 Space の床・壁 finish の照合
                 for floor in &building.floors {
                     for space in &floor.spaces {
                         let surfaces = [
@@ -191,7 +166,6 @@ mod tests {
 
     #[test]
     fn exact_match_only_no_partial() {
-        // 部分一致しない: forbidden "window" は "aluminum-window-frame" に当たらない
         let spec = mk_spec(Some("aluminum-window-frame"), vec!["window"]);
         let project = translate(&spec).unwrap();
         let check = check_materials(spec.materials.as_ref(), &project);

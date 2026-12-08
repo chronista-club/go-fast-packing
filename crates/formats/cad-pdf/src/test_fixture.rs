@@ -1,12 +1,5 @@
-//! Poppler統合テスト用の最小PDF。外部の業務資料を必要としない。
 use std::path::Path;
 
-/// `/Rotate 90` の最小 PDF を組む (A4 縦 MediaBox、表示は横 842×595)。
-///
-/// 文字は表示空間で水平に読めるよう `Tm` で 90° 回して描く (CAD 出力と同じ作り)。
-/// 表示座標 (X 右, Y 下) → 非回転 user space は x = Y, y_up = X。
-/// - TOPLEFT: 表示 (40, 40) の左上
-/// - TITLE: 表示 (700, 500) の右下 = `Region::title_block()` の内側
 pub(crate) fn write_rotated_fixture(dir: &Path, rotate: bool) -> std::path::PathBuf {
     let rotate_entry = if rotate { "/Rotate 90 " } else { "" };
     let content = "BT /F1 12 Tf 0 1 -1 0 40 40 Tm (TOPLEFT) Tj ET\nBT /F1 12 Tf 0 1 -1 0 500 700 Tm (TITLE) Tj ET\n";
@@ -27,8 +20,6 @@ pub(crate) fn write_rotated_fixture(dir: &Path, rotate: bool) -> std::path::Path
     path
 }
 
-/// 4種類の用紙寸法・回転を混在させる。2ページ目は親の /Rotate 90 を継承する。
-/// 全ページの表示座標で、右下に TITLE-n、左上に TOPLEFT を置く。
 pub(crate) fn write_mixed_geometry_fixture(dir: &Path) -> std::path::PathBuf {
     let pages = [
         (600, 800, 0),

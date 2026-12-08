@@ -1,5 +1,3 @@
-//! C2: 空隙と未分類の室を区別する。Creo: 設計記録
-
 use cad_core::{Floor, Space};
 
 #[test]

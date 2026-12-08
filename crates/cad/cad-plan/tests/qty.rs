@@ -1,5 +1,3 @@
-//! 展開図からの数量（積算への接続、spec 16 REQ-PLAN-014）。積算の通常明細への引継ぎ候補を返す。
-
 use cad_plan::mcp::{PlanMcp, QuantitiesInput, WriteInput};
 use cad_plan::qty::{Confidence, quantities};
 use cad_plan::{parse, validate};
@@ -7,7 +5,6 @@ use rmcp::handler::server::wrapper::Parameters;
 
 const SURVEY: &str = include_str!("fixtures/survey-washitsu.gfp");
 
-/// 全部測ってある 6 畳 (内法 2,730 × 3,640、天井 2,400)。全面の仕上を替え、ドアと窓も交換する
 const MEASURED: &str = r#"gfp version=1
 building "b" {
     floor "1F" level=0 height=2400 {
@@ -32,7 +29,6 @@ building "b" {
 }
 "#;
 
-/// 和室のメモに、利用者に聞いて分かった工事の範囲 (finish) と建具の扱い (keep) を足す
 fn survey_with(finishes: &str, keep: &str) -> String {
     let mut text = SURVEY.replace(
         "source=\"1792719270389.jpg\" {\n",
@@ -68,7 +64,6 @@ fn a_measured_room_gives_confirmed_finish_quantities() {
     let q = quantities(&plan);
     assert!(q.to_confirm.is_empty(), "{:?}", q.to_confirm);
     let items = q.items;
-    // 壁: 周長 12.74 m × 2.4 = 30.576 − 窓 1.1 × 1.1 − ドア 0.78 × 2.0 = 27.806
     let wall = item(&items, "壁 仕上 (洋室)");
     assert_eq!(wall.category, "内装仕上工事");
     assert_eq!(wall.spec, "クロス張替");
@@ -76,7 +71,6 @@ fn a_measured_room_gives_confirmed_finish_quantities() {
     assert!((wall.quantity - 27.81).abs() < 1e-9, "{}", wall.quantity);
     assert_eq!(wall.quantity_confidence, Confidence::Confirmed);
     assert!(wall.basis.contains("開口"), "{}", wall.basis);
-    // 天井・床: 南北の幅 3,640 × 東西の幅 2,730 (矩形とみなす)
     let ceiling = item(&items, "天井 仕上 (洋室)");
     assert!(
         (ceiling.quantity - 9.94).abs() < 1e-9,
@@ -85,12 +79,10 @@ fn a_measured_room_gives_confirmed_finish_quantities() {
     );
     assert!(ceiling.basis.contains("矩形"), "{}", ceiling.basis);
     assert!((item(&items, "床 仕上 (洋室)").quantity - 9.94).abs() < 1e-9);
-    // 廻り縁 = 周長、幅木 = 周長 − 床まで届く開口 (ドア 780)
     assert!((item(&items, "廻り縁 (洋室)").quantity - 12.74).abs() < 1e-9);
     let base = item(&items, "幅木 (洋室)");
     assert_eq!(base.unit, "m");
     assert!((base.quantity - 11.96).abs() < 1e-9, "{}", base.quantity);
-    // 建具: 種類と寸法ごとに箇所
     let door = item(&items, "開き戸 W780×H2,000 (洋室)");
     assert_eq!(door.category, "建具工事");
     assert_eq!((door.quantity, door.unit.as_str()), (1.0, "箇所"));
@@ -104,7 +96,6 @@ fn a_measured_room_gives_confirmed_finish_quantities() {
 
 #[test]
 fn a_memo_without_the_scope_gives_questions_not_rows() {
-    // メモには寸法しか無い: 何の工事か (finish) も、建具を替えるかも書いていない
     let q = quantities(&parse(SURVEY).unwrap());
     assert!(
         q.items.is_empty(),
@@ -127,7 +118,6 @@ fn a_memo_without_the_scope_gives_questions_not_rows() {
         "{:?}",
         q.to_confirm
     );
-    // そのまま残すふすまは聞かない
     assert!(!has("ふすま"), "{:?}", q.to_confirm);
 }
 
@@ -140,7 +130,6 @@ fn the_wall_excludes_the_kept_fusuma_and_only_named_parts_become_rows() {
     let q = quantities(&parse(&text).unwrap());
     let names: Vec<&str> = q.items.iter().map(|i| i.name.as_str()).collect();
     assert_eq!(names, ["壁 仕上 (和室)", "幅木 (和室)"], "書いた部位だけ");
-    // 壁 = 東 4.30845 + 南 6.5424 + 西 (6.8324 − 1.6752 − 0.7076) + 北 (6.5424 − 2.82 × 2.09)
     let wall = item(&q.items, "壁 仕上 (和室)");
     assert!((wall.quantity - 15.95).abs() < 1e-9, "{}", wall.quantity);
     assert_eq!(wall.spec, "クロス張替");
@@ -162,10 +151,8 @@ fn the_wall_excludes_the_kept_fusuma_and_only_named_parts_become_rows() {
         "{:?}",
         wall.assumptions
     );
-    // 幅木: 周長 11.535 − 床まで届く開口 (東の左端 0.89 + 北のふすま 2.82)
     let base = item(&q.items, "幅木 (和室)");
     assert!((base.quantity - 7.83).abs() < 1e-9, "{}", base.quantity);
-    // 仕様の書いていない部位は聞く。範囲と建具は分かったので聞かない
     assert_eq!(base.spec, "仕様未記入");
     assert_eq!(q.to_confirm, ["和室: 幅木の仕上 (仕様) が書かれていない"]);
 }
@@ -177,7 +164,6 @@ fn only_replaced_fittings_become_rows_and_guesses_make_them_assumed() {
         "keep=#false",
     );
     let q = quantities(&parse(&text).unwrap());
-    // 天井: 東西が合わない (2,950 / 2,945) → 平均で、推定
     let ceiling = item(&q.items, "天井 仕上 (和室)");
     assert!(
         (ceiling.quantity - 8.31).abs() < 1e-9,
@@ -186,22 +172,18 @@ fn only_replaced_fittings_become_rows_and_guesses_make_them_assumed() {
     );
     assert_eq!(ceiling.quantity_confidence, Confidence::Assumed);
     assert!(ceiling.basis.contains("平均"), "{}", ceiling.basis);
-    // 建具: 高さが仮置きの開口は推定、腰高だけ仮置きの窓は寸法が測ってあるので確定
     let guessed = item(&q.items, "開口 W570×H960 (和室)");
     assert_eq!(guessed.quantity_confidence, Confidence::Assumed);
     let window = item(&q.items, "窓 W990×H925 (和室)");
     assert_eq!(window.category, "建具工事");
     assert_eq!(window.quantity_confidence, Confidence::Confirmed);
-    // 左端の開口は幅が差引 (890) なので推定
     assert_eq!(
         item(&q.items, "開口 W890×H1,820 (和室)").quantity_confidence,
         Confidence::Assumed
     );
-    // そのまま残すふすまは建具の行にならない
     assert!(!q.items.iter().any(|i| i.name.contains("ふすま")));
 }
 
-/// 1F と 2F に同じ名前の部屋 (WC) がある家。洋室は 1F だけ
 const TWO_WCS: &str = r#"gfp version=1
 building "b" {
     floor "1F" level=0 height=2400 {
@@ -347,7 +329,6 @@ building "b" {
     assert_eq!(q.items.len(), 1);
     assert!(q.items[0].name.starts_with("交換"));
     assert_eq!(scope["to_confirm"], serde_json::json!(q.to_confirm));
-    // 同寸法・無名の問いは現行どおり重複を除くが、開口の記入状況は2件とも保持。
     assert_eq!(q.to_confirm.len(), 2);
 }
 
@@ -391,18 +372,14 @@ fn wall_report_geometry_is_not_the_finish_quantity_after_column_deduction() {
     let q = quantities(&plan);
     let wall = item(&q.items, "壁 仕上 (和室)");
     assert_eq!(wall.quantity, 15.95);
-    // 西の柱305mm×2320mmを数量だけから引く。QuantityItemは小数2桁への丸めあり。
     assert!((net - wall.quantity - 0.305 * 2.320).abs() < 0.005);
 }
 
 #[test]
 fn the_same_room_name_on_two_floors_is_told_apart_by_its_floor() {
-    // 同名室を表示上区別する。積算の更新対象は、この表示名だけでなく完全item_idで照合する
-    // (実機確認 2026-10-26: 青葉邸は 1F と 2F に WC がある)
     let q = quantities(&parse(TWO_WCS).unwrap());
     assert_eq!(item(&q.items, "壁 仕上 (1F WC)").quantity, 11.52);
     assert_eq!(item(&q.items, "壁 仕上 (2F WC)").quantity, 11.5);
-    // 1 つの階にしか無い名前はそのまま
     assert_eq!(item(&q.items, "壁 仕上 (洋室)").quantity, 30.58);
     assert!(
         !q.items.iter().any(|i| i.name == "壁 仕上 (WC)"),
@@ -461,7 +438,6 @@ async fn plan_quantities_returns_rows_for_the_estimate() {
         .await;
     assert!(r.is_success(), "{r}");
     let v: serde_json::Value = serde_json::from_str(&r.to_string()).unwrap();
-    // 範囲が分からないうちは行を出さず、聞くことを返す (展開図の要確認と一緒に)
     assert!(v["items"].as_array().unwrap().is_empty(), "{v}");
     let (_, report) = scope_report(SURVEY);
     let elevations = report["floors"][0]["elevations"].as_array().unwrap();
@@ -498,7 +474,6 @@ async fn plan_quantities_returns_rows_for_the_estimate() {
     let hint = v["hint"].as_str().unwrap();
     assert_handoff_hint(hint);
 
-    // 範囲を書けば行が出る
     m.plan_write(Parameters(WriteInput {
         path: Some("実測.gfp".into()),
         kdl: survey_with("            finish \"壁\" \"クロス張替\"\n", "keep=#true"),
@@ -515,10 +490,8 @@ async fn plan_quantities_returns_rows_for_the_estimate() {
         && i["category"] == "内装仕上工事"
         && i["spec"] == "クロス張替"
         && i["quantity_confidence"] == "assumed"));
-    // 積算の AddItem へ渡す手がかり
     assert_handoff_hint(v["hint"].as_str().unwrap());
 
-    // 展開図の無い文書は、何が要るかを返す
     let r = m
         .plan_write(Parameters(WriteInput {
             path: None,

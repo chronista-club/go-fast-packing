@@ -1,7 +1,3 @@
-//! 階 (意-005: 各階基準線)
-//!
-//! 建物の各階を表現。壁・柱・スラブ・開口部・空間などのエレメントを集約する。
-
 use club_kdl::{KdlDeserialize, KdlSerialize};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -16,33 +12,22 @@ use crate::slab::Slab;
 use crate::space::Space;
 use crate::wall::Wall;
 
-/// 階
-///
-/// IFC の `IfcBuildingStorey` に相当。
-///
-/// KDL 表現: `floor name="1F" level=0 height=5500 ceiling-height=3500 { wall...; space... }`
 #[derive(Debug, Clone, Serialize, Deserialize, KdlDeserialize, KdlSerialize)]
 #[kdl(name = "floor")]
 pub struct Floor {
     #[kdl(skip)]
     pub id: Uuid,
-    /// 階名（"1F", "2F", "B1F" 等）
     #[kdl(property)]
     pub name: String,
-    /// 符号（"FL1" 等、意-005）
     #[kdl(skip)]
     pub symbol: String,
-    /// FL レベル (mm, GL基準) — 各階基準線の高さ
     #[kdl(property)]
     pub level: f64,
-    /// 階高 (mm) — 下の階のFLからこの階のFLまで
     #[kdl(property)]
     pub height: f64,
-    /// 天井高 (mm) — FL から天井下端まで
     #[kdl(property(rename = "ceiling-height"))]
     pub ceiling_height: f64,
 
-    // 構造・建築要素
     #[kdl(children)]
     pub walls: Vec<Wall>,
     #[kdl(skip)]
@@ -56,7 +41,6 @@ pub struct Floor {
     #[kdl(skip)]
     pub railings: Vec<Railing>,
 
-    // 空間・区画
     #[kdl(children)]
     pub spaces: Vec<Space>,
     #[kdl(skip)]
@@ -76,7 +60,7 @@ impl Floor {
             name,
             level,
             height,
-            ceiling_height: (height - 300.0).max(2_100.0), // 梁下スペースを確保
+            ceiling_height: (height - 300.0).max(2_100.0),
             walls: Vec::new(),
             columns: Vec::new(),
             slabs: Vec::new(),
@@ -90,12 +74,10 @@ impl Floor {
         }
     }
 
-    /// 床面積の合計 (sqm) — 空間からの算出
     pub fn total_space_area(&self) -> f64 {
         self.spaces.iter().map(|s| s.floor_area()).sum()
     }
 
-    /// 床面積求積からの面積合計 (sqm) — 求積図準拠
     pub fn floor_area_from_zones(&self) -> f64 {
         self.area_zones
             .iter()
@@ -104,7 +86,6 @@ impl Floor {
             .sum()
     }
 
-    /// 用途別床面積の集計 (sqm)
     pub fn floor_area_by_use(&self) -> std::collections::HashMap<String, f64> {
         let mut result = std::collections::HashMap::new();
         for space in &self.spaces {
@@ -129,7 +110,6 @@ mod tests {
     fn test_floor_area_by_use() {
         let mut floor = Floor::new("1F", 0.0, 3_000.0);
 
-        // 10m × 10m のLDK
         floor.spaces.push(Space::new(
             "LDK",
             vec![
@@ -141,7 +121,6 @@ mod tests {
             SpaceUseType::LivingRoom,
         ));
 
-        // 2m × 2m のWC
         floor.spaces.push(Space::new(
             "WC",
             vec![

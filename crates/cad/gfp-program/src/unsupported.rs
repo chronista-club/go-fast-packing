@@ -1,12 +1,3 @@
-//! backlog A1-A10 のうち **未対応の残項目** を warning として列挙する。
-//!
-//! P3/P4 で対応済みの項目は warning から撤去済み:
-//! A1 statutory (P4.3) / A3 ramp (P3.9) / A4 level range (P4.1) /
-//! A8 forbidden (P4.2b)。solver は実装済み。A5/A6/A7は残る幾何・探索・保存の
-//! 制約をwarningに残し、型・配置・照合の対応済み部分と区別する。
-//!
-//! 詳細: `docs/DESIGN-SPEC-MAPPING.md` § C / 設計記録
-
 use crate::spec::DesignSpec;
 use crate::zoning::ZoningKind;
 use thiserror::Error;
@@ -23,9 +14,6 @@ pub enum UnsupportedFeature {
         zoning: Option<ZoningKind>,
     },
 
-    // A2 character / isolation — P5.2 で対応済 (solver::intent::check_intent)
-
-    // A4 level range — P4.1 で対応済 (cad_core::Space.level_range)
     #[error(
         "A5 courtyard (topology={topology}, depth={depth}m, function={function}) — Void として保持、輪郭は中央6×6m固定。地形・深さ・植栽の詳細生成は未対応"
     )]
@@ -49,7 +37,6 @@ pub enum UnsupportedFeature {
     )]
     WingGrouping { space: String, wing: String },
 
-    // A8 forbidden material — P4.2b で対応済 (material_check::check_materials)
     #[error(
         "A8 material surfaces (external-skin[{n_faces}], internal={has_internal}, details={has_details}) — Wall 実体が translate で未生成のため配布先なし"
     )]
@@ -59,7 +46,6 @@ pub enum UnsupportedFeature {
         has_details: bool,
     },
 
-    // A9 design intent — P5.1 で対応済 (cad_core::Project.design_intent に persist)
     #[error("A10 special feature '{feature}' on '{space}' — free-form タグ未対応")]
     SpecialFeature { space: String, feature: String },
 
@@ -70,11 +56,9 @@ pub enum UnsupportedFeature {
     RoofStyle { style: String, material: String },
 }
 
-/// DesignSpec を walk して未対応項目を列挙する。
 pub fn emit_warnings(spec: &DesignSpec) -> Vec<UnsupportedFeature> {
     let mut out = Vec::new();
 
-    // A1: zoning + bcr/far/height-limit
     if spec.site.bcr.is_some()
         || spec.site.far.is_some()
         || spec.site.height_limit_m.is_some()
@@ -88,18 +72,7 @@ pub fn emit_warnings(spec: &DesignSpec) -> Vec<UnsupportedFeature> {
         });
     }
 
-    // A9 design intent — P5.1 で対応済 (translate::build_design_intent)
-
-    // programs walk
     for p in &spec.programs {
-        // A2 character / isolation — P5.2 で対応済 (測定可能分は intent penalty、
-        // 美学的宣言は IntentStatus::Noted として SolverReport.intent に記録)
-
-        // A3 ramp connector — P3.9 で対応済 (translate::build_ramp_connectors)
-
-        // A4 level range — P4.1 で対応済 (translate::build_space が Space.level_range に変換)
-
-        // A7 wing grouping
         if let Some(w) = &p.wing {
             out.push(UnsupportedFeature::WingGrouping {
                 space: p.name.clone(),
@@ -107,7 +80,6 @@ pub fn emit_warnings(spec: &DesignSpec) -> Vec<UnsupportedFeature> {
             });
         }
 
-        // A10 soundproofing
         if let Some(s) = &p.soundproofing {
             out.push(UnsupportedFeature::Soundproofing {
                 space: p.name.clone(),
@@ -115,7 +87,6 @@ pub fn emit_warnings(spec: &DesignSpec) -> Vec<UnsupportedFeature> {
             });
         }
 
-        // A10 features (each as separate warning)
         for f in &p.features {
             out.push(UnsupportedFeature::SpecialFeature {
                 space: p.name.clone(),
@@ -124,7 +95,6 @@ pub fn emit_warnings(spec: &DesignSpec) -> Vec<UnsupportedFeature> {
         }
     }
 
-    // A5 courtyard
     if let Some(c) = &spec.courtyard {
         out.push(UnsupportedFeature::CourtyardVoid {
             topology: c.topology.clone(),
@@ -133,7 +103,6 @@ pub fn emit_warnings(spec: &DesignSpec) -> Vec<UnsupportedFeature> {
         });
     }
 
-    // A6 visual axes
     for axis in &spec.visual_axes {
         out.push(UnsupportedFeature::VisualAxis {
             name: axis.name.clone(),
@@ -142,8 +111,6 @@ pub fn emit_warnings(spec: &DesignSpec) -> Vec<UnsupportedFeature> {
         });
     }
 
-    // A8 — forbidden は P4.2b で対応済 (material_check)。external-skin / internal /
-    // details は Wall 実体が translate で未生成のため、配布先が無いことを可視化する
     if let Some(m) = &spec.materials {
         let has_internal = m.internal.wall_base.is_some()
             || m.internal.wall_accent.is_some()
@@ -160,7 +127,6 @@ pub fn emit_warnings(spec: &DesignSpec) -> Vec<UnsupportedFeature> {
         }
     }
 
-    // A10 roof
     if let Some(s) = &spec.section
         && let Some(r) = &s.roof
         && (r.style.is_some() || r.material.is_some())
@@ -181,7 +147,6 @@ mod tests {
 
     #[test]
     fn level_end_no_longer_emits_warning() {
-        // P4.1: A4 は対応済みなので level_end_m があっても warning は出ない
         let spec = DesignSpec {
             project_name: "test".into(),
             programs: vec![ProgramSpec {
@@ -203,8 +168,6 @@ mod tests {
 
     #[test]
     fn forbidden_no_longer_warned_but_surfaces_are() {
-        // P4.2b: forbidden は check_materials に昇格 → warning から消える。
-        // 代わりに external-skin / internal / details は MaterialSurfaces 1 件に集約
         use crate::spec::{FaceMaterial, MaterialsSpec};
         let spec = DesignSpec {
             project_name: "test".into(),

@@ -1,49 +1,33 @@
-//! P6.3: feasibility 事前判定。
-//!
-//! 配置前に spec-side の面積収支を判定する。「どう並べても入らない」spec は
-//! 配置の工夫では解けないため、構造化された [`Infeasibility`] として報告する
-//! (配置自体は現状互換で続行する)。
-//!
-//! site 面積は **dimensions 由来** (w×d) を使う — placement 座標系の真実と
-//! 一致させるため。spec の `area-tsubo`/`area-sqm` (実測値) とはズレ得る。
-
 use serde::{Deserialize, Serialize};
 
 use super::{PrePlaced, Rect, level_key_mm, pack, program_area_sqm};
 use crate::spec::DesignSpec;
 
-/// 配置では解決できない spec-side の超過、および配置中の強制措置の構造化報告。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum Infeasibility {
-    /// 1F program 面積合計が建ぺい率予算を超過 (どう並べても BCR 違反)
     BcrExceeded {
         limit_sqm: f64,
         programs_sqm: f64,
         excess_sqm: f64,
     },
-    /// 全 program 面積合計が容積率予算を超過
     FarExceeded {
         limit_sqm: f64,
         programs_sqm: f64,
         excess_sqm: f64,
     },
-    /// (level, wing) の program 合計が wing region の使用可能面積を超過
     WingOverCapacity {
         wing: String,
         level_m: f64,
         region_sqm: f64,
-        /// region − 既設 obstacle (courtyard 等) との交差面積
         usable_sqm: f64,
         programs_sqm: f64,
         excess_sqm: f64,
     },
-    /// 配置中に region を overflow した (強制配置、旧 tracing::warn の構造化)
     RegionOverflow {
         space: String,
         wing: String,
         level_m: f64,
     },
-    /// 矩形 aspect (long/short) が cap を超過 (面積保存を優先して clamp していない)
     AspectExceeded {
         space: String,
         aspect: f64,
@@ -51,7 +35,6 @@ pub enum Infeasibility {
     },
 }
 
-/// 配置前の spec-side feasibility 判定。
 pub fn check_feasibility(
     spec: &DesignSpec,
     site_w_mm: f64,
@@ -61,7 +44,6 @@ pub fn check_feasibility(
     let mut out = Vec::new();
     let site_area_sqm = site_w_mm * site_d_mm / 1_000_000.0;
 
-    // BCR: 1F (level ≈ 0) の program 面積合計
     if let Some(bcr) = spec.site.bcr {
         let limit_sqm = site_area_sqm * bcr;
         let programs_sqm: f64 = spec
@@ -79,7 +61,6 @@ pub fn check_feasibility(
         }
     }
 
-    // FAR: 全 program 面積合計
     if let Some(far) = spec.site.far {
         let limit_sqm = site_area_sqm * far;
         let programs_sqm: f64 = spec.programs.iter().map(program_area_sqm).sum();
@@ -92,7 +73,6 @@ pub fn check_feasibility(
         }
     }
 
-    // Wing capacity: (level, wing) 毎に program 合計 vs region の使用可能面積
     let mut groups: std::collections::BTreeMap<(i64, String), f64> =
         std::collections::BTreeMap::new();
     for prog in &spec.programs {
@@ -151,7 +131,6 @@ mod tests {
         }
     }
 
-    /// courtyard 同値の program 群 (1F 57 坪 = 188.43 m²、全体 91.5 坪 = 302.48 m²)
     fn courtyard_like_spec() -> DesignSpec {
         DesignSpec {
             project_name: "courtyard-like".into(),
@@ -199,7 +178,6 @@ mod tests {
 
     #[test]
     fn far_within_budget_yields_no_far_infeasibility() {
-        // courtyard 全体 302.48 m² < 324 m² → FAR 報告なし
         let spec = courtyard_like_spec();
         let inf = check_feasibility(&spec, 18_000.0, 18_000.0, &[]);
         assert!(
@@ -210,7 +188,6 @@ mod tests {
 
     #[test]
     fn wing_over_capacity_reported() {
-        // north strip = 18×6 = 108 m² に 40 坪 (132.2 m²) を詰め込む
         let spec = DesignSpec {
             project_name: "t".into(),
             site: SiteSpec {
@@ -229,8 +206,6 @@ mod tests {
 
     #[test]
     fn usable_area_subtracts_obstacle_overlap() {
-        // 12×12 site の west strip (4×12 = 48 m²) と courtyard が x 3000-4000,
-        // y 3000-9000 で交差 → usable = 48 − 6 = 42 m²。43 m² 相当を要求して超過
         let spec = DesignSpec {
             project_name: "t".into(),
             site: SiteSpec {

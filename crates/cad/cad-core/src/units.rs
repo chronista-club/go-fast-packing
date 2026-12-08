@@ -1,15 +1,6 @@
-//! 単位系定義
-//!
-//! gfp-cad の全ての寸法は **mm (ミリメートル)** で統一。
-//! 角度は **度 (degrees)** で統一。
-//! 面積は **sqm (平方メートル)** で統一（算出時に変換）。
-
 use club_kdl::{KdlDeserialize, KdlSerialize};
 use serde::{Deserialize, Serialize};
 
-/// 2D 座標 (mm)
-///
-/// KDL 表現: `point x=... y=...`
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, KdlDeserialize, KdlSerialize)]
 #[kdl(name = "point")]
 pub struct Point2D {
@@ -26,18 +17,15 @@ impl Point2D {
         Self { x, y }
     }
 
-    /// 2点間距離 (mm)
     pub fn distance_to(&self, other: &Self) -> f64 {
         ((self.x - other.x).powi(2) + (self.y - other.y).powi(2)).sqrt()
     }
 
-    /// ベクトル差分
     pub fn sub(&self, other: &Self) -> Self {
         Self::new(self.x - other.x, self.y - other.y)
     }
 }
 
-/// 3D 座標 (mm)
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Point3D {
     pub x: f64,
@@ -71,10 +59,9 @@ pub fn polygon_area_sqm(points: &[Point2D]) -> f64 {
         sum += points[i].x * points[j].y;
         sum -= points[j].x * points[i].y;
     }
-    (sum.abs() / 2.0) / 1_000_000.0 // mm² → sqm
+    (sum.abs() / 2.0) / 1_000_000.0
 }
 
-/// 閉じたポリゴンの周長 (mm)
 pub fn polygon_perimeter(points: &[Point2D]) -> f64 {
     let n = points.len();
     if n < 2 {
@@ -91,7 +78,6 @@ mod tests {
 
     #[test]
     fn test_polygon_area_square() {
-        // 10m × 10m = 100 sqm の正方形
         let pts = vec![
             Point2D::new(0.0, 0.0),
             Point2D::new(10_000.0, 0.0),
@@ -103,7 +89,6 @@ mod tests {
 
     #[test]
     fn test_polygon_perimeter_square() {
-        // 10m × 10m → 周長 40,000mm
         let pts = vec![
             Point2D::new(0.0, 0.0),
             Point2D::new(10_000.0, 0.0),

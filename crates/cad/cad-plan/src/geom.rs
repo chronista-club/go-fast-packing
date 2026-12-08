@@ -1,6 +1,3 @@
-//! 平面の幾何 (mm)。検証と面積計算に要る分だけ。
-
-/// 点 (mm)
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Pt {
     pub x: f64,
@@ -16,7 +13,6 @@ impl Pt {
     }
 }
 
-/// 2 点が同じ位置か (1/1000 mm の許容)
 pub fn same_pt(a: Pt, b: Pt) -> bool {
     a.dist(b) < 1e-3
 }
@@ -40,7 +36,6 @@ fn cross(o: Pt, a: Pt, b: Pt) -> f64 {
     (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x)
 }
 
-/// 点 p が線分 ab の上にあるか (1 mm の許容)
 pub fn on_segment(p: Pt, a: Pt, b: Pt) -> bool {
     let len = a.dist(b);
     if len < 1e-9 {
@@ -54,7 +49,6 @@ pub fn on_segment(p: Pt, a: Pt, b: Pt) -> bool {
     (-1e-6..=1.0 + 1e-6).contains(&t)
 }
 
-/// 線分 ab と cd が交わるか (端点で触れるのも交差とみなす)
 pub fn segments_intersect(a: Pt, b: Pt, c: Pt, d: Pt) -> bool {
     let d1 = cross(c, d, a);
     let d2 = cross(c, d, b);
@@ -69,7 +63,6 @@ pub fn segments_intersect(a: Pt, b: Pt, c: Pt, d: Pt) -> bool {
     on_segment(a, c, d) || on_segment(b, c, d) || on_segment(c, a, b) || on_segment(d, a, b)
 }
 
-/// 閉じた輪が単純か (隣り合わない辺が交わらず、連続する点が重ならない)
 pub fn is_simple_polygon(poly: &[Pt]) -> bool {
     let n = poly.len();
     if n < 3 {
@@ -82,7 +75,6 @@ pub fn is_simple_polygon(poly: &[Pt]) -> bool {
     }
     for i in 0..n {
         for j in (i + 1)..n {
-            // 隣り合う辺 (共有点で触れるのは正常)
             if j == i + 1 || (i == 0 && j == n - 1) {
                 continue;
             }
@@ -96,8 +88,6 @@ pub fn is_simple_polygon(poly: &[Pt]) -> bool {
     true
 }
 
-/// 線分 pq が線分 ab と同一直線上にある時、ab 上での pq の区間 [t0, t1] (ab の長さ基準、mm)。
-/// 同一直線上でなければ None。
 pub fn collinear_interval(p: Pt, q: Pt, a: Pt, b: Pt) -> Option<(f64, f64)> {
     let len = a.dist(b);
     if len < 1e-9 {
@@ -111,7 +101,6 @@ pub fn collinear_interval(p: Pt, q: Pt, a: Pt, b: Pt) -> Option<(f64, f64)> {
     Some(if t0 <= t1 { (t0, t1) } else { (t1, t0) })
 }
 
-/// 区間の集合の和集合の長さ (重なりは数えない)
 pub fn union_length(mut spans: Vec<(f64, f64)>) -> f64 {
     spans.retain(|(a, b)| b > a);
     spans.sort_by(|x, y| x.0.partial_cmp(&y.0).unwrap_or(std::cmp::Ordering::Equal));

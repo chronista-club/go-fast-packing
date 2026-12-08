@@ -1,11 +1,8 @@
-//! 平面図の描画 (spec 16)。Agent が「見る」ための SVG と、vision 用の png。
-
 use cad_plan::parse;
 use cad_plan::svg::{render_floor, render_png};
 
 const SAMPLE: &str = include_str!("fixtures/sample-house.gfp");
 
-/// `data-name="…"` を持つ要素の `points` 属性を取り出す
 fn points_of(svg: &str, name: &str) -> Vec<(f64, f64)> {
     let needle = format!("data-name=\"{name}\"");
     let start = svg.find(&needle).unwrap_or_else(|| panic!("{name} が無い"));
@@ -35,10 +32,8 @@ fn renders_walls_openings_rooms_grid_and_dims() {
     assert_eq!(svg.matches("data-kind=\"door\"").count(), 1);
     assert_eq!(svg.matches("data-kind=\"window\"").count(), 1);
     assert_eq!(svg.matches("data-kind=\"room\"").count(), 3);
-    // 部屋名と面積
     assert!(svg.contains(">LDK<"), "部屋名");
     assert!(svg.contains("16.56"), "面積 (㎡)");
-    // 通り芯のバブルとスパン寸法、任意寸法
     for g in ["X1", "X3", "X5", "Y1", "Y4"] {
         assert!(svg.contains(&format!(">{g}<")), "通り芯 {g}");
     }
@@ -54,7 +49,6 @@ fn north_is_up() {
         let pts = points_of(&svg, name);
         pts.iter().map(|p| p.1).sum::<f64>() / pts.len() as f64
     };
-    // SVG は y が下向き。南 (y=0) の壁が北 (y=7280) の壁より下に描かれる
     assert!(mean_y("EW-S") > mean_y("EW-N"));
 }
 
@@ -76,7 +70,6 @@ fn png_has_the_png_signature() {
 
 #[test]
 fn narrow_room_labels_shrink_to_fit() {
-    // 幅 910 の納戸: 面積ラベルが壁にかからないよう文字を縮める。広い部屋は既定のまま
     let text = SAMPLE.replace(
         r#"        room "LDK"   use="living"   { corners "X1/Y1" "X3/Y1" "X3/Y3" "X1/Y3" }"#,
         r#"        point "P1" x=910 y=0
@@ -102,7 +95,6 @@ fn narrow_room_labels_shrink_to_fit() {
 
 #[test]
 fn sliding_doors_are_drawn_as_panels_not_an_arc() {
-    // D1 は kind="sliding": 弧ではなく、ずらした 2 枚の板で描く
     let plan = parse(SAMPLE).unwrap();
     let svg = render_floor(&plan, "1F").unwrap();
     assert!(

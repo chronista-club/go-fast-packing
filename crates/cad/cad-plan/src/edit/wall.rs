@@ -1,4 +1,3 @@
-//! 既存点を結ぶ壁の追加と、所属する開口を含めた削除。
 use kdl::{KdlDocument, KdlEntry, KdlEntryFormat, KdlNode, KdlValue};
 
 use super::node::{choose_name, floor_nodes, quoted_entry, resolve_point};
@@ -44,7 +43,6 @@ pub(super) fn add_wall(
         });
         node.push(entry);
     }
-    // 壁、点の順に最後の要素を使う。どちらも無ければ階の末尾へ。
     let anchor = ["wall", "point"]
         .iter()
         .find_map(|kind| {
@@ -84,10 +82,9 @@ pub(super) fn remove_wall(
             openings.push(format!("{opening:?}"));
         }
     }
-    // 行内で隣接するノードの区切りは共有される。後ろから一つずつ選び直して
-    // 消すことで、重なるバイト範囲をまとめて消してコメントや改行を失わない。
     indices.sort_unstable();
     let mut next = text.to_owned();
+    // 行内で隣接するノードは区切りを共有するため、コメントや改行を失わないよう後ろから毎回再解析して消す。
     for index in indices.into_iter().rev() {
         let current =
             KdlDocument::parse_v2(&next).map_err(|e| EditError::Document(e.to_string()))?;
@@ -104,7 +101,6 @@ pub(super) fn remove_wall(
     })
 }
 
-/// 同じ両端を持つ壁。別名の点と逆向きも、検証と同じ許容で一致とする。
 pub(super) fn has_wall(doc: &KdlDocument, nodes: &KdlDocument, a: Pt, b: Pt) -> bool {
     nodes
         .nodes()

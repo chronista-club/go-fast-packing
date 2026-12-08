@@ -1,4 +1,3 @@
-//! 設計記録: 点と壁・部屋を一つの編集として作る。
 use cad_plan::edit::{Command, EditError, apply_with_summary};
 use cad_plan::{parse, store, validate};
 use serde_json::{Value, json};
@@ -70,7 +69,7 @@ fn adds_points_with_global_gap_numbering_and_resolved_summary() {
             .collect::<Vec<_>>(),
         ["A", "P2", "P4"]
     );
-    assert_eq!(floor.points[1].x.0, 2000.25); // コマンド層は10 mmに丸めない。
+    assert_eq!(floor.points[1].x.0, 2000.25);
     assert_eq!((&*floor.walls[0].from, &*floor.walls[0].to), ("P2", "P4"));
     assert!(edit.summary().contains("点 \"P2\"・\"P4\" を足す"));
     assert!(edit.summary().contains("W1"));

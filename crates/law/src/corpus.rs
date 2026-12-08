@@ -1,11 +1,3 @@
-//! 法令コーパス管理（`~/.gfp/houritsu` / `GFP_HOURITSU_DIR`）と建築・建設コア法令の内蔵シード。
-//!
-//! - ローカルに `houritsu` のファイル群（`<root>/main/laws/...` または `<root>/laws/...`）があればそれを読む。
-//! - 未同期（初回起動・オフライン）でも、建築基準法・建築基準法施行令・建設業法・消防法の内蔵シードにより
-//!   `law_browse` / `law_structure` / `law_content` / `law_search` が即座に機能する。
-//! - `sync_corpus` で `https://github.com/Kohei-Wada/houritsu.git` から `main`（現行施行版）と
-//!   `upcoming`（未施行改正版）を shallow checkout / 更新できる。
-
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
@@ -17,14 +9,10 @@ use serde::{Deserialize, Serialize};
 use crate::frontmatter::{AmendmentMeta, LawMeta, parse_frontmatter};
 use crate::tree::{SearchHit, search_in_markdown};
 
-/// コーパスのルートディレクトリを指定する環境変数。
 pub const ENV_HOURITSU_DIR: &str = "GFP_HOURITSU_DIR";
-/// `gfp-app` が渡す app support dir 環境変数。
 pub const ENV_APP_SUPPORT_DIR: &str = "GFP_APP_SUPPORT_DIR";
-/// 既定のアップストリーム URL。
 pub const HOURITSU_REPO_URL: &str = "https://github.com/Kohei-Wada/houritsu.git";
 
-/// カタログの 1 エントリ（`law_browse` の返却要素）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CatalogEntry {
     pub law_id: String,
@@ -48,7 +36,6 @@ pub struct CatalogEntry {
     pub origin: &'static str,
 }
 
-/// コーパス全体の全文検索ヒット（法令メタ + 条ノードのヒット一覧）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CorpusSearchResult {
     pub law_id: String,
@@ -59,7 +46,6 @@ pub struct CorpusSearchResult {
     pub hits: Vec<SearchHit>,
 }
 
-/// コーパスの同期状態。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CorpusStatus {
     pub root_dir: String,
@@ -69,7 +55,6 @@ pub struct CorpusStatus {
     pub synced: bool,
 }
 
-/// 法令コーパスへのアクセスハンドル。
 #[derive(Debug)]
 pub struct LawCorpus {
     root_dir: PathBuf,
@@ -84,7 +69,6 @@ impl LawCorpus {
         }
     }
 
-    /// 環境変数（`GFP_HOURITSU_DIR` → `GFP_APP_SUPPORT_DIR/houritsu` → `~/.gfp/houritsu`）から解決する。
     pub fn from_env() -> Self {
         if let Some(dir) = std::env::var_os(ENV_HOURITSU_DIR).filter(|v| !v.is_empty()) {
             return Self::new(PathBuf::from(dir));
@@ -103,7 +87,6 @@ impl LawCorpus {
         &self.root_dir
     }
 
-    /// `main`（現行施行版）の `laws/` ディレクトリ。`<root>/main/laws` または `<root>/laws`。
     fn main_laws_dir(&self) -> Option<PathBuf> {
         let candidate1 = self.root_dir.join("main").join("laws");
         if candidate1.is_dir() {
@@ -116,13 +99,11 @@ impl LawCorpus {
         None
     }
 
-    /// `upcoming`（未施行改正版）の `laws/` ディレクトリ。`<root>/upcoming/laws`。
     fn upcoming_laws_dir(&self) -> Option<PathBuf> {
         let candidate = self.root_dir.join("upcoming").join("laws");
         candidate.is_dir().then_some(candidate)
     }
 
-    /// 現在のコーパス状態を返す。
     pub fn status(&self) -> CorpusStatus {
         let local_main = self
             .main_laws_dir()
@@ -141,7 +122,6 @@ impl LawCorpus {
         }
     }
 
-    /// 指定した `law_id` の現行施行版（`main`）と未施行改正版（`upcoming`）の Markdown を読み込む。
     pub fn load_law_markdown(
         &self,
         law_id: &str,
@@ -179,7 +159,6 @@ impl LawCorpus {
         ))
     }
 
-    /// 法令カタログを分野（`category`）およびキーワード（`query`: 題名・略称・読み・法令番号・ID）で検索する。
     pub fn browse(
         &self,
         category: Option<&str>,
@@ -231,7 +210,6 @@ impl LawCorpus {
             .collect()
     }
 
-    /// 複数法令を横断してキーワードで条文本文を検索し、PageIndex の `node_id` 付きで返す。
     pub fn search(
         &self,
         query: &str,
@@ -281,7 +259,6 @@ impl LawCorpus {
         results
     }
 
-    /// `Kohei-Wada/houritsu` から `main` と `upcoming` を `<root_dir>/main`・`<root_dir>/upcoming` に shallow sync する。
     pub fn sync_from_remote(&self, repo_url: Option<&str>) -> Result<CorpusStatus, String> {
         let url = repo_url
             .map(str::trim)
@@ -299,7 +276,7 @@ impl LawCorpus {
 
         let run_git = |args: &[&str], label: &str| -> Result<(), String> {
             use std::process::Stdio;
-            // stdout は MCP stdio の JSON-RPC 専用ストリームのため、子プロセスの出力を決して継承しない。
+            // stdout は MCP stdio の JSON-RPC 専用ストリームのため子プロセス出力を継承させない。
             let output = Command::new("git")
                 .args(args)
                 .stdin(Stdio::null())
@@ -366,7 +343,6 @@ impl LawCorpus {
         }
         let mut map: BTreeMap<String, CatalogEntry> = BTreeMap::new();
 
-        // 1. まず内蔵シードを登録
         for seed in EMBEDDED_SEEDS {
             if let Ok(meta) = parse_frontmatter(seed.main_md) {
                 let up_meta = seed.upcoming_md.and_then(|u| parse_frontmatter(u).ok());
@@ -377,7 +353,6 @@ impl LawCorpus {
             }
         }
 
-        // 2. ローカルコーパスがあれば frontmatter 部分だけ読んで高速に上書き・追加
         if let Some(main_dir) = self.main_laws_dir() {
             let up_dir = self.upcoming_laws_dir();
             for path in collect_md_files(&main_dir) {
@@ -452,7 +427,6 @@ fn build_catalog_entry(
     }
 }
 
-/// ファイル全体を読まず、先頭の YAML frontmatter（2 回目の `---` まで、最大 64 行）だけを読んで解析する。
 fn read_frontmatter_only(path: &Path) -> Result<LawMeta, String> {
     let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
     let reader = BufReader::new(file);
@@ -485,7 +459,6 @@ fn find_law_file(laws_dir: &Path, law_id: &str) -> Option<PathBuf> {
     }
     let filename = format!("{law_id}.md");
     let prefix = law_id.get(..3).unwrap_or("");
-    // houritsu の標準配置: laws/<type>/<prefix>/<law_id>.md
     for kind in [
         "act",
         "cabinet-order",
@@ -509,7 +482,6 @@ fn find_law_file(laws_dir: &Path, law_id: &str) -> Option<PathBuf> {
     if root_direct.is_file() {
         return Some(root_direct);
     }
-    // フォールバック走査
     collect_md_files(laws_dir)
         .into_iter()
         .find(|p| p.file_name().and_then(|n| n.to_str()) == Some(filename.as_str()))
@@ -542,7 +514,6 @@ struct EmbeddedSeed {
     upcoming_md: Option<&'static str>,
 }
 
-/// 初回（`law_sync` 実行前）でも即座に建築・積算の法規照合が機能するコア法令シード。
 const EMBEDDED_SEEDS: &[EmbeddedSeed] = &[
     EmbeddedSeed {
         law_id: "325AC0000000201",

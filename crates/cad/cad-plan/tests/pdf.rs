@@ -1,5 +1,3 @@
-//! 清書の PDF (spec 16 REQ-PLAN-016、Epic「建築 CAD 1st」の段 11)。平面図と展開図を A3 の頁にし、原寸で印刷すると縮尺どおり。
-
 use std::process::Command;
 
 use cad_plan::mcp::{ExportInput, PlanMcp, WriteInput};
@@ -10,13 +8,11 @@ use rmcp::handler::server::wrapper::Parameters;
 const HOUSE: &str = include_str!("fixtures/sample-house.gfp");
 const SURVEY: &str = include_str!("fixtures/survey-washitsu.gfp");
 
-/// 頁の数 (`/Type/Page` の数。`/Pages` は数えない)
 fn pages(pdf: &[u8]) -> usize {
     let s = String::from_utf8_lossy(pdf);
     s.matches("/Type/Page").count() - s.matches("/Type/Pages").count()
 }
 
-/// A3 横 (420 × 297 mm = 1190.55 × 841.89 pt) の MediaBox がある
 fn has_a3(pdf: &[u8]) -> bool {
     let s = String::from_utf8_lossy(pdf);
     s.contains("/MediaBox[0 0 1190.55") && s.contains(" 841.88")
@@ -24,7 +20,6 @@ fn has_a3(pdf: &[u8]) -> bool {
 
 #[test]
 fn a_floor_becomes_an_a3_sheet_at_a_standard_scale_without_the_tracing_aids() {
-    // 7,280 × 7,280 の 1F (まわりに寸法と通り芯の余白 2,600 ずつ) は 1:50 で A3 に収まる
     let plan = parse(HOUSE).unwrap();
     let svg = floor_sheet(&plan, "1F").unwrap();
     assert!(
@@ -34,7 +29,6 @@ fn a_floor_becomes_an_a3_sheet_at_a_standard_scale_without_the_tracing_aids() {
     );
     assert!(svg.contains("1F 平面図"));
     assert!(svg.contains("A3・1:50（原寸印刷）"), "{}", &svg[..1200]);
-    // 下図の画像と壁候補 (なぞるための補助) は清書に入れない
     let traced = HOUSE.replace(
         "        // 通り芯のスパン寸法",
         "        sketch source=\"設計図/x.pdf\" page=1 {\n            line x1=0 y1=0 x2=1000 y2=0\n        }\n        // 通り芯のスパン寸法",
@@ -48,7 +42,6 @@ fn the_document_pdf_has_one_a3_page_per_plan_and_elevation() {
     let plan = parse(SURVEY).unwrap();
     let pdf = document_pdf(&plan).unwrap();
     assert!(pdf.starts_with(b"%PDF-"));
-    // 実測メモだけの階 (平面が無い) は展開図 1 枚
     assert_eq!(pages(&pdf), 1);
     assert!(has_a3(&pdf));
 
@@ -76,9 +69,7 @@ fn the_pdf_keeps_the_japanese_text_selectable() {
         .output()
         .unwrap();
     let text = String::from_utf8_lossy(&out.stdout);
-    // 書体を埋め込んだ文字 (輪郭にしない) なので、検索・コピーできる
     assert!(text.contains("2,320"), "{text}");
-    // 和文は、和文の書体がある環境で (Hiragino / Noto CJK 等。無い CI では字が落ちる)
     let fonts = Command::new("pdffonts").arg(&path).output();
     let cjk = fonts.is_ok_and(|o| {
         let f = String::from_utf8_lossy(&o.stdout);

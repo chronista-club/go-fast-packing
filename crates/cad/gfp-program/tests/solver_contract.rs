@@ -1,5 +1,3 @@
-//! C1: 制約を満たしたことと未解決を区別する。Creo: 設計記録
-
 use gfp_program::spec::{DesignSpec, SiteSpec, VisualAxisSpec};
 
 fn unresolved_axis(from: &str, passes: Vec<String>) {
@@ -67,8 +65,6 @@ fn zero_length_visual_axis_is_unresolved() {
 #[test]
 fn placement_overflow_precedes_soft_scores_at_different_scales() {
     use gfp_program::spec::ProgramSpec;
-    // 同じ配置条件を拡大しても、はみ出さない候補を優先する。
-    // 旧固定重みではscale=1000のSpecOrderRev（overflow1）が他の0件候補に勝つ。
     for scale in [1.0, 1000.0] {
         let spec = DesignSpec {
             site: SiteSpec {

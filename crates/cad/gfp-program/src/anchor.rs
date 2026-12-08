@@ -1,31 +1,6 @@
-//! P3.8: 外部 anchor `<dir>-garden` の Site bbox 解決 (純関数)。
-//!
-//! P3.7 で visual_axis.rs に inline で生まれた `resolve_external_anchor` を、
-//! placement (translate.rs) と axis check (visual_axis.rs) の両方が共有できる
-//! ように pure helper として切り出したもの。
-//!
-//! ## API 形状
-//!
-//! `&cad_core::Project` ではなく **`&[Boundary]`** を取る。理由:
-//! - placement 段階 (`translate::place_grid_stub` 起動時) では Project はまだ
-//!   構築途中で `project.sites` が空。Site のみが手元にある
-//! - boundary だけあれば bbox は計算可能、依存最小化
-//!
-//! ## 座標系
-//!
-//! mm 単位、原点=南西角、北=+y (translate.rs:75 の Site boundary 構築規約)。
-
 use cad_core::site::Boundary;
 use cad_core::units::Point2D;
 
-/// `<dir>-garden` (dir ∈ {north, south, east, west}) を Site bbox 辺中点に解決。
-///
-/// bbox は全 boundary 点の AABB として算出 (`cad_core::Site::site_area` と同じ
-/// flat_map 集約)。非矩形敷地でも polygon AABB として一貫した結果を返す。
-///
-/// 戻り値:
-/// - `<dir>-garden` 形式かつ dir が 4 方角 → Some(midpoint)
-/// - 接尾辞不一致 / dir 不正 / boundaries が空 → None
 pub fn resolve_garden_anchor(boundaries: &[Boundary], name: &str) -> Option<Point2D> {
     let dir = name.strip_suffix("-garden")?;
     let points: Vec<Point2D> = boundaries
@@ -55,7 +30,6 @@ mod tests {
     use super::*;
     use cad_core::site::BoundaryKind;
 
-    /// 18m × 18m 矩形 (translate.rs:75-101 の規約) の boundary を返す。
     fn boundaries_18m() -> Vec<Boundary> {
         let sw = Point2D { x: 0.0, y: 0.0 };
         let se = Point2D { x: 18000.0, y: 0.0 };

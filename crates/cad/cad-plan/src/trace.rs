@@ -1,16 +1,3 @@
-//! 下図の取り込み: 既存図面 (PDF) の頁から線・文字・縮尺・壁候補を拾い、文書に入れる `underlay` と `sketch` を作る。
-//!
-//! - 座標は**表示の向き** (`/Rotate` 適用後、左下原点・y 上向きの pt) に揃える。pdf_oxide の抽出は回転前の
-//!   MediaBox 座標、pdftoppm の描画は回転後なので、ここで写す ([`to_displayed`])。
-//! - 縮尺は寸法の列から出す ([`scale_from_dimensions`]: 隣り合う寸法文字の間隔は 2 つの値の平均に当たる)。
-//!   列が無ければ線と寸法文字の推定 (cad-pdf `detect_scale`)、どちらも無ければ `scale` を求める ([`parse_scale`])。
-//! - 壁候補は平行線のペア (cad-pdf `detect_walls`)。短い候補は捨て、長い順に上限まで残す。
-//! - 原点は候補の bbox の左下 (か、呼び手が渡した点) → 候補の座標は (0, 0) から始まり、Agent がそのまま通り芯に写せる。
-//!   `underlay` には同じ変換 (mm-per-pt と原点) を書くので、描画の頁画像と候補線がずれない。
-//! - 寸法文字 (poppler `pdftotext -bbox`) の中心を同じ mm に写して返す。チェーン (995 / 1,650 / 995 …) の
-//!   各文字は区間の中点に置かれるので、通り芯と開口の位置がそこから exact に出る。候補線より確実な入力。
-//! - 同一直線上で隙間の小さい候補は 1 本に繋ぐ ([`merge_collinear`])。開口で切れた断片は残る (隙間が大きい)。
-
 use std::path::Path;
 
 use cad_core::Point2D;
@@ -21,7 +8,6 @@ use serde::Serialize;
 
 use crate::model::{Mm, SketchLine};
 
-/// 頁の中で見る範囲 (左上原点の比率 0〜1。積算 MCP の RenderRegion と同じ向き)
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Region {
     pub x0: f64,
@@ -32,22 +18,13 @@ pub struct Region {
 
 #[derive(Debug, Clone)]
 pub struct TraceOptions {
-    /// mm/pt。None なら寸法文字から検出する ([`parse_scale`] が "1:100" から作る)
     pub scale: Option<f64>,
-    /// 頁の中で見る範囲。None なら全頁
     pub region: Option<Region>,
-    /// 文書の (0, 0) に当たる頁の点 (表示座標 pt、左下原点)。None なら候補の bbox の左下。
-    /// 前回の `origin_pt` を寸法文字で補正して渡す (外壁の芯に合わせる) と、候補も文字もその原点基準になる
     pub origin_pt: Option<(f64, f64)>,
-    /// これより短い候補は捨てる (mm)
     pub min_length_mm: f64,
-    /// 候補の上限 (長い順に残す)
     pub max_lines: usize,
-    /// 同一直線上の候補を繋ぐ隙間の上限 (mm)。0 なら繋がない
     pub merge_gap_mm: f64,
-    /// 返す文字の上限 (数字が先、次にそれ以外)
     pub max_texts: usize,
-    /// 文字を拾う範囲は `region` より少し広く取る (頁の寸法に対する比率)。寸法のチェーンは図の外にあるため
     pub text_margin: f64,
 }
 
@@ -66,99 +43,66 @@ impl Default for TraceOptions {
     }
 }
 
-/// 頁の文字 1 つ (寸法文字や部屋名)。位置は文字の中心、文書の原点基準の mm
 #[derive(Debug, Clone, Serialize)]
 pub struct TraceText {
     pub x: f64,
     pub y: f64,
     pub text: String,
-    /// 縦書き (縦の寸法文字)
     pub vertical: bool,
 }
 
-/// 頁の文字 1 つ (`pdftotext -bbox`)。位置は文字の中心、表示の向き・左下原点の pt
 #[derive(Debug, Clone)]
 pub struct PageWord {
     pub x: f64,
     pub y: f64,
-    /// 縦書き (縦の寸法文字)
     pub vertical: bool,
     pub text: String,
 }
 
-/// 取り込みの数字 (Agent が縮尺や範囲を見直す材料)
 #[derive(Debug, Clone, Serialize)]
 pub struct TraceStats {
-    /// 頁 (range の中) の線の本数
     pub lines_total: usize,
     pub texts_total: usize,
-    /// 平行線ペアから見つけた壁候補 (短いものを捨てる前)
     pub walls_found: usize,
-    /// sketch に入れた本数
     pub lines_kept: usize,
-    /// 表示の向きでの頁の寸法 (pt)
     pub page_width_pt: f64,
     pub page_height_pt: f64,
-    /// `/Rotate` (0 / 90 / 180 / 270)
     pub rotate: i32,
-    /// 縮尺の決め方: "指定" (scale を渡した) / "寸法の列" ([`scale_from_dimensions`]) / "線と寸法文字の推定"
     pub scale_from: &'static str,
-    /// 寸法の列から出した mm/pt と、そろった隣どうしの組の数 (scale を渡しても参考に出す)
     pub dims_mm_per_pt: Option<f64>,
     pub dims_pairs: usize,
-    /// 線と寸法文字から推定した mm/pt (cad-pdf。参考に出す)
     pub detected_mm_per_pt: Option<f64>,
-    /// 頁にある縮尺らしい文字 ("1/50" など)
     pub scale_texts: Vec<String>,
-    /// 候補の広がり (幅, 高さ) mm
     pub bbox_mm: (f64, f64),
-    /// 文字を読めなかったとき (pdftotext が無い等)。候補線は返す
     pub text_error: Option<String>,
 }
 
-/// 寸法の列 (チェーン)。並んだ寸法文字の各々が区間の中点にあるもの
 #[derive(Debug, Clone, Serialize)]
 pub struct DimChain {
-    /// "x" (横に並ぶ列。刻みは x) か "y" (縦に並ぶ列。刻みは y)
     pub axis: &'static str,
-    /// 列の位置 (横の列は y、縦の列は x。mm)
     pub at: f64,
-    /// 寸法の値 (左から / 下から、mm)
     pub values: Vec<f64>,
-    /// 刻み (値の数 + 1。mm、文書の原点基準)
     pub ticks: Vec<f64>,
-    /// 文字の中心と、刻みから出した区間の中点のずれの最大 (mm)
     pub residual: f64,
 }
 
-/// 通り芯の候補 (寸法の列の外側の刻み)
 #[derive(Debug, Clone, Serialize)]
 pub struct GridCandidate {
-    /// x の刻み (西から、mm)
     pub x: Vec<f64>,
-    /// y の刻み (南から、mm)
     pub y: Vec<f64>,
-    /// どの列から取ったか (`"北の列 (y=10,507): 1,820 / 1,820 / 1,820 / 2,730"`)
     pub from: Vec<String>,
-    /// 文書に書くときの `grid { … }` (X1… / Y1…)
     pub kdl: String,
-    /// 気づいたこと (外側の刻みが 0 から始まらない = 原点が通り芯からずれているかもしれない)
     pub notes: Vec<String>,
 }
 
-/// 取り込みの結果。`lines` の座標は候補の左下を (0, 0) とした mm
 #[derive(Debug, Clone)]
 pub struct Traced {
     pub page: u32,
     pub mm_per_pt: f64,
-    /// 文書の (0, 0) に当たる頁の点 (表示座標 pt)
     pub origin_pt: (f64, f64),
     pub lines: Vec<SketchLine>,
-    /// 頁の文字 (寸法文字が先)。文書には入れず、結果として Agent に返す
     pub texts: Vec<TraceText>,
-    /// 寸法の列 (文字から組んだもの。外側は通り芯、内側は開口の端の刻みが多い)
     pub chains: Vec<DimChain>,
-    /// 通り芯の候補 (列が無ければ None)。文書には入れない — 下図と見比べて Agent が書く
     pub grid: Option<GridCandidate>,
     pub stats: TraceStats,
 }
@@ -175,7 +119,6 @@ pub enum TraceError {
     NoScale { hint: String },
 }
 
-/// 縮尺の文字 ("1:100" / "1/50" / "100" / "S=1:100"、全角も可) → mm/pt
 pub fn parse_scale(s: &str) -> Result<f64, String> {
     let t: String = s
         .trim()
@@ -214,7 +157,6 @@ pub fn parse_scale(s: &str) -> Result<f64, String> {
     Ok(denominator * 25.4 / 72.0)
 }
 
-/// 縮尺 (mm/pt) の表示 ("1:100"。割り切れなければ "1:99.6")
 pub fn scale_label(mm_per_pt: f64) -> String {
     let d = mm_per_pt * 72.0 / 25.4;
     if (d - d.round()).abs() < 0.05 {
@@ -234,7 +176,6 @@ pub fn to_displayed((x, y): (f64, f64), w: f64, h: f64, rotate: i32) -> (f64, f6
     }
 }
 
-/// PDF の頁 (1 始まり) から壁候補と下図の配置を起こす。
 pub fn trace_pdf(pdf: &Path, page: u32, opts: &TraceOptions) -> Result<Traced, TraceError> {
     if page == 0 {
         return Err(TraceError::Page);
@@ -288,13 +229,11 @@ pub fn trace_pdf(pdf: &Path, page: u32, opts: &TraceOptions) -> Result<Traced, T
 
     let scale_texts = scale_hints(&displayed.texts);
     let detected = cad_pdf::detect_scale(&displayed).ok().map(|s| s.mm_per_pt);
-    // 文字 (poppler)。寸法の列は縮尺の一番の手がかり。読めなくても (pdftotext が無い等) 線の推定で進む
     let (words, text_error) = match page_words(pdf, page, opts, dh) {
         Ok(w) => (w, None),
         Err(e) => (Vec::new(), Some(e)),
     };
     let dims = scale_from_dimensions(&words);
-    // 縮尺: 渡された値 → 寸法の列 → 線と寸法文字の推定 (同じ値が等間隔に並ぶ前提。離れて並ぶ同じ値で外れる)
     let (mm_per_pt, scale_from) = match (opts.scale, dims, detected) {
         (Some(s), _, _) => (s, "指定"),
         (None, Some((s, _)), _) => (s, "寸法の列"),
@@ -309,7 +248,6 @@ pub fn trace_pdf(pdf: &Path, page: u32, opts: &TraceOptions) -> Result<Traced, T
         }
     };
 
-    // 壁候補 (mm、原点はまだ頁の左下)
     let probe = ScaleInfo {
         mm_per_pt,
         origin_pt: Point2D::new(0.0, 0.0),
@@ -336,7 +274,6 @@ pub fn trace_pdf(pdf: &Path, page: u32, opts: &TraceOptions) -> Result<Traced, T
     kept.sort_by(|p, q| q.length().total_cmp(&p.length()));
     kept.truncate(opts.max_lines);
 
-    // 候補の広がりと、原点 = 呼び手の点 か 候補の bbox の左下 (候補が無ければ全線の左下)
     let mut bbox = BBox::default();
     if kept.is_empty() {
         for l in &displayed.lines {
@@ -414,14 +351,12 @@ pub fn trace_pdf(pdf: &Path, page: u32, opts: &TraceOptions) -> Result<Traced, T
     })
 }
 
-/// 頁の文字を `pdftotext -bbox` で読む (中心、表示の向き・左下原点の pt)
 fn page_words(
     pdf: &Path,
     page: u32,
     opts: &TraceOptions,
     displayed_height_pt: f64,
 ) -> Result<Vec<PageWord>, String> {
-    // region は壁候補のために図枠を外す向きで絞られる。寸法のチェーンはその外側にあるので少し広げる
     let m = opts.text_margin.max(0.0);
     let region = opts.region.map(|r| cad_pdf::Region {
         x0: (r.x0.min(r.x1) - m).max(0.0),
@@ -450,7 +385,6 @@ fn page_words(
         .collect())
 }
 
-/// 頁の文字を文書の原点基準の mm に写す。数字 (寸法文字) が先、それぞれ上から下・左から右
 fn place_texts(
     words: &[PageWord],
     mm_per_pt: f64,
@@ -482,17 +416,11 @@ fn place_texts(
     out
 }
 
-/// 寸法の列から縮尺 (mm/pt) を出す。同じ行 (横書きは y、縦書きは x が 2 pt 以内でそろう) で隣り合う寸法文字の
-/// 中心の間隔は、2 つの値の平均に当たる (各文字は区間の中点)。隣どうしの比を集め、一番多くの組がそろう値
-/// (±1.5%) の平均を標準の縮尺に寄せて返す (そろった組の数つき)。3 組に満たなければ None (推測しない)。
-///
-/// 同じ値が等間隔に並ぶことを前提にしないので、窓の 1,650 が離れて並ぶ図 (青葉邸 2F) でも外れない。
 pub fn scale_from_dimensions(words: &[PageWord]) -> Option<(f64, usize)> {
     const ROW_TOL_PT: f64 = 2.0;
     const AGREE: f64 = 0.015;
     let mut ratios: Vec<f64> = Vec::new();
     for vertical in [false, true] {
-        // (行の位置, 並びの位置, 値)
         let mut items: Vec<(f64, f64, f64)> = words
             .iter()
             .filter(|w| w.vertical == vertical)
@@ -537,7 +465,6 @@ pub fn scale_from_dimensions(words: &[PageWord]) -> Option<(f64, usize)> {
     (votes >= 3).then(|| (snap_scale(mean), votes))
 }
 
-/// 標準の縮尺 (1:50、1:100 …) に 0.5% 以内なら、その縮尺ちょうどに寄せる (文字の位置は ±1 pt ほどしか分からない)
 fn snap_scale(mm_per_pt: f64) -> f64 {
     const DENOMINATORS: [f64; 20] = [
         1.0, 2.0, 5.0, 10.0, 20.0, 25.0, 30.0, 40.0, 50.0, 60.0, 75.0, 100.0, 150.0, 200.0, 250.0,
@@ -550,7 +477,6 @@ fn snap_scale(mm_per_pt: f64) -> f64 {
         .unwrap_or(mm_per_pt)
 }
 
-/// 寸法文字の値 (`"1,650"` / `"337.5"` / `"１８２０"` → mm)
 fn dim_value(s: &str) -> Option<f64> {
     let ascii: String = s
         .chars()
@@ -565,18 +491,11 @@ fn dim_value(s: &str) -> Option<f64> {
     (10.0..=100_000.0).contains(&v).then_some(v)
 }
 
-/// 頁の寸法文字から寸法の列 (チェーン) を組む。
-///
-/// 同じ行 (横書きは y、縦書きは x がそろう) の数字を並べ、となりどうしの中心の間隔が 2 つの値の平均に合う
-/// (各文字が区間の中点にある) 間をつなぐ。2 つ以上つながったものが列。刻みは値の累計で、原点は文字の中心と
-/// 区間の中点のずれの平均で決め (1 つの文字の位置に頼らない)、5 mm 単位に丸める。
 pub fn dimension_chains(texts: &[TraceText], mm_per_pt: f64) -> Vec<DimChain> {
-    // 同じ行の幅と、中点のずれの許容 (頁の上の pt を mm に)
     let row_tol = 2.0 * mm_per_pt;
     let mid_tol = 2.5 * mm_per_pt;
     let mut out = Vec::new();
     for (axis, vertical) in [("x", false), ("y", true)] {
-        // (列の位置, 並びの位置, 値)
         let mut items: Vec<(f64, f64, f64)> = texts
             .iter()
             .filter(|t| t.vertical == vertical)
@@ -590,7 +509,6 @@ pub fn dimension_chains(texts: &[TraceText], mm_per_pt: f64) -> Vec<DimChain> {
             })
             .collect();
         items.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
-        // 行に分ける (列の位置が row_tol 以内で続くもの)
         let mut rows: Vec<Vec<(f64, f64, f64)>> = Vec::new();
         for it in items {
             match rows.last_mut() {
@@ -623,7 +541,6 @@ pub fn dimension_chains(texts: &[TraceText], mm_per_pt: f64) -> Vec<DimChain> {
     out
 }
 
-/// つながった文字の並び → 列 (刻みと、原点の合わせ)
 fn chain_of(axis: &'static str, run: &[(f64, f64, f64)]) -> DimChain {
     let values: Vec<f64> = run.iter().map(|r| r.2).collect();
     let mut rel = vec![0.0];
@@ -633,7 +550,6 @@ fn chain_of(axis: &'static str, run: &[(f64, f64, f64)]) -> DimChain {
     let mids: Vec<f64> = (0..values.len())
         .map(|i| (rel[i] + rel[i + 1]) / 2.0)
         .collect();
-    // 原点のずれは 5 mm 単位に丸める (文字の位置は ±2 mm 程度しか分からない。値の累計は exact)
     let offset = run.iter().zip(&mids).map(|(r, m)| r.1 - m).sum::<f64>() / run.len() as f64;
     let offset = (offset / 5.0).round() * 5.0;
     let residual = run
@@ -654,10 +570,6 @@ fn chain_of(axis: &'static str, run: &[(f64, f64, f64)]) -> DimChain {
     }
 }
 
-/// 寸法の列の外側 (北と南の横の列、西と東の縦の列) の刻みを通り芯の候補にする。
-///
-/// 外側ほど通り芯・全体の寸法で、内側は開口の端の刻みが多い (日本の平面図の書き方)。列の広がりが一番広い列の
-/// 半分に満たない列 (図枠・表の数字のまとまり) は外側とみなさない。近い刻み (5 mm 以内) は 1 本にする。
 pub fn grid_candidate(chains: &[DimChain]) -> Option<GridCandidate> {
     let mut from = Vec::new();
     let mut pick = |axis: &str, sides: [&str; 2]| -> Vec<f64> {
@@ -671,7 +583,6 @@ pub fn grid_candidate(chains: &[DimChain]) -> Option<GridCandidate> {
         let mut used: Vec<&DimChain> = Vec::new();
         for (side, c) in [(sides[0], low), (sides[1], high)] {
             let Some(c) = c else { continue };
-            // 列が 1 つだけなら両側が同じ列
             if used.iter().any(|u| std::ptr::eq(*u, *c)) {
                 continue;
             }
@@ -691,8 +602,6 @@ pub fn grid_candidate(chains: &[DimChain]) -> Option<GridCandidate> {
     if x.is_empty() && y.is_empty() {
         return None;
     }
-    // 外側の列の最初の刻みが 0 の近くで 0 でない → 原点 (0,0) が通り芯からずれているかもしれない。
-    // 大きく離れている → 原点 (候補の左下) が建物の外。頁のほかの図や図枠の線が候補に入っている
     let mut notes = Vec::new();
     for (ticks, axis, side) in [(&x, "x", "西"), (&y, "y", "南")] {
         let Some(&first) = ticks.first() else {
@@ -728,7 +637,6 @@ pub fn grid_candidate(chains: &[DimChain]) -> Option<GridCandidate> {
     })
 }
 
-/// 列の値の並び (`"1,820 / 1,820 / 2,730"`)
 fn chain_label(c: &DimChain) -> String {
     c.values
         .iter()
@@ -737,7 +645,6 @@ fn chain_label(c: &DimChain) -> String {
         .join(" / ")
 }
 
-/// 刻みを並べ、5 mm 以内は平均して 1 本に。mm の整数に丸める
 fn merge_ticks(mut ticks: Vec<f64>) -> Vec<f64> {
     ticks.sort_by(f64::total_cmp);
     let mut groups: Vec<Vec<f64>> = Vec::new();
@@ -753,7 +660,6 @@ fn merge_ticks(mut ticks: Vec<f64>) -> Vec<f64> {
         .collect()
 }
 
-/// 寸法文字らしい ("1,650" / "910" / "１８２０")
 fn looks_numeric(s: &str) -> bool {
     let mut digits = 0;
     for c in s.chars() {
@@ -766,7 +672,6 @@ fn looks_numeric(s: &str) -> bool {
     digits > 0
 }
 
-/// 候補 1 本 (mm、頁の左下原点)
 #[derive(Debug, Clone, Copy)]
 struct Seg {
     a: (f64, f64),
@@ -774,7 +679,6 @@ struct Seg {
     t: f64,
 }
 
-/// 同一直線とみなす、線からのずれ (mm)
 const MERGE_OFFSET_MM: f64 = 30.0;
 
 impl Seg {
@@ -789,24 +693,20 @@ impl Seg {
             ((self.b.0 - self.a.0) / n, (self.b.1 - self.a.1) / n)
         }
     }
-    /// 自分の直線上での位置 (a を 0 とする)
     fn param(&self, p: (f64, f64)) -> f64 {
         let u = self.dir();
         (p.0 - self.a.0) * u.0 + (p.1 - self.a.1) * u.1
     }
-    /// 自分の直線からの距離
     fn offset(&self, p: (f64, f64)) -> f64 {
         let u = self.dir();
         ((p.0 - self.a.0) * u.1 - (p.1 - self.a.1) * u.0).abs()
     }
 }
 
-/// 同一直線上 (平行で、ずれが `offset_mm` 以内) で隙間が `gap_mm` 以内の候補を 1 本に繋ぐ。
-/// 繋いだ線は長い方の直線に乗せ、厚さも長い方のもの。
 fn merge_segments(mut segs: Vec<Seg>, gap_mm: f64, offset_mm: f64) -> Vec<Seg> {
     let parallel = |p: &Seg, q: &Seg| {
         let (u, v) = (p.dir(), q.dir());
-        (u.0 * v.1 - u.1 * v.0).abs() < 0.0175 // 1° 以内
+        (u.0 * v.1 - u.1 * v.0).abs() < 0.0175
     };
     loop {
         let mut merged_any = false;
@@ -815,7 +715,6 @@ fn merge_segments(mut segs: Vec<Seg>, gap_mm: f64, offset_mm: f64) -> Vec<Seg> {
             let mut j = i + 1;
             while j < segs.len() {
                 let (p, q) = (segs[i], segs[j]);
-                // 長い方の直線を軸にする
                 let (base, other) = if p.length() >= q.length() {
                     (p, q)
                 } else {
@@ -855,7 +754,6 @@ fn merge_segments(mut segs: Vec<Seg>, gap_mm: f64, offset_mm: f64) -> Vec<Seg> {
     }
 }
 
-/// 同一直線上で隙間が `gap_mm` 以内の候補線を 1 本に繋ぐ (mm)。[`trace_pdf`] が候補に当てるのと同じ規則。
 pub fn merge_collinear(lines: Vec<SketchLine>, gap_mm: f64) -> Vec<SketchLine> {
     let segs: Vec<Seg> = lines
         .iter()
@@ -907,7 +805,6 @@ impl BBox {
     }
 }
 
-/// 頁の文字から縮尺らしいもの ("1/50"、"1:100") を拾う (重複なし、8 つまで)
 fn scale_hints(texts: &[ExtractedText]) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for t in texts {
@@ -946,7 +843,6 @@ fn scale_hints(texts: &[ExtractedText]) -> Vec<String> {
     out
 }
 
-/// 文書に入れる `underlay` + `sketch` のテキスト (字下げ無し。[`crate::insert_trace`] が階に入れる)
 pub fn format_block(pdf_rel: &str, traced: &Traced) -> String {
     use std::fmt::Write as _;
     let pdf = kdl_quote(pdf_rel);
@@ -979,7 +875,6 @@ pub fn format_block(pdf_rel: &str, traced: &Traced) -> String {
     out
 }
 
-/// KDL の引用文字列 (`\` と `"` をエスケープ)
 fn kdl_quote(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 2);
     out.push('"');

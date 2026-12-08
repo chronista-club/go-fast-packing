@@ -1,8 +1,3 @@
-//! KDL → DesignSpec の parse 実装。
-//!
-//! `kdl = "6"` (workspace dep、v2 syntax) を使用。各 child node を name で
-//! 分岐して struct を組み立てる。未知 node は forward-compat のため無視。
-
 use crate::spec::*;
 use crate::zoning::ZoningKind;
 use kdl::{KdlDocument, KdlNode, KdlValue};
@@ -20,10 +15,6 @@ pub enum ParseError {
     InvalidValue { field: &'static str, value: String },
 }
 
-/// design-spec.kdl の text を parse して DesignSpec を返す。
-///
-/// kdl 6.5.0 は KDL v2 only。design-spec.kdl が `true` (v1 keyword) を含む
-/// 場合は parse 失敗するので、`#true` (v2 keyword) で書く必要がある。
 pub fn parse_design_spec(kdl_text: &str) -> Result<DesignSpec, ParseError> {
     let doc: KdlDocument = kdl_text
         .parse()
@@ -56,7 +47,7 @@ pub fn parse_design_spec(kdl_text: &str) -> Result<DesignSpec, ParseError> {
                 "references" => spec.references = Some(parse_references(node)),
                 "budget" => spec.budget = Some(parse_budget(node)),
                 "test-objectives" => spec.test_objectives = parse_test_objectives(node),
-                _ => {} // unknown node — forward-compat
+                _ => {}
             }
         }
     }
@@ -64,11 +55,6 @@ pub fn parse_design_spec(kdl_text: &str) -> Result<DesignSpec, ParseError> {
     Ok(spec)
 }
 
-// ---------------------------------------------------------------
-// helpers
-// ---------------------------------------------------------------
-
-/// node の最初の引数 (positional entry) を文字列として取得。
 fn first_string(node: &KdlNode) -> Option<String> {
     node.entries()
         .iter()
@@ -76,7 +62,6 @@ fn first_string(node: &KdlNode) -> Option<String> {
         .and_then(|e| value_string(e.value()))
 }
 
-/// node の最初の引数を f64 として取得。
 fn first_f64(node: &KdlNode) -> Option<f64> {
     node.entries()
         .iter()
@@ -84,7 +69,6 @@ fn first_f64(node: &KdlNode) -> Option<f64> {
         .and_then(|e| value_f64(e.value()))
 }
 
-/// node の最初の引数を bool として取得。
 fn first_bool(node: &KdlNode) -> Option<bool> {
     node.entries()
         .iter()
@@ -92,7 +76,6 @@ fn first_bool(node: &KdlNode) -> Option<bool> {
         .and_then(|e| value_bool(e.value()))
 }
 
-/// node の name="value" 形式 property を文字列で取得。
 fn property_string(node: &KdlNode, prop: &str) -> Option<String> {
     node.entries()
         .iter()
@@ -100,7 +83,6 @@ fn property_string(node: &KdlNode, prop: &str) -> Option<String> {
         .and_then(|e| value_string(e.value()))
 }
 
-/// node の name="value" 形式 property を f64 で取得。
 fn property_f64(node: &KdlNode, prop: &str) -> Option<f64> {
     node.entries()
         .iter()
@@ -108,7 +90,6 @@ fn property_f64(node: &KdlNode, prop: &str) -> Option<f64> {
         .and_then(|e| value_f64(e.value()))
 }
 
-/// 全 positional 引数 (=string list)。
 fn positional_strings(node: &KdlNode) -> Vec<String> {
     node.entries()
         .iter()
@@ -132,10 +113,6 @@ fn value_f64(v: &KdlValue) -> Option<f64> {
 fn value_bool(v: &KdlValue) -> Option<bool> {
     v.as_bool()
 }
-
-// ---------------------------------------------------------------
-// 各 section の parse
-// ---------------------------------------------------------------
 
 fn parse_metadata(node: &KdlNode) -> Metadata {
     let mut m = Metadata::default();
@@ -470,8 +447,6 @@ fn parse_materials(node: &KdlNode) -> MaterialsSpec {
                             let rooms = property_string(f, "rooms")
                                 .map(|s| vec![s])
                                 .unwrap_or_default();
-                            // KDL の rooms="ldk" "atelier" は positional 文字列の連続として
-                            // 出てくる場合があるので両方試す
                             let mut all_rooms: Vec<String> = positional_strings(f);
                             if !rooms.is_empty() && all_rooms.is_empty() {
                                 all_rooms = rooms;
@@ -517,7 +492,6 @@ fn parse_visual_axes(node: &KdlNode) -> Vec<VisualAxisSpec> {
                 .map(|s| vec![s])
                 .unwrap_or_default();
             let mut passes = passes_one;
-            // passes は複数の場合 entry positional になる可能性、後段で全 positional を拾う
             for e in n.entries() {
                 if e.name().is_some() {
                     continue;
@@ -528,7 +502,6 @@ fn parse_visual_axes(node: &KdlNode) -> Vec<VisualAxisSpec> {
                     passes.push(s);
                 }
             }
-            // P3.6: principal view plane Floor (cross-Floor axis support)
             let floor = property_f64(n, "floor");
             out.push(VisualAxisSpec {
                 name,
@@ -621,7 +594,6 @@ mod tests {
 
     #[test]
     fn parse_zoning_known_string_to_enum() {
-        // P3.10: kebab-case 文字列が ZoningKind に解決される
         let kdl = r#"
             project "test" {
                 site {
@@ -635,7 +607,6 @@ mod tests {
 
     #[test]
     fn parse_zoning_unknown_string_drops_to_none() {
-        // P3.10: 未知の zoning 文字列は forward-compat 方針で drop され None
         let kdl = r#"
             project "test" {
                 site {

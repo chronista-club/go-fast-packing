@@ -1,20 +1,3 @@
-//! Popplerの共通実行境界。
-//!
-//! ## Windows でコンソール窓を出さない（2026-09-06、Win11 実機）
-//!
-//! `pdftotext` / `pdfinfo` / `pdftoppm` は console サブシステムの exe。console を持たない
-//! GUI プロセス（`gfp-app`）から素のまま起動すると、Windows は**子ごとにコンソール窓を
-//! 作って即閉じる**。案件フォルダのスキャンは 1 ページ 1 回 `pdftotext` を呼ぶので、
-//! 88 ページの図面集 2 本で 90 個の窓が連続で点滅した。ここで `CREATE_NO_WINDOW` を立てる。
-//! 出力は従来どおり一時ファイルで取れるので、呼び出し側の挙動は変わらない。
-//!
-//! ## 同梱 Poppler を先に使う（2026-10-20、配布版）
-//!
-//! 配布版は Poppler をアプリに同梱する（`docs/design/13-desktop-release.md`）。利用者の PC の
-//! PATH に Poppler があるとは限らず、同名の別物（Git for Windows 同梱の xpdf 版 `pdftotext` は
-//! `-bbox` を持たない）が先に見つかることもある。だから [`command`] は
-//! `GFP_POPPLER_DIR` → 同梱 → PATH の順に実体を決める。同梱の位置は実行ファイルからの相対で、
-//! gfp-app と gfp-estimate は同じ場所に置かれるので、どちらから呼んでも同じ Poppler に当たる。
 use crate::error::{PdfError, Result};
 use std::{
     ffi::OsString,
@@ -23,11 +6,6 @@ use std::{
     time::Duration,
 };
 
-/// Poppler の実行ファイル（`pdfinfo` / `pdftotext` / `pdftoppm`）を起動する [`Command`]。
-///
-/// **cad-pdf の本体コードは Poppler をここからしか組まない**（ガードテストが見張る）。
-/// 同梱 Poppler には隣の fontconfig の設定を `FONTCONFIG_FILE` で渡す（[`bundled_fontconfig`]。
-/// 呼び手が `FONTCONFIG_FILE` を決めていればそれに従う）。
 pub(crate) fn command(program: &str) -> Command {
     let resolved = resolve_program(
         program,
@@ -43,11 +21,7 @@ pub(crate) fn command(program: &str) -> Command {
     command
 }
 
-/// 同梱 Poppler（`<poppler>/bin/<exe>`）の fontconfig の設定 `<poppler>/etc/fonts/fonts.conf`。無ければ None。
-///
-/// Mac の `.app` は Homebrew の Poppler を dylib ごと同梱する（scripts/release/mac_poppler.py）。Homebrew の
-/// fontconfig は既定の設定を Homebrew の場所に探すので、Homebrew の無い Mac では同梱の設定を渡さないと
-/// 埋め込まれていないフォントの代わりが見つからない。PATH の Poppler（名前のまま）には渡さない。
+// Homebrew の無い Mac でも同梱 Poppler が代替フォントを引けるよう同梱 fonts.conf を渡す。
 fn bundled_fontconfig(program: &Path) -> Option<PathBuf> {
     let conf = program
         .parent()?
@@ -58,7 +32,7 @@ fn bundled_fontconfig(program: &Path) -> Option<PathBuf> {
     conf.is_file().then_some(conf)
 }
 
-/// 起動する実体を決める。`GFP_POPPLER_DIR` → 同梱 → 名前のまま（PATH に委ねる）。
+// Git for Windows 同梱の xpdf 版 pdftotext（-bbox 非対応）を避けるため GFP_POPPLER_DIR → 同梱 → PATH の順に解決する。
 fn resolve_program(program: &str, env_dir: Option<OsString>, exe: Option<&Path>) -> OsString {
     let file = if cfg!(windows) {
         format!("{program}.exe")
@@ -78,10 +52,6 @@ fn resolve_program(program: &str, env_dir: Option<OsString>, exe: Option<&Path>)
         .unwrap_or_else(|| program.into())
 }
 
-/// 実行ファイル `exe` から見た同梱 Poppler の候補。
-///
-/// - `<exeの隣>/poppler/bin/` — Windows のインストール先（gfp-app.exe / gfp-estimate.exe と同じ場所）
-/// - `<exeの隣>/../Resources/poppler/bin/` — Mac の `.app`（実行ファイルは `Contents/MacOS/`）
 fn bundled_candidates(exe: &Path, file: &str) -> Vec<PathBuf> {
     let Some(dir) = exe.parent() else {
         return Vec::new();
@@ -117,8 +87,7 @@ pub(crate) fn output(command: &mut Command) -> Result<Output> {
     )
 }
 
-// Pipeを使うと、満杯や引き継がれたhandleのEOF待ちで終了処理が詰まる。
-// 出力は一時ファイルへ流し、監視中はサイズだけを読み、終了後に上限付きで回収する。
+// パイプ満杯や継承ハンドルの EOF 待ち詰まりを避けるため一時ファイルへ流す。
 fn output_with_limits(command: &mut Command, limits: Limits) -> Result<Output> {
     use std::{
         io::{Read, Seek, SeekFrom},
@@ -191,7 +160,6 @@ fn output_with_limits(command: &mut Command, limits: Limits) -> Result<Output> {
     })
 }
 
-/// 途中のI/O失敗・timeoutでも、直接の子をkillしてwaitする。子孫process群の管理ではない。
 struct ManagedChild {
     child: std::process::Child,
     reaped: bool,
@@ -208,7 +176,6 @@ impl Drop for ManagedChild {
 
 #[cfg(test)]
 mod tests {
-    // 設計記録。実プロセスで遅延/大量出力/非zeroを再現する。
     use super::*;
     use std::{io::Write, time::Instant};
 
@@ -224,7 +191,6 @@ mod tests {
         command
     }
 
-    /// 実行ファイル名（Windows は `.exe` 付き）。
     fn exe_name(program: &str) -> String {
         if cfg!(windows) {
             format!("{program}.exe")
@@ -238,7 +204,6 @@ mod tests {
         std::fs::write(path, b"x").unwrap();
     }
 
-    /// 同梱が無く `GFP_POPPLER_DIR` も無ければ名前のまま（PATH に委ねる、従来どおり）。
     #[test]
     fn falls_back_to_path_lookup() {
         let tmp = tempfile::tempdir().unwrap();
@@ -247,7 +212,6 @@ mod tests {
         assert_eq!(resolve_program("pdftotext", None, None), "pdftotext");
     }
 
-    /// Windows の配置: 実行ファイルの隣の `poppler/bin/` を使う。
     #[test]
     fn uses_poppler_next_to_the_executable() {
         let tmp = tempfile::tempdir().unwrap();
@@ -264,7 +228,6 @@ mod tests {
         );
     }
 
-    /// Mac の `.app` 配置: `Contents/MacOS/<exe>` から `Contents/Resources/poppler/bin/`。
     #[test]
     fn uses_poppler_in_app_bundle_resources() {
         let tmp = tempfile::tempdir().unwrap();
@@ -282,7 +245,6 @@ mod tests {
         );
     }
 
-    /// `GFP_POPPLER_DIR` が最優先（検収・開発で差し替えるため）。指定先に無ければ次へ進む。
     #[test]
     fn env_dir_takes_precedence_when_present() {
         let tmp = tempfile::tempdir().unwrap();
@@ -311,8 +273,6 @@ mod tests {
         );
     }
 
-    /// 同梱 Poppler（`<poppler>/bin/<exe>`）には隣の `<poppler>/etc/fonts/fonts.conf` を渡す。
-    /// PATH の Poppler（名前のまま）や、設定の無い同梱には渡さない（fontconfig の既定に任せる）。
     #[test]
     fn bundled_poppler_gets_its_fontconfig() {
         let tmp = tempfile::tempdir().unwrap();
@@ -330,11 +290,6 @@ mod tests {
         );
     }
 
-    /// 本体コード（`#[cfg(test)]` より前）で子プロセスを起こすのは本ファイルだけであること。
-    ///
-    /// Windows のコンソール窓は「1 箇所でも境界の外で spawn すれば再発する」種類の不具合で、
-    /// しかも mac の手元では見えない。だから grep をテストに固定する。
-    /// テストモジュール側の `pdfinfo -v` 等（存在確認）は窓が出ても構わないので対象外。
     #[test]
     fn production_code_spawns_only_through_this_boundary() {
         let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
@@ -346,7 +301,6 @@ mod tests {
         );
     }
 
-    /// src/ を再帰して、本体部で `.spawn()` / `.output()` を呼ぶ「ファイル:行」を集める。
     fn collect_raw_spawns(dir: &std::path::Path, out: &mut Vec<String>) {
         let Ok(rd) = std::fs::read_dir(dir) else {
             return;
@@ -360,15 +314,12 @@ mod tests {
             if path.extension().is_none_or(|e| e != "rs") {
                 continue;
             }
-            // この境界自身が唯一の例外（ここで spawn する）。
             if path.file_name().is_some_and(|n| n == "process.rs") {
                 continue;
             }
             let Ok(text) = std::fs::read_to_string(&path) else {
                 continue;
             };
-            // `#[cfg(test)]` の直後に `mod` が来る行（テストモジュール）より前だけを見る。
-            // 単独の `#[cfg(test)]`（`use` 等）で止めると後ろの本体を見落とす。
             let lines: Vec<&str> = text.lines().collect();
             let end = lines
                 .windows(2)
@@ -377,7 +328,6 @@ mod tests {
                 })
                 .unwrap_or(lines.len());
             for (i, line) in lines[..end].iter().enumerate() {
-                // `Command::new` も禁止: 同梱 Poppler を選ぶ [`super::command`] を素通りするため。
                 if line.contains(".spawn()")
                     || line.contains(".output()")
                     || line.contains("Command::new(")

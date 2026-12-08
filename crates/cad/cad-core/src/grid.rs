@@ -1,13 +1,8 @@
-//! 通り芯システム (意-004: 通り芯)
-
 use serde::{Deserialize, Serialize};
 
-/// 通り芯の1本
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct GridAxis {
-    /// 符号（"A", "B", "1", "X1" 等）
     pub symbol: String,
-    /// 位置 (mm) — 原点からの距離
     pub position: f64,
 }
 
@@ -20,14 +15,9 @@ impl GridAxis {
     }
 }
 
-/// 通り芯システム
-///
-/// X 方向（東西、通常アルファベット）と Y 方向（南北、通常数字）で構成。
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct GridSystem {
-    /// X 方向の通り芯（東西方向、通常 A, B, C...）
     pub x_axes: Vec<GridAxis>,
-    /// Y 方向の通り芯（南北方向、通常 1, 2, 3...）
     pub y_axes: Vec<GridAxis>,
 }
 
@@ -36,7 +26,6 @@ impl GridSystem {
         Self::default()
     }
 
-    /// X 方向のスパン一覧 (mm) — 隣接する通り芯間の距離
     pub fn x_spans(&self) -> Vec<(String, f64)> {
         spans(&self.x_axes)
     }

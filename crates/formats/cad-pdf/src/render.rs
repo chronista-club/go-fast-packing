@@ -1,29 +1,7 @@
-//! PDF ページの領域を画像 (PNG) に描く — 図面集リーダー層の土台 (RenderRegion)。
-//!
-//! ## なぜレンダリングか (2026-07-12)
-//!
-//! 実案件 PDF (サンプル施設 意匠図) で、埋込 CID 和文フォントは text 抽出すると**文字化け**する
-//! (「展開図」→ `ᒎ㛤ᅗ`)。決定論のキーワード照合は成立しない。一方、**レンダリングは
-//! グリフ輪郭を描くので ToUnicode が壊れていても正しい絵が出る** — 積算士が鉄骨平屋案件で
-//! 実際にやった「300dpi 切り出し目視」そのもの。RenderRegion はこれをツール化する。
-//!
-//! ## レンダラ = poppler (pdftoppm)
-//!
-//! pdf_oxide の pure-Rust レンダラ (tiny-skia+fontdb+rustybuzz) は同 PDF で和文を脱落させた
-//! (実証済み)。CJK 忠実度で poppler を採用。`pdftoppm` (poppler-utils) を実行時に要求する。
-//! 「核心は Rust 独自掌握」方針での将来の置換対象 (`crate::extract` の NativeExtractor と同じ立場)。
-//!
-//! ## 座標系
-//!
-//! `Region` は**ページ比率 0.0–1.0・左上原点**。dpi やページ寸法に依存せず、
-//! 「右 30%・下 20%」のような vision caller に優しい指定ができる。省略時は全ページ。
-
 use std::{collections::BTreeMap, path::Path};
 
 use crate::error::{PdfError, Result};
 
-/// 描画する領域。ページ比率 0.0–1.0、**左上原点** (画像を見たときの直感に一致)。
-/// `x0 < x1`, `y0 < y1`。範囲外は clamp される。
 #[derive(Debug, Clone, Copy)]
 pub struct Region {
     pub x0: f64,
@@ -33,7 +11,6 @@ pub struct Region {
 }
 
 impl Region {
-    /// タイトル欄が集まりやすい右下 (右 40% × 下 35%) のプリセット。
     pub fn title_block() -> Self {
         Region {
             x0: 0.60,
@@ -44,18 +21,10 @@ impl Region {
     }
 }
 
-/// dpi の下限・上限・既定。上限は MCP ペイロード肥大 (base64 PNG) を避けるため。
 pub const DPI_MIN: u32 = 72;
 pub const DPI_MAX: u32 = 300;
 pub const DPI_DEFAULT: u32 = 150;
 
-/// PDF の 1 ページ (領域) を PNG bytes に描く。
-///
-/// - `page` は **1 始まり**
-/// - `region` 省略時は全ページ
-/// - `dpi` は [`DPI_MIN`, `DPI_MAX`] に clamp される
-///
-/// `pdftoppm` (poppler) を子プロセスで呼ぶ。未インストール時は分かる文言でエラーにする。
 pub fn render_region(
     pdf_path: &Path,
     page: usize,
@@ -64,11 +33,9 @@ pub fn render_region(
 ) -> Result<Vec<u8>> {
     let dpi = dpi.clamp(DPI_MIN, DPI_MAX);
 
-    // poppler ビルドによっては stdout(-) に PNG を出さない (空を返す) ため、
-    // 一時ディレクトリにファイル出力させて読み戻す。TempDir は drop で掃除される。
+    // Poppler のビルドによっては stdout(-) へ PNG を出さず空を返すため一時ファイル経由で読む。
     let tmp = tempfile::TempDir::new()
         .map_err(|e| PdfError::Extract(format!("一時ディレクトリ作成失敗: {e}")))?;
-    // -singlefile 時、出力は `{prefix}.png` (ページ番号 suffix なし)
     let prefix = tmp.path().join("page");
 
     let mut cmd = crate::process::command("pdftoppm");
@@ -81,7 +48,6 @@ pub fn render_region(
         .arg("-l")
         .arg(page.to_string());
 
-    // 領域指定があれば、実効ページ寸法 (pt) から pixel crop に変換して -x -y -W -H を付ける
     if let Some(r) = region {
         let (w_pt, h_pt) = effective_page_size_pt(pdf_path, page)?;
         let (x, y, w, h) = crop_px(r, w_pt, h_pt, dpi);
@@ -121,20 +87,14 @@ pub fn render_region(
     Ok(bytes)
 }
 
-/// ページの幾何 (pdfinfo)。`width_pt` / `height_pt` は MediaBox (回転**非適用**)、`rotate` は `/Rotate`。
-///
-/// pdf_oxide の抽出座標は回転非適用の MediaBox 空間、pdftoppm の描画は回転後。両者を合わせる側
-/// (cad-plan の下図取り込み) がこれを見て座標を写す。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PageGeometry {
     pub width_pt: f64,
     pub height_pt: f64,
-    /// 0 / 90 / 180 / 270 (pdfinfo の `Page rot`)
     pub rotate: i32,
 }
 
 impl PageGeometry {
-    /// 表示 (pdftoppm の描画) 時の (幅, 高さ) pt。rot 90 / 270 で幅と高さが入れ替わる
     pub fn displayed_size_pt(&self) -> (f64, f64) {
         if self.rotate.rem_euclid(180) == 90 {
             (self.height_pt, self.width_pt)
@@ -144,7 +104,6 @@ impl PageGeometry {
     }
 }
 
-/// ページの幾何を pdfinfo から取る (`page` は **1 始まり**)。`/Rotate` の継承も poppler が解く。
 pub fn page_geometry(pdf_path: &Path, page: usize) -> Result<PageGeometry> {
     let output = crate::process::output(
         crate::process::command("pdfinfo")
@@ -164,8 +123,6 @@ pub fn page_geometry(pdf_path: &Path, page: usize) -> Result<PageGeometry> {
     let mut size: Option<(f64, f64)> = None;
     let mut rot: i32 = 0;
     for line in text.lines() {
-        // "Page   37 size:  842 x 1191 pts (A3)" — 数字 2 個 (幅・高) を拾う。
-        // "File size: 12345 bytes" は数字 1 個なので size に採らない。
         if size.is_none()
             && let Some(idx) = line.find("size:")
         {
@@ -196,7 +153,6 @@ pub fn page_geometry(pdf_path: &Path, page: usize) -> Result<PageGeometry> {
     })
 }
 
-/// 走査範囲の幾何を1回のpdfinfoで読む。欠けた寸法はmapに入れず、呼出元がbboxへ倒す。
 pub(crate) fn page_geometries(
     pdf_path: &Path,
     start: usize,
@@ -226,8 +182,6 @@ fn parse_page_geometries(text: &str, start: usize, end: usize) -> BTreeMap<usize
     let mut sizes = BTreeMap::new();
     let mut rotations = BTreeMap::new();
     for line in text.lines() {
-        // "Page   37 size: 842 x 1191 pts (A3)" / "Page   37 rot: 90"。
-        // 配列の順番ではなくページ番号で結ぶ。File sizeや文書metadataは採らない。
         let Some((page, field)) = line
             .strip_prefix("Page ")
             .and_then(|rest| rest.trim_start().split_once(char::is_whitespace))
@@ -273,23 +227,13 @@ fn parse_page_geometries(text: &str, start: usize, end: usize) -> BTreeMap<usize
         .collect()
 }
 
-/// ページの**実効寸法** (幅, 高さ) pt。
-///
-/// pdftoppm は /Rotate を適用して描くので、crop の pixel 換算も回転後の寸法で行う必要がある。
-/// pdf_oxide の media box は回転非適用 (縦横が実描画と食い違う) ため使わず、poppler 系で統一する。
-///
-/// `table.rs` の word 層も同じ寸法を使う — `pdftotext -bbox` の `<page width height>` は
-/// /Rotate 非適用の MediaBox のままだが、word 座標は回転後の表示空間で返るため
-/// （工場意匠図 A3 縦 MediaBox + /Rotate 90 で実測、2026-09-02）。
 pub(crate) fn effective_page_size_pt(pdf_path: &Path, page: usize) -> Result<(f64, f64)> {
     Ok(page_geometry(pdf_path, page)?.displayed_size_pt())
 }
 
-/// ページ比率の `Region` (左上原点) を、dpi 時の pixel crop (x, y, w, h) に変換する。
-/// pdftoppm の -x/-y/-W/-H は pixel・左上原点。比率は [0,1] に clamp。
 fn crop_px(r: Region, w_pt: f64, h_pt: f64, dpi: u32) -> (u32, u32, u32, u32) {
     let scale = dpi as f64 / 72.0;
-    let pw = w_pt * scale; // ページ pixel 幅
+    let pw = w_pt * scale;
     let ph = h_pt * scale;
 
     let x0 = r.x0.clamp(0.0, 1.0);
@@ -371,14 +315,12 @@ mod tests {
 
     #[test]
     fn crop_px_full_page() {
-        // 全面 (0..1) は原点 0・ページ pixel サイズそのもの
         let r = Region {
             x0: 0.0,
             y0: 0.0,
             x1: 1.0,
             y1: 1.0,
         };
-        // A3 横 842pt × 1191pt を 72dpi → そのまま pt=px
         let (x, y, w, h) = crop_px(r, 842.0, 1191.0, 72);
         assert_eq!((x, y), (0, 0));
         assert_eq!((w, h), (842, 1191));
@@ -386,18 +328,16 @@ mod tests {
 
     #[test]
     fn crop_px_title_block_bottom_right() {
-        // 右下プリセットは右 40%・下 35% の pixel 矩形
         let r = Region::title_block();
         let (x, y, w, h) = crop_px(r, 1000.0, 1000.0, 72);
-        assert_eq!(x, 600); // 0.60 * 1000
-        assert_eq!(y, 650); // 0.65 * 1000
-        assert_eq!(w, 400); // (1.0-0.60) * 1000
-        assert_eq!(h, 350); // (1.0-0.65) * 1000
+        assert_eq!(x, 600);
+        assert_eq!(y, 650);
+        assert_eq!(w, 400);
+        assert_eq!(h, 350);
     }
 
     #[test]
     fn crop_px_dpi_scales() {
-        // dpi 2 倍で pixel も 2 倍
         let r = Region {
             x0: 0.0,
             y0: 0.0,
@@ -405,13 +345,11 @@ mod tests {
             y1: 0.5,
         };
         let (_, _, w, h) = crop_px(r, 100.0, 100.0, 144);
-        assert_eq!((w, h), (100, 100)); // 0.5 * 100pt * (144/72) = 100px
+        assert_eq!((w, h), (100, 100));
     }
 
-    /// PNG シグネチャ (89 50 4E 47)。
     const PNG_MAGIC: [u8; 4] = [0x89, 0x50, 0x4E, 0x47];
 
-    // 設計記録: 業務fixture不在でもpdfinfo/pdftoppmを検証する。
     #[test]
     fn render_generated_pdf() {
         let tmp = tempfile::tempdir().unwrap();
@@ -423,7 +361,6 @@ mod tests {
             assert!(png.starts_with(&PNG_MAGIC));
             assert!(png.len() > 100);
         }
-        // PNGのIHDR寸法で、全ページ/領域とDPIの契約を確かめる。
         let size = |png: &[u8]| {
             (
                 u32::from_be_bytes(png[16..20].try_into().unwrap()),
@@ -435,8 +372,6 @@ mod tests {
         assert!(w > 0 && w < 1170 && h > 0 && h < 827);
     }
 
-    /// 実 PDF で全ページ描画・領域 crop の両方が PNG になることを確認する。
-    /// pdftoppm (poppler) が無い環境や fixture 欠落時は skip (CI 互換)。
     #[test]
     fn render_region_real_pdf() {
         if Command::new("pdftoppm").arg("-v").output().is_err() {
@@ -450,12 +385,10 @@ mod tests {
             return;
         }
 
-        // 全ページ
         let full = render_region(&fixture, 1, None, 100).expect("全ページ描画");
         assert!(full.starts_with(&PNG_MAGIC), "PNG シグネチャ (full)");
         assert!(full.len() > 1000, "画像が小さすぎる: {}", full.len());
 
-        // 領域 crop も PNG。crop は全ページより小さいはず
         let crop = render_region(&fixture, 1, Some(Region::title_block()), 150).expect("crop 描画");
         assert!(crop.starts_with(&PNG_MAGIC), "PNG シグネチャ (crop)");
         assert!(crop.len() > 100, "crop が空に近い: {}", crop.len());
@@ -463,7 +396,6 @@ mod tests {
 
     #[test]
     fn crop_px_clamps_out_of_range() {
-        // 範囲外は [0,1] に clamp、x1<x0 でも破綻しない
         let r = Region {
             x0: -0.5,
             y0: 0.5,
@@ -471,10 +403,9 @@ mod tests {
             y1: 0.2,
         };
         let (x, y, w, h) = crop_px(r, 100.0, 100.0, 72);
-        assert_eq!(x, 0); // -0.5 → 0
-        assert_eq!(x + w, 100); // x1=2.0 → 1.0
-        assert_eq!(y, 50); // 0.5
-        // y1=0.2 < y0=0.5 → max(y0) で 0 高さを避ける
+        assert_eq!(x, 0);
+        assert_eq!(x + w, 100);
+        assert_eq!(y, 50);
         assert!(h >= 1);
     }
 }

@@ -1,4 +1,3 @@
-//! 平面図の参照解決と描画範囲。表示リストの導出だけが使う内部計算。
 use crate::{
     check::points,
     geom::Pt,
@@ -6,7 +5,6 @@ use crate::{
     render_types::RenderError,
 };
 
-/// 通り芯バブルと寸法線の余白 (mm)。
 pub(crate) const MARGIN: f64 = 2600.0;
 
 #[derive(Clone, Copy)]
@@ -23,7 +21,6 @@ impl Frame {
     pub fn p(&self, pt: Pt) -> (f64, f64) {
         (pt.x - self.min_x + MARGIN, self.max_y - pt.y + MARGIN)
     }
-    // バブル・寸法用の余白内で終わる破線。描画側は丸め前の値をバブルにも使う。
     pub fn grid_x_line(&self, x: f64) -> [[f64; 2]; 2] {
         let (sx, _) = self.p(Pt::new(x, 0.0));
         [[sx, MARGIN - 1300.0], [sx, self.height - MARGIN + 700.0]]
@@ -113,7 +110,6 @@ pub(crate) fn resolve_floor<'a>(
         .ok_or_else(|| RenderError::NoSuchFloor(floor_name.to_string()))?;
     let pts = points(plan, floor);
 
-    // --- 解決 (未解決の要素は描かない。違反は check が返す) ---
     let walls: Vec<ResolvedWall<'_>> = floor
         .walls
         .iter()
@@ -149,7 +145,6 @@ pub(crate) fn resolve_floor<'a>(
             width: w.width.0,
         });
     }
-    // (名前, 輪, 床面積の内訳に入るか)
     let rooms: Vec<ResolvedRoom<'_>> = floor
         .rooms
         .iter()
@@ -193,7 +188,6 @@ pub(crate) fn resolve_floor<'a>(
     gx.sort_by(|a, b| a.1.total_cmp(&b.1));
     gy.sort_by(|a, b| a.1.total_cmp(&b.1));
 
-    // --- 下図と候補線 ---
     let sketch: Vec<(Pt, Pt, Option<f64>)> = floor
         .sketches
         .iter()
@@ -206,7 +200,6 @@ pub(crate) fn resolve_floor<'a>(
             )
         })
         .collect();
-    // --- 範囲 ---
     let mut xs: Vec<f64> = gx.iter().map(|g| g.1).collect();
     let mut ys: Vec<f64> = gy.iter().map(|g| g.1).collect();
     for w in &walls {
@@ -222,7 +215,6 @@ pub(crate) fn resolve_floor<'a>(
         xs.extend([a.x, b.x]);
         ys.extend([a.y, b.y]);
     }
-    // 下図しか無ければ頁の全体を範囲にする (Agent が頁を見て region を決められるように)
     if xs.is_empty()
         && let Some((left, bottom, w, h)) = page_rect
     {
@@ -237,7 +229,6 @@ pub(crate) fn resolve_floor<'a>(
         ys.iter().copied().fold(f64::INFINITY, f64::min),
         ys.iter().copied().fold(f64::NEG_INFINITY, f64::max),
     );
-    // 通り芯は片軸だけでも定義できる。空の軸だけ既定範囲で補う。
     let (min_x, max_x) = if xs.is_empty() {
         (0.0, 1000.0)
     } else {
@@ -275,7 +266,6 @@ pub(crate) fn dir(a: Pt, b: Pt) -> (Pt, Pt) {
     (u, Pt::new(-u.y, u.x))
 }
 
-/// 芯の両側を half_width だけ広げた帯。壁と sketch で共有。
 pub(crate) fn strip(a: Pt, b: Pt, half_width: f64) -> [Pt; 4] {
     strip_with_normal(a, b, dir(a, b).1, half_width)
 }
@@ -289,7 +279,6 @@ fn strip_with_normal(a: Pt, b: Pt, normal: Pt, h: f64) -> [Pt; 4] {
     ]
 }
 
-/// 扉の `kind` が引き戸か ("sliding" / "pocket" / "引き戸" / "引違い" 等)。None や開き戸は false
 fn is_sliding(kind: Option<&str>) -> bool {
     kind.map(|k| {
         let k = k.trim().to_ascii_lowercase();

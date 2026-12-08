@@ -1,12 +1,3 @@
-//! `gfp-law --mcp-stdio` — 日本法令コーパス（`houritsu`）の PageIndex 階層ツリー探索 stdio MCP。
-//!
-//! 5 つの tool:
-//! - `law_browse`: 分野（`category`）や題名・略称（`"建基法"`, `"施行令"`, `"建設業法"` 等）から法令カタログを検索
-//! - `law_structure`: 指定した `law_id` の PageIndex 階層ツリー（章・節・条の見出しと `node_id`、行範囲）を取得
-//! - `law_content`: 指定した `law_id` と `node_ids` または `articles`（`"第2条"`, `"21"` 等）の正確な条文本文・`revision_id`・未施行改正（`upcoming`）差分を取得
-//! - `law_search`: 条番号が分からないときにキーワードで条文を高速検索し、該当する `node_id` と抜粋スニペットを取得
-//! - `law_sync`: ローカルの `houritsu` コーパス（`main` & `upcoming`）の同期状態を確認、または GitHub から取得・更新
-
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -25,7 +16,6 @@ use crate::corpus::LawCorpus;
 use crate::frontmatter::parse_frontmatter;
 use crate::tree::{build_tree, extract_nodes, filter_tree};
 
-/// tool の返答（JSON 文字列 1 本）。
 #[derive(Debug, serde::Serialize)]
 #[serde(untagged)]
 pub enum ToolReply {
@@ -309,7 +299,6 @@ mod tests {
         let (read_half, mut write_half) = tokio::io::split(client_io);
         let mut lines = BufReader::new(read_half).lines();
 
-        // agy が initialize 前に送る server/discover probe に対し、EOF クラッシュせず JSON-RPC 応答を返すこと
         write_half
             .write_all(
                 b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"server/discover\",\"params\":{}}\n",

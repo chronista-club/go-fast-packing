@@ -1,13 +1,3 @@
-//! 誤差計測・精度評価
-//!
-//! PDF内に記載されたテキスト (例: "1,779.88㎡") を ground truth とし、
-//! パイプラインの出力値と比較する仕組み。
-//!
-//! 目的:
-//! - リグレッション検知（変更で精度が落ちていないか）
-//! - 改善効果の定量評価
-//! - 複数サンプル間の横並び比較
-
 use std::path::Path;
 
 use regex::Regex;
@@ -16,26 +6,17 @@ use serde::Serialize;
 use crate::error::Result;
 use crate::extract::ExtractedText;
 
-/// 期待値セット（PDF内のテキスト表記や手動入力から得られた正解値）
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Expected {
-    /// 建築面積 (sqm)
     pub building_area_sqm: Option<f64>,
-    /// 延べ面積 (sqm)
     pub total_floor_area_sqm: Option<f64>,
-    /// 床面積（単一階） (sqm)
     pub floor_area_sqm: Option<f64>,
-    /// 壁本数の最小値（検出が少なすぎないかだけチェック）
     pub wall_count_min: Option<usize>,
-    /// 室数の最小値
     pub space_count_min: Option<usize>,
-    /// 敷地面積 (sqm) — 敷地図から抽出される値
     pub site_area_sqm: Option<f64>,
-    /// 坪単価 (円/坪) — 積算計算に使用
     pub unit_cost_jpy_per_tsubo: Option<f64>,
 }
 
-/// 単一サンプルの精度レポート
 #[derive(Debug, Clone, Serialize)]
 pub struct AccuracyReport {
     pub sample_id: String,
@@ -46,30 +27,22 @@ pub struct AccuracyReport {
     pub floor_area: Metric<f64>,
     pub wall_count: Metric<usize>,
     pub space_count: Metric<usize>,
-    /// 敷地面積 (敷地図 PDF から抽出、OptMetric として扱う)
     #[serde(default)]
     pub site_area: Option<Metric<f64>>,
-    /// 建築面積 (敷地図ラベルから推論)
     #[serde(default)]
     pub building_area_from_site_plan: Option<Metric<f64>>,
-    /// 建物高さ (立面図から抽出、最大候補)
     #[serde(default)]
     pub max_height_mm: Option<f64>,
-    /// 積算結果 (床面積 × 坪単価)
     #[serde(default)]
     pub estimate: Option<crate::estimate::EstimateResult>,
-    /// 幾何正規化の統計 (PDF 実測 vs 理想化数理モデルのギャップ)
     #[serde(default)]
     pub normalization: Option<crate::normalize::NormalizationStats>,
-    /// 所属コンプライアンス層 (layer名 -> 規則IDリスト)
     #[serde(default)]
     pub compliance_layers: std::collections::BTreeMap<String, Vec<String>>,
-    /// 規則別チェック結果
     #[serde(default)]
     pub compliance_checks: Vec<crate::compliance::ComplianceCheck>,
 }
 
-/// 期待値と実測値のペア + 誤差
 #[derive(Debug, Clone, Serialize)]
 pub struct Metric<T> {
     pub expected: Option<T>,
@@ -77,7 +50,6 @@ pub struct Metric<T> {
 }
 
 impl Metric<f64> {
-    /// 誤差 (%) — expected が None なら None
     pub fn error_percent(&self) -> Option<f64> {
         let e = self.expected?;
         if e.abs() < 1e-9 {
@@ -86,11 +58,10 @@ impl Metric<f64> {
         Some(((self.actual - e) / e * 100.0).abs())
     }
 
-    /// 許容範囲内か
     pub fn within(&self, tolerance_percent: f64) -> bool {
         match self.error_percent() {
             Some(err) => err <= tolerance_percent,
-            None => true, // 期待値なしは常にOK
+            None => true,
         }
     }
 }
@@ -105,7 +76,6 @@ impl Metric<usize> {
 }
 
 impl AccuracyReport {
-    /// Markdown 形式の1行レポート
     pub fn markdown_row(&self) -> String {
         fn fmt_f(m: &Metric<f64>) -> String {
             match m.expected {
@@ -154,7 +124,6 @@ impl AccuracyReport {
         )
     }
 
-    /// 所属層の短縮表示 (例: "national:2, regional:1")
     pub fn layer_summary(&self) -> String {
         if self.compliance_layers.is_empty() {
             return "-".into();
@@ -167,14 +136,12 @@ impl AccuracyReport {
     }
 }
 
-/// Markdown テーブルヘッダ
 pub fn markdown_header() -> &'static str {
     "\
 | PDF | 建築面積 (Hull) | 建築面積 (敷地図) | 床面積 | 敷地面積 | 建物高さmm (立面図) | 壁数 | 室数 |\n\
 |-----|-----------------|---------------------|--------|----------|----------------------|------|------|"
 }
 
-/// 複数サンプルの集約レポート
 #[derive(Debug, Clone, Serialize)]
 pub struct AccuracySummary {
     pub generated_at: String,
@@ -198,7 +165,6 @@ pub struct LayerCoverage {
     pub unique_rules: Vec<String>,
 }
 
-/// (pass, fail, not_applicable, unknown) の数
 fn count_statuses(checks: &[crate::compliance::ComplianceCheck]) -> (usize, usize, usize, usize) {
     use crate::compliance::CheckStatus;
     let mut p = 0;
@@ -252,7 +218,6 @@ impl AccuracySummary {
         }
     }
 
-    /// 共有用 Markdown レポート
     pub fn to_markdown(&self) -> String {
         let mut out = String::new();
         out.push_str("# gfp-cad PDF 解析精度レポート\n\n");
@@ -285,7 +250,6 @@ impl AccuracySummary {
         }
         out.push('\n');
 
-        // コンプライアンス層のカバレッジ
         let layer_coverage = self.layer_coverage();
         if !layer_coverage.is_empty() {
             out.push_str("## コンプライアンス層カバレッジ\n\n");
@@ -303,7 +267,6 @@ impl AccuracySummary {
             out.push('\n');
         }
 
-        // サンプル別所属層
         out.push_str("## サンプル別所属層\n\n");
         out.push_str("| サンプル | 所属層 |\n");
         out.push_str("|-----|-----|\n");
@@ -317,7 +280,6 @@ impl AccuracySummary {
         }
         out.push('\n');
 
-        // サンプル別 規則適合チェック
         let has_checks = self.samples.iter().any(|s| !s.compliance_checks.is_empty());
         if has_checks {
             out.push_str("## サンプル別 規則適合チェック\n\n");
@@ -347,7 +309,6 @@ impl AccuracySummary {
             out.push('\n');
         }
 
-        // 層別適合ヒートマップ
         if has_checks {
             let matrix = self.layer_status_matrix();
             if !matrix.is_empty() {
@@ -381,7 +342,6 @@ impl AccuracySummary {
         out
     }
 
-    /// 層別にステータスを集計: layer -> (Pass, Fail, N/A, Unknown)
     pub fn layer_status_matrix(
         &self,
     ) -> std::collections::BTreeMap<String, (usize, usize, usize, usize)> {
@@ -402,7 +362,6 @@ impl AccuracySummary {
         map
     }
 
-    /// コンプライアンス層ごとのサンプル数と規則カバレッジ
     pub fn layer_coverage(&self) -> std::collections::BTreeMap<String, LayerCoverage> {
         let mut map: std::collections::BTreeMap<String, LayerCoverage> =
             std::collections::BTreeMap::new();
@@ -421,18 +380,15 @@ impl AccuracySummary {
         map
     }
 
-    /// JSON 形式で保存
     pub fn to_json(&self) -> serde_json::Result<String> {
         serde_json::to_string_pretty(self)
     }
 }
 
-/// PDF を解析し、精度レポートを生成
 pub fn measure_accuracy(pdf_path: &Path, expected: &Expected) -> Result<AccuracyReport> {
     measure_accuracy_with_hint(pdf_path, expected, None)
 }
 
-/// target_building_area_sqm ヒント付きで解析
 pub fn measure_accuracy_with_hint(
     pdf_path: &Path,
     expected: &Expected,
@@ -441,7 +397,6 @@ pub fn measure_accuracy_with_hint(
     measure_accuracy_with_options(pdf_path, 0, expected, target_building_area_sqm)
 }
 
-/// ページ + target ヒント付きで解析
 pub fn measure_accuracy_with_options(
     pdf_path: &Path,
     page_index: usize,
@@ -508,7 +463,6 @@ pub fn measure_accuracy_with_options(
     })
 }
 
-/// Manifest の Sample 定義に基づいて精度レポートを生成
 pub fn measure_accuracy_for_sample(
     fixtures_root: &Path,
     sample: &crate::manifest::Sample,
@@ -516,19 +470,16 @@ pub fn measure_accuracy_for_sample(
     measure_accuracy_for_sample_with_rules(fixtures_root, sample, &[])
 }
 
-/// 規則セットを渡して適合チェック込みで評価する版
 pub fn measure_accuracy_for_sample_with_rules(
     fixtures_root: &Path,
     sample: &crate::manifest::Sample,
     rules: &[crate::compliance::RuleFile],
 ) -> Result<AccuracyReport> {
-    // Step 1: 敷地図・測量図 PDF を先に解析 (pdf_oxide の内部状態が
-    // 他 PDF 解析後に汚染されるため。先に実行することで clean state を保証)
+    // 他 PDF 解析後に pdf_oxide の内部状態が汚染される既知問題を避けるため敷地図・測量図を先に解析する。
     let (site_area_metric, building_area_from_site): (Option<Metric<f64>>, Option<Metric<f64>>) = {
         let mut site_m: Option<Metric<f64>> = None;
         let mut bldg_m: Option<Metric<f64>> = None;
 
-        // site_plan を試し、取れなければ survey をフォールバックとして試す
         let sources: Vec<(std::path::PathBuf, &str)> = ["site_plan", "survey"]
             .iter()
             .filter_map(|kind| {
@@ -576,7 +527,6 @@ pub fn measure_accuracy_for_sample_with_rules(
         (site_m, bldg_m)
     };
 
-    // Step 2: 平面図を解析 (敷地図由来の建物面積があれば、target ヒントとして渡す)
     let pdf_path = sample.pdf_path(fixtures_root);
     let expected = Expected::from(&sample.expected);
     let target_hint = building_area_from_site
@@ -585,7 +535,6 @@ pub fn measure_accuracy_for_sample_with_rules(
         .or(sample.expected.building_area_sqm)
         .or(sample.expected.floor_area_sqm);
 
-    // メインページで解析 (後方互換のため page_index を使用)
     let main_page = if sample.pages.is_empty() {
         sample.page_index
     } else {
@@ -598,7 +547,6 @@ pub fn measure_accuracy_for_sample_with_rules(
     report.site_area = site_area_metric;
     report.building_area_from_site_plan = building_area_from_site;
 
-    // 複数階対応: sample.pages に 2 階以上指定があれば、追加フロアを集計して延床更新
     if sample.pages.len() >= 2 {
         let mut total_floor_area = report.floor_area.actual;
         let mut extra_walls = 0usize;
@@ -618,13 +566,11 @@ pub fn measure_accuracy_for_sample_with_rules(
                 extra_spaces += f.spaces.len();
             }
         }
-        // floor_area は「全階合計の延床」として上書き (1F単独の値ではなくなる)
         report.floor_area.actual = total_floor_area;
         report.wall_count.actual += extra_walls;
         report.space_count.actual += extra_spaces;
     }
 
-    // 立面図から建物高さを抽出
     if let Some(elev_pdf) = sample.secondary_pdf_path(fixtures_root, "elevation")
         && elev_pdf.exists()
         && let Ok(elev) = crate::parse_elevation(&elev_pdf, 0)
@@ -632,8 +578,6 @@ pub fn measure_accuracy_for_sample_with_rules(
         report.max_height_mm = elev.max_height_mm;
     }
 
-    // 積算計算 (床面積 × 坪単価)
-    // 床面積優先順位: expected.floor_area_sqm → 敷地図推論 building_area → 平面図 floor_area
     let floor_area_for_estimate = sample
         .expected
         .floor_area_sqm
@@ -661,7 +605,6 @@ pub fn measure_accuracy_for_sample_with_rules(
         ));
     }
 
-    // 所属コンプライアンス層をレポートに添付
     let cl = &sample.compliance_layers;
     let pairs: Vec<(&str, &[String])> = vec![
         ("national", &cl.national[..]),
@@ -678,11 +621,8 @@ pub fn measure_accuracy_for_sample_with_rules(
         }
     }
 
-    // 実規則の評価: rules をもう一度読み直すか、PDF を再解析せずに Project を取得
     if !rules.is_empty() {
-        // PDF を再解析 (measure_accuracy 内で既に解析済みだが、project を返していないため)
         let project = crate::parse_pdf(&pdf_path)?;
-        // 所属層に属するルールセットのみを適用
         let targeted: Vec<&crate::compliance::RuleFile> = rules
             .iter()
             .filter(|rs| {
@@ -709,13 +649,7 @@ pub fn measure_accuracy_for_sample_with_rules(
     Ok(report)
 }
 
-/// PDF内のテキストから建築面積を自動抽出する
-///
-/// "1,779.88㎡", "74.53 m2", "74.53m²" のようなパターンを拾う。
-/// 複数ヒットした場合は最大値を建築面積とみなす（敷地面積との区別は次課題）。
 pub fn infer_expected_from_texts(texts: &[ExtractedText]) -> Expected {
-    // 数値 + 面積単位のパターン
-    // 日本語: ㎡ m² M²
     let re = Regex::new(r"([\d,]+\.?\d*)\s*(?:㎡|m²|M²|m2|M2|ｍ2|ｍ2)").unwrap();
 
     let mut candidates: Vec<f64> = Vec::new();
@@ -766,7 +700,7 @@ mod tests {
             actual: 100.0,
         };
         assert!(m.error_percent().is_none());
-        assert!(m.within(0.0)); // expected が None なら常にpass
+        assert!(m.within(0.0));
     }
 
     #[test]
@@ -836,7 +770,6 @@ mod tests {
             },
         ];
         let expected = infer_expected_from_texts(&texts);
-        // 最大値 1779.88 が建築面積候補
         assert!((expected.building_area_sqm.unwrap() - 1779.88).abs() < 1e-6);
     }
 

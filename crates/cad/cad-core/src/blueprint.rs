@@ -1,30 +1,6 @@
-//! GFP Format (.gfp) top-level group types
-//!
-//! `.gfp` ファイルは KDL superset として、単一テキストに複数 top-level group を
-//! 並べる構造 (docs/GFP-BLUEPRINT.md §9 参照):
-//!
-//! ```text
-//! project  { ... }   // 既存 GfpProject (project.rs)
-//! assets   { ... }   // BpAssets — 派生物 pointer
-//! legal    { ... }   // BpLegal — 法規参照
-//! history  { ... }   // BpHistory — revision chain
-//! metadata { ... }   // BpMetadata — file-level info
-//! ```
-//!
-//! 各型は `#[derive(KdlDeserialize, KdlSerialize)]` で個別に KDL 往復可能。
-//! ドキュメント全体 (複数 top-level) の parse は将来 `GfpBlueprint::parse()` で提供予定。
-
 use club_kdl::{KdlDeserialize, KdlSerialize};
 use serde::{Deserialize, Serialize};
 
-// ────────────────────────────────────────────────────────────
-// assets — 派生物 pointer 集合
-// ────────────────────────────────────────────────────────────
-
-/// GFP Format top-level group: `assets { ... }`
-///
-/// Building の派生ファイル (.glb / .usdz / .ifc / .dxf / .pdf 等) への pointer。
-/// GFP Blueprint 本体は text で完結するが、3D メッシュや PDF は外部ファイル参照。
 #[derive(Debug, Clone, Default, Serialize, Deserialize, KdlDeserialize, KdlSerialize)]
 #[kdl(name = "assets")]
 pub struct BpAssets {
@@ -38,11 +14,9 @@ pub struct BpAssets {
     pub material_libraries: Vec<BpMaterialLibrary>,
 }
 
-/// `model-ref format="glb" path="..." sha256="..."` — 3D メッシュ派生
 #[derive(Debug, Clone, Serialize, Deserialize, KdlDeserialize, KdlSerialize)]
 #[kdl(name = "model-ref")]
 pub struct BpModelRef {
-    /// "glb" | "gltf" | "usdz" | "usd" | "ifc"
     #[kdl(property)]
     pub format: String,
     #[kdl(property)]
@@ -51,11 +25,9 @@ pub struct BpModelRef {
     pub sha256: Option<String>,
 }
 
-/// `drawing-ref format="pdf" path="..." page-index=22` — 意匠図 PDF / DXF 参照
 #[derive(Debug, Clone, Serialize, Deserialize, KdlDeserialize, KdlSerialize)]
 #[kdl(name = "drawing-ref")]
 pub struct BpDrawingRef {
-    /// "pdf" | "dxf" | "dwg"
     #[kdl(property)]
     pub format: String,
     #[kdl(property)]
@@ -66,35 +38,24 @@ pub struct BpDrawingRef {
     pub sha256: Option<String>,
 }
 
-/// `simplified-ref format="json" path="..."` — LLM が扱いやすい簡易形式
 #[derive(Debug, Clone, Serialize, Deserialize, KdlDeserialize, KdlSerialize)]
 #[kdl(name = "simplified-ref")]
 pub struct BpSimplifiedRef {
-    /// "json" | "yaml"
     #[kdl(property)]
     pub format: String,
     #[kdl(property)]
     pub path: String,
 }
 
-/// `material-library format="usd" ref="..."` — 共通 material library 参照 (USD layer)
 #[derive(Debug, Clone, Serialize, Deserialize, KdlDeserialize, KdlSerialize)]
 #[kdl(name = "material-library")]
 pub struct BpMaterialLibrary {
-    /// "usd" | "json"
     #[kdl(property)]
     pub format: String,
     #[kdl(property(rename = "ref"))]
     pub reference: String,
 }
 
-// ────────────────────────────────────────────────────────────
-// legal — 法規参照
-// ────────────────────────────────────────────────────────────
-
-/// GFP Format top-level group: `legal { ... }`
-///
-/// Axis C (制縁) の in-file 表現。建基法・都市計画法・消防法 等の article を列挙。
 #[derive(Debug, Clone, Default, Serialize, Deserialize, KdlDeserialize, KdlSerialize)]
 #[kdl(name = "legal")]
 pub struct BpLegal {
@@ -102,7 +63,6 @@ pub struct BpLegal {
     pub articles: Vec<BpLegalArticle>,
 }
 
-/// `article law="建築基準法" number="第53条" title="建蔽率制限" compliance="pass"`
 #[derive(Debug, Clone, Serialize, Deserialize, KdlDeserialize, KdlSerialize)]
 #[kdl(name = "article")]
 pub struct BpLegalArticle {
@@ -112,18 +72,10 @@ pub struct BpLegalArticle {
     pub number: String,
     #[kdl(property)]
     pub title: Option<String>,
-    /// "pass" | "fail" | "review-required" | "not-applicable"
     #[kdl(property)]
     pub compliance: Option<String>,
 }
 
-// ────────────────────────────────────────────────────────────
-// history — revision chain (Axis B 承認の物理形)
-// ────────────────────────────────────────────────────────────
-
-/// GFP Format top-level group: `history { ... }`
-///
-/// AI 生成・人間承認の履歴を時系列で格納。Axis B (責任 chain) の具現化。
 #[derive(Debug, Clone, Default, Serialize, Deserialize, KdlDeserialize, KdlSerialize)]
 #[kdl(name = "history")]
 pub struct BpHistory {
@@ -131,16 +83,13 @@ pub struct BpHistory {
     pub revisions: Vec<BpRevision>,
 }
 
-/// `revision id=1 at="2026-04-15T10:00:00Z" by="LLM 建築家" { change ... metric ... }`
 #[derive(Debug, Clone, Serialize, Deserialize, KdlDeserialize, KdlSerialize)]
 #[kdl(name = "revision")]
 pub struct BpRevision {
     #[kdl(property)]
     pub id: u32,
-    /// ISO 8601 timestamp
     #[kdl(property)]
     pub at: String,
-    /// 実施者 (LLM 建築家 / 森 (建築家) 等)
     #[kdl(property)]
     pub by: String,
     #[kdl(children(name = "change"))]
@@ -149,18 +98,15 @@ pub struct BpRevision {
     pub metrics: Vec<BpMetric>,
 }
 
-/// `change type="initial" summary="..."`
 #[derive(Debug, Clone, Serialize, Deserialize, KdlDeserialize, KdlSerialize)]
 #[kdl(name = "change")]
 pub struct BpChange {
-    /// "initial" | "review" | "approved" | "rejected" | "revision-requested"
     #[kdl(property(rename = "type"))]
     pub change_type: String,
     #[kdl(property)]
     pub summary: Option<String>,
 }
 
-/// `metric name="建築面積" value-m2=2165.2 diff-pct=+0.06`
 #[derive(Debug, Clone, Serialize, Deserialize, KdlDeserialize, KdlSerialize)]
 #[kdl(name = "metric")]
 pub struct BpMetric {
@@ -172,25 +118,17 @@ pub struct BpMetric {
     pub diff_pct: Option<f64>,
 }
 
-// ────────────────────────────────────────────────────────────
-// metadata — file-level info
-// ────────────────────────────────────────────────────────────
-
-/// GFP Format top-level group: `metadata { ... }`
 #[derive(Debug, Clone, Default, Serialize, Deserialize, KdlDeserialize, KdlSerialize)]
 #[kdl(name = "metadata")]
 pub struct BpMetadata {
     #[kdl(child, unwrap_arg)]
     pub name: Option<String>,
-    /// URL-safe 短縮子 (例: "residence14")
     #[kdl(child, unwrap_arg)]
     pub slug: Option<String>,
     #[kdl(child(name = "blueprint-version"), unwrap_arg)]
     pub blueprint_version: Option<String>,
-    /// "KDL" (現在の唯一の実装)
     #[kdl(child(name = "gfp-format"), unwrap_arg)]
     pub gfp_format: Option<String>,
-    /// schema 版番号 (偶数=公式 / 奇数=実験)
     #[kdl(child(name = "gfp-format-version"), unwrap_arg)]
     pub gfp_format_version: Option<u32>,
     #[kdl(child(name = "created-at"), unwrap_arg)]
@@ -198,10 +136,6 @@ pub struct BpMetadata {
     #[kdl(child(name = "updated-at"), unwrap_arg)]
     pub updated_at: Option<String>,
 }
-
-// ────────────────────────────────────────────────────────────
-// tests — round-trip (KDL ↔ Rust)
-// ────────────────────────────────────────────────────────────
 
 #[cfg(test)]
 mod tests {

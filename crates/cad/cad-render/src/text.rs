@@ -1,7 +1,3 @@
-//! 文字。フォントを読み、輪郭を三角形に割り、文字列を 1 文字ずつの置き場所に直す。
-//!
-//! 文字は図形として描く（docs/design/41）。拡大しても回転しても形が崩れない。
-
 use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::Arc;
@@ -15,7 +11,6 @@ use ttf_parser::{Face, GlyphId, OutlineBuilder};
 
 use crate::scene::{Rgba, TextRun};
 
-/// 和文を含むゴシック体を、この順に探す。見つからなければ OS の sans-serif を使う。
 const FAMILIES: [&str; 7] = [
     "Hiragino Sans",
     "Hiragino Kaku Gothic ProN",
@@ -26,19 +21,16 @@ const FAMILIES: [&str; 7] = [
     "Noto Sans JP",
 ];
 
-/// 輪郭を三角形に割るときに許す誤差 (em)。文字の高さ 144 px で 0.3 px に当たる。
 const TOLERANCE: f32 = 0.002;
 
 #[derive(Clone)]
 pub struct Font {
     data: Arc<Vec<u8>>,
     index: u32,
-    /// 見つけたフォントの名前（記録と検査用）。
     pub family: String,
 }
 
 impl Font {
-    /// OS のフォントから探す。OS のフォントの一覧を読むので、数十〜数百 ms かかる。
     pub fn system() -> Option<Self> {
         let mut db = fontdb::Database::new();
         db.load_system_fonts();
@@ -77,7 +69,6 @@ impl Font {
     }
 
     fn face(&self) -> Face<'_> {
-        // from_data で解釈できることを確かめてある。
         Face::parse(&self.data, self.index).expect("フォントは読み込み時に検査済み")
     }
 }
@@ -103,7 +94,6 @@ pub struct GlyphMeshes {
 }
 
 impl GlyphMeshes {
-    /// 文字の通し番号。初めての文字なら、輪郭を三角形に割って足す。
     fn glyph(&mut self, face: &Face<'_>, c: char) -> u32 {
         if let Some(i) = self.by_char.get(&c) {
             return *i;
@@ -143,15 +133,10 @@ impl GlyphMeshes {
         index
     }
 
-    /// 通し番号の文字の、index の範囲。
     pub fn range(&self, glyph: u32) -> Range<u32> {
         self.ranges[glyph as usize].clone()
     }
 
-    /// 文字列を 1 文字ずつの置き場所に直す。戻り値は (文字の通し番号, 置き場所)。
-    ///
-    /// 並べ方は送り幅だけを使う（カーニングと合字は扱わない）。基準点はベースラインの左端、
-    /// 中央ぞろえなら幅の中央。回転は基準点のまわり。
     pub fn layout(&mut self, font: &Font, run: &TextRun) -> Vec<(u32, GlyphInstance)> {
         let face = font.face();
         let glyphs: Vec<u32> = run.text.chars().map(|c| self.glyph(&face, c)).collect();
@@ -175,7 +160,6 @@ impl GlyphMeshes {
     }
 }
 
-/// ttf-parser の輪郭を lyon の path に流す。
 struct Sink {
     builder: lyon_tessellation::path::path::Builder,
     scale: f32,

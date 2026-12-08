@@ -1,33 +1,20 @@
-//! 立面図 PDF からの高さ情報抽出
-//!
-//! 立面図 PDF の特徴:
-//! - 数字が **縦書き**で 1 文字ずつ分解されている (例: "4900" が "0","0","9","4" に分割)
-//! - 同じ X 座標 (±2pt) のテキストを Y 座標降順でソートし結合する必要がある
-//! - 横書きの寸法テキスト (例: "17000", "8500") はそのまま利用可能
-
 use std::path::Path;
 
 use crate::error::Result;
 use crate::extract::{ExtractedText, extract_paths};
 
-/// 立面図から抽出された情報
 #[derive(Debug, Clone, Default)]
 pub struct ElevationExtract {
-    /// 最大高さ候補 (mm) — 縦書き結合後の数値群の最大値
     pub max_height_mm: Option<f64>,
-    /// 抽出された全高さ候補 (mm)
     pub height_candidates: Vec<f64>,
-    /// "GL" マーカーの出現数 (立面図の数を推定)
     pub gl_marker_count: usize,
 }
 
-/// 立面図 PDF を解析
 pub fn parse_elevation(pdf_path: &Path, page_index: usize) -> Result<ElevationExtract> {
     let paths = extract_paths(pdf_path, page_index)?;
     Ok(extract_heights(&paths.texts))
 }
 
-/// テキスト群から高さ候補を抽出
 pub fn extract_heights(texts: &[ExtractedText]) -> ElevationExtract {
     let mut gl_count = 0;
     let mut candidates: Vec<f64> = Vec::new();
@@ -36,7 +23,6 @@ pub fn extract_heights(texts: &[ExtractedText]) -> ElevationExtract {
         if t.content.contains("GL") {
             gl_count += 1;
         }
-        // 横書きの数字テキスト (3 桁以上、mm 単位想定)
         if let Some(v) = parse_height_text(&t.content)
             && (1000.0..=30_000.0).contains(&v)
         {
@@ -44,10 +30,8 @@ pub fn extract_heights(texts: &[ExtractedText]) -> ElevationExtract {
         }
     }
 
-    // 縦書き数字の結合: 同じ X 座標のグループ
     candidates.extend(collect_vertical_numbers(texts));
 
-    // ソート & 重複除去 (近い値をまとめる)
     candidates.sort_by(|a, b| a.partial_cmp(b).unwrap());
     candidates.dedup_by(|a, b| (*a - *b).abs() < 10.0);
 
@@ -65,10 +49,8 @@ pub fn extract_heights(texts: &[ExtractedText]) -> ElevationExtract {
     }
 }
 
-/// 横書きテキストから高さ値を抽出 (カンマ除去、数字のみ)
 fn parse_height_text(s: &str) -> Option<f64> {
     let s = s.trim();
-    // 「17,000」のようなカンマ区切り数字のみ
     let digits: String = s
         .chars()
         .filter(|c| c.is_ascii_digit() || *c == '.' || *c == ',')
@@ -77,9 +59,7 @@ fn parse_height_text(s: &str) -> Option<f64> {
     if digits.is_empty() || digits.len() < 3 {
         return None;
     }
-    // "4000" のような 3-5桁数字
     let v: f64 = digits.parse().ok()?;
-    // テキスト全体が数字以外を含む場合 (例: "8500SDF") は除外
     let non_digit = s
         .chars()
         .filter(|c| !c.is_ascii_digit() && *c != ',' && *c != '.' && !c.is_whitespace())
@@ -90,12 +70,7 @@ fn parse_height_text(s: &str) -> Option<f64> {
     Some(v)
 }
 
-/// 縦書き数字を結合する
-///
-/// 同じ X 座標 (±2pt) に 1 文字ずつ並んだテキストを Y 座標降順 (上→下) でソートし、
-/// 「上桁→下桁」の順で結合する (PDF座標では Y 大きい方が上)。
 fn collect_vertical_numbers(texts: &[ExtractedText]) -> Vec<f64> {
-    // X 座標でグループ化 (2pt 以内)
     let mut single_digits: Vec<&ExtractedText> = texts
         .iter()
         .filter(|t| t.content.trim().len() == 1)
@@ -119,9 +94,7 @@ fn collect_vertical_numbers(texts: &[ExtractedText]) -> Vec<f64> {
             i += 1;
         }
         if group.len() >= 3 {
-            // Y 座標降順 (上から下)
             group.sort_by(|a, b| b.origin.y.partial_cmp(&a.origin.y).unwrap());
-            // 連続性チェック: 隣接Y差が一定範囲 (3〜8pt)
             let mut is_vertical_sequence = true;
             for w in group.windows(2) {
                 let dy = w[0].origin.y - w[1].origin.y;
@@ -167,14 +140,13 @@ mod tests {
     fn parse_height_rejects_mixed() {
         assert_eq!(parse_height_text("8500abc"), None);
         assert_eq!(parse_height_text("abc"), None);
-        assert_eq!(parse_height_text("42"), None); // 2桁は短すぎ
+        assert_eq!(parse_height_text("42"), None);
     }
 
     #[test]
     fn collect_vertical_digits_forms_number() {
-        // "4900" を縦書きで PDF 座標 (Y降順 = 上→下) で並べる
         let texts = vec![
-            mk_text(100.0, 700.0, "4"), // 上 (千の位)
+            mk_text(100.0, 700.0, "4"),
             mk_text(100.0, 696.0, "9"),
             mk_text(100.0, 692.0, "0"),
             mk_text(100.0, 688.0, "0"),

@@ -1,19 +1,11 @@
-//! スケール推定
-//!
-//! PDF 内の寸法テキスト（例: "3,640", "1,820"）と、それに対応する線分から
-//! PDF 座標系 (pt) と実寸 (mm) の変換係数を推定する。
-
 use cad_core::Point2D;
 
 use crate::error::{PdfError, Result};
 use crate::extract::{ExtractedPaths, ExtractedText};
 
-/// スケール情報
 #[derive(Debug, Clone, Copy)]
 pub struct ScaleInfo {
-    /// mm / pt — PDF 座標系 1pt が実寸何 mm に相当するか
     pub mm_per_pt: f64,
-    /// 建物の左下原点 (PDF 座標、pt)
     pub origin_pt: Point2D,
 }
 
@@ -26,31 +18,24 @@ impl ScaleInfo {
         )
     }
 
-    /// pt の長さを mm に変換
     pub fn length_mm(&self, length_pt: f64) -> f64 {
         length_pt * self.mm_per_pt
     }
 }
 
-/// 寸法テキスト候補（数字のみの短いテキスト）
 #[derive(Debug, Clone)]
 struct DimensionText {
-    /// 寸法値 (mm)
     value_mm: f64,
-    /// PDF 座標
     position: Point2D,
 }
 
-/// テキストから寸法値らしきものを抽出
 fn parse_dimension_text(t: &ExtractedText) -> Option<DimensionText> {
-    // "3,640" や "1820" のような数字列
     let s: String = t.content.chars().filter(|c| c.is_ascii_digit()).collect();
     if s.is_empty() {
         return None;
     }
     let value = s.parse::<f64>().ok()?;
 
-    // 建築図面で現れる典型的な寸法範囲 (50mm〜100m)
     if !(50.0..=100_000.0).contains(&value) {
         return None;
     }
@@ -61,24 +46,12 @@ fn parse_dimension_text(t: &ExtractedText) -> Option<DimensionText> {
     })
 }
 
-/// スケールのサニティ範囲 (mm/pt)
-///
-/// - 下限 0.05: 超高精細印刷でも現実的ではない
-/// - 上限 500: 超広域図でも現実的ではない
 const SCALE_MIN: f64 = 0.05;
 const SCALE_MAX: f64 = 500.0;
 
-/// 建築図面の現実的スケール範囲 (mm/pt)
-/// 用途: フォールバックで極端な値を採用しないように使う
 const PLAUSIBLE_MIN: f64 = 0.1;
 const PLAUSIBLE_MAX: f64 = 100.0;
 
-/// スケール推定 (3段階戦略)
-///
-/// - Strategy A: 繰り返し寸法テキストの等間隔検出 (最も堅牢)
-/// - Strategy C: 既存の近傍線分アプローチ (フォールバック)
-///
-/// 最後に [`aggregate_ratios`] でヒストグラム最頻値を選択。
 pub fn detect_scale(paths: &ExtractedPaths) -> Result<ScaleInfo> {
     let dimensions: Vec<DimensionText> = paths
         .texts
@@ -90,17 +63,14 @@ pub fn detect_scale(paths: &ExtractedPaths) -> Result<ScaleInfo> {
         return Err(PdfError::ScaleDetection);
     }
 
-    // Strategy A
     let mut ratios: Vec<f64> = strategy_a_repeated_dimensions(&dimensions);
     tracing::debug!("Strategy A: {} 候補", ratios.len());
 
-    // Strategy C (A で候補が得られなかった場合のフォールバック)
     if ratios.is_empty() {
         ratios = strategy_c_nearby_lines(&dimensions, paths);
         tracing::debug!("Strategy C: {} 候補", ratios.len());
     }
 
-    // 最終フォールバック: 最大寸法値 ÷ 最長太線
     if ratios.is_empty()
         && let Some(max_dim) = dimensions
             .iter()
@@ -121,7 +91,6 @@ pub fn detect_scale(paths: &ExtractedPaths) -> Result<ScaleInfo> {
 
     tracing::info!("スケール推定: {:.4} mm/pt", mm_per_pt);
 
-    // 原点推定: 最も左下の太線端点
     let origin_pt = paths
         .lines
         .iter()
@@ -141,20 +110,14 @@ pub fn detect_scale(paths: &ExtractedPaths) -> Result<ScaleInfo> {
     })
 }
 
-/// Strategy A: 繰り返し寸法テキストの等間隔検出
-///
-/// 同一値のテキストが同じ行 (Y ±3pt) または列 (X ±3pt) に 3 個以上並ぶ場合、
-/// テキスト中心間の間隔中央値をその寸法値に対応する長さとして採用する。
 fn strategy_a_repeated_dimensions(dims: &[DimensionText]) -> Vec<f64> {
     use std::collections::HashMap;
 
     let eps_align = 3.0;
     let mut candidates: Vec<f64> = Vec::new();
 
-    // 値ごとにグループ化
     let mut by_value: HashMap<u64, Vec<&DimensionText>> = HashMap::new();
     for d in dims {
-        // f64 を ±1mm 精度の整数キーに
         let key = d.value_mm.round() as u64;
         by_value.entry(key).or_default().push(d);
     }
@@ -163,17 +126,13 @@ fn strategy_a_repeated_dimensions(dims: &[DimensionText]) -> Vec<f64> {
         if group.len() < 3 {
             continue;
         }
-        // 小さな寸法値（壁厚 85mm 等）は等間隔で並びやすくノイズになる。
-        // 建築のモジュール寸法 (910/1,820/3,640 mm 等) を使うため 500mm 以上に絞る。
         if group[0].value_mm < 500.0 {
             continue;
         }
 
-        // 水平整列 (同じ Y) で 3 個以上
         if let Some(ratio) = try_evenly_spaced(group, true, eps_align) {
             candidates.push(ratio);
         }
-        // 垂直整列 (同じ X) で 3 個以上
         if let Some(ratio) = try_evenly_spaced(group, false, eps_align) {
             candidates.push(ratio);
         }
@@ -182,7 +141,6 @@ fn strategy_a_repeated_dimensions(dims: &[DimensionText]) -> Vec<f64> {
     candidates
 }
 
-/// 同じ行/列に整列していて等間隔に近い並びがあれば、 mm/pt を返す
 fn try_evenly_spaced(group: &[&DimensionText], horizontal: bool, eps_align: f64) -> Option<f64> {
     // 水平整列: 同じ Y のもの / 垂直整列: 同じ X のもの
     // 「Y が近い」を eps_align 以内にグループ化 (最大グループを採用)
@@ -194,7 +152,6 @@ fn try_evenly_spaced(group: &[&DimensionText], horizontal: bool, eps_align: f64)
         .filter(|g| g.len() >= 3)
         .max_by_key(|g| g.len())?;
 
-    // 整列方向でソート
     let mut sorted: Vec<&DimensionText> = biggest;
     sorted.sort_by(|a, b| {
         let aa = if horizontal {
@@ -210,7 +167,6 @@ fn try_evenly_spaced(group: &[&DimensionText], horizontal: bool, eps_align: f64)
         aa.partial_cmp(&bb).unwrap()
     });
 
-    // 隣接間隔のメディアン
     let mut gaps: Vec<f64> = sorted
         .windows(2)
         .map(|w| {
@@ -234,7 +190,6 @@ fn try_evenly_spaced(group: &[&DimensionText], horizontal: bool, eps_align: f64)
     Some(value_mm / median_gap)
 }
 
-/// horizontal=true なら Y 座標、false なら X 座標で eps 以内にグループ化
 fn align_by<'a>(
     group: &[&'a DimensionText],
     horizontal: bool,
@@ -274,7 +229,6 @@ fn align_by<'a>(
     result
 }
 
-/// Strategy C: 近傍線分から推定 (旧実装)
 fn strategy_c_nearby_lines(dimensions: &[DimensionText], paths: &ExtractedPaths) -> Vec<f64> {
     let mut ratios = Vec::new();
     let eps_align = 3.0;
@@ -300,10 +254,6 @@ fn strategy_c_nearby_lines(dimensions: &[DimensionText], paths: &ExtractedPaths)
     ratios
 }
 
-/// 候補の比率リストから最適スケールを集約
-///
-/// - サニティチェック: `SCALE_MIN..SCALE_MAX` 以外を除外
-/// - ±5% バケットのヒストグラム最頻値を採用
 fn aggregate_ratios(ratios: Vec<f64>) -> Option<f64> {
     let valid: Vec<f64> = ratios
         .into_iter()
@@ -314,8 +264,6 @@ fn aggregate_ratios(ratios: Vec<f64>) -> Option<f64> {
         return None;
     }
 
-    // ±5% バケット: log スケールでビン分け
-    // 各値 v を bin = round(log(v) / log(1.05)) にマップ
     let log_step = (1.05_f64).ln();
     let mut buckets: std::collections::HashMap<i64, Vec<f64>> = std::collections::HashMap::new();
     for v in &valid {
@@ -323,18 +271,15 @@ fn aggregate_ratios(ratios: Vec<f64>) -> Option<f64> {
         buckets.entry(bin).or_default().push(*v);
     }
 
-    // 最多バケットを探す (タイなら値が小さい方を優先)
-    let (_, winners) = buckets.into_iter().max_by(|a, b| {
-        a.1.len().cmp(&b.1.len()).then_with(|| b.0.cmp(&a.0)) // 同数なら小さい方 (bin 値が小さい)
-    })?;
+    let (_, winners) = buckets
+        .into_iter()
+        .max_by(|a, b| a.1.len().cmp(&b.1.len()).then_with(|| b.0.cmp(&a.0)))?;
 
-    // バケット内のメディアンを最終値に
     let mut sorted = winners;
     sorted.sort_by(|a, b| a.partial_cmp(b).unwrap());
     Some(sorted[sorted.len() / 2])
 }
 
-/// 指定した寸法テキストの近くにある水平/垂直線の長さを推定
 fn estimate_nearby_line_length(
     text: &DimensionText,
     paths: &ExtractedPaths,
@@ -404,18 +349,16 @@ mod tests {
         assert!((mm.y - 1000.0).abs() < 1e-6);
     }
 
-    /// "1,820" が同じ Y に等間隔3回並んでいたら、その間隔から正確なスケールが出る
     #[test]
     fn test_strategy_a_repeated_dimensions() {
         let dims = vec![
             dim(1820.0, 100.0, 50.0),
-            dim(1820.0, 130.0, 50.0), // 30pt 間隔
+            dim(1820.0, 130.0, 50.0),
             dim(1820.0, 160.0, 50.0),
         ];
         let ratios = strategy_a_repeated_dimensions(&dims);
         assert!(!ratios.is_empty(), "3 個並ぶ繰り返し寸法で候補が得られる");
         let r = ratios[0];
-        // 1820 / 30 ≈ 60.67
         assert!(
             (r - 60.666_666).abs() < 0.1,
             "1820mm / 30pt = 60.67 mm/pt, got {}",
@@ -423,13 +366,11 @@ mod tests {
         );
     }
 
-    /// 同じ値が2回しか出現しない場合は候補にしない（偶然かもしれない）
     #[test]
     fn test_strategy_a_ignores_when_fewer_than_three() {
         let dims = vec![
             dim(1820.0, 100.0, 50.0),
             dim(1820.0, 130.0, 50.0),
-            // 3 個目は別の Y にある → グループから外れる
             dim(1820.0, 160.0, 200.0),
         ];
         let ratios = strategy_a_repeated_dimensions(&dims);
@@ -440,13 +381,10 @@ mod tests {
         );
     }
 
-    /// サニティチェック: 極端な mm/pt は棄却
     #[test]
     fn test_sanity_check_rejects_extreme_scale() {
-        // 0.001 mm/pt (小さすぎる), 1000.0 mm/pt (大きすぎる), 17.6 mm/pt (妥当)
         let ratios = vec![0.001, 17.6, 17.7, 1000.0];
         let result = aggregate_ratios(ratios).expect("some valid in range");
-        // 妥当な範囲のみが残り、そこから最頻値
         assert!(
             (result - 17.6).abs() < 1.0,
             "妥当な 17.6 近辺が選ばれるべき: got {}",
@@ -454,11 +392,8 @@ mod tests {
         );
     }
 
-    /// 同じスケールが多数決で採用される (メディアンだとアウトライアに引っ張られるケース)
     #[test]
     fn test_histogram_mode_over_median() {
-        // 10.0 が 3 回、100.0 が 1 回、150.0 が 1 回
-        // メディアンなら 100、モードなら 10
         let ratios = vec![10.0, 10.0, 10.0, 100.0, 150.0];
         let result = aggregate_ratios(ratios).expect("valid");
         assert!(

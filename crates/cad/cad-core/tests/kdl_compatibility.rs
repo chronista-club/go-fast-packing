@@ -1,6 +1,3 @@
-//! club-kdl 更新時の Blueprint 入出力契約。
-//! Creo: 設計記録
-
 use cad_core::{Building, GfpProject};
 
 #[test]

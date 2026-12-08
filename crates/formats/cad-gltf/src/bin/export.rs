@@ -1,8 +1,3 @@
-//! Building JSON を読んで .glb を書き出す CLI
-//!
-//! 使い方:
-//!   cargo run -p cad-gltf --bin cad-gltf-export -- <input.json> <output.glb>
-
 use cad_core::Building;
 use std::fs;
 use std::path::PathBuf;
