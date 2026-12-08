@@ -1078,12 +1078,11 @@ async fn echoes_attach(
     };
     let resume_sid = Some(view.session_id.clone()).filter(|s| !s.is_empty());
     let resolved_engine = resolve_engine(Some(&view));
-    let initially_busy = {
+    {
         let mut rt = runtime.lock().await;
         rt.pool.touch(&project_id);
         rt.active_project_id = project_id.clone();
-        rt.activity.is_busy(&project_id)
-    };
+    }
     tracing::info!(
         target: "echoes",
         "attach project={project_id} engine={} resume={}",
@@ -1098,23 +1097,14 @@ async fn echoes_attach(
         &project_id,
         view.pane.as_ref(),
     )));
-    let preloaded_when_idle = (!initially_busy).then(|| {
-        load_replay_body(
-            resolved_engine,
-            &project_id,
-            resume_sid.as_deref(),
-            view.conversation_key.as_deref(),
-        )
-    });
-    // ライブイベントポンプ（runtime ロック下で activity.finish と send_event を実行）との競合で
-    // TurnCompleted / EngineExited の後に古い ReplayEnd(true) が流れないよう、同一ロック下で一括配信する。
+    // ライブイベントポンプ（runtime ロック下で replay_log 記録・activity 更新・send_event を不可分実行）との競合で
+    // 本文二重化や TurnCompleted / EngineExited 後の古い ReplayEnd(true) が起きないよう、同一ロック下で読取・一括配信する。
     // 承認状態も ReplayStart のリセット後に届くようこの順序で送る。
     {
         let rt = runtime.lock().await;
         let in_flight = emit_replay_locked(
             &rt.activity,
             &project_id,
-            preloaded_when_idle,
             || {
                 load_replay_body(
                     resolved_engine,
@@ -1750,21 +1740,47 @@ fn load_replay_body(
 fn emit_replay_locked(
     activity: &crate::echoes::turn_tracking::TurnTracking,
     project_id: &str,
-    preloaded_when_idle: Option<Vec<EchoesEvent>>,
-    reload: impl FnOnce() -> Vec<EchoesEvent>,
+    load_body: impl FnOnce() -> Vec<EchoesEvent>,
     mut emit: impl FnMut(EchoesEvent),
 ) -> bool {
     let in_flight = activity.is_busy(project_id);
-    let body = match preloaded_when_idle {
-        Some(events) if !in_flight => events,
-        _ => reload(),
-    };
+    let body = load_body();
     emit(EchoesEvent::ReplayStart);
     for ev in body {
         emit(ev);
     }
     emit(EchoesEvent::ReplayEnd { in_flight });
     in_flight
+}
+
+fn record_and_emit_pump_event_locked(
+    activity: &mut crate::echoes::turn_tracking::TurnTracking,
+    project_id: &str,
+    generation: u64,
+    tap_replay: bool,
+    log_key: Option<&str>,
+    ev: &EchoesEvent,
+    mut emit: impl FnMut(&EchoesEvent),
+) {
+    if tap_replay && replay_log::should_record(ev) {
+        if let Err(e) = replay_log::append_conversation(project_id, log_key, ev) {
+            tracing::warn!(target: "echoes", "replay log 記録失敗: {e}");
+        }
+        if matches!(ev, EchoesEvent::TurnCompleted { .. })
+            && let Err(e) = replay_log::truncate_conversation(project_id, log_key)
+        {
+            tracing::warn!(target: "echoes", "replay log truncate 失敗: {e}");
+        }
+    }
+    if matches!(
+        ev,
+        EchoesEvent::TurnCompleted { .. }
+            | EchoesEvent::Error { .. }
+            | EchoesEvent::EngineExited { .. }
+    ) {
+        activity.finish(project_id, generation);
+    }
+    emit(ev);
 }
 
 fn emit_mcp_auth(mcp_auth: &Arc<McpAuth>, proxy: &EventLoopProxy<UserEvent>, error: Option<&str>) {
@@ -2046,114 +2062,86 @@ async fn echoes_submit(
                     loop {
                         match rx.recv().await {
                             Ok(ev) => {
-                                if !pump_runtime
-                                    .lock()
-                                    .await
-                                    .activity
-                                    .is_current(&pump_project, generation)
+                                let mut emit_facts_after_lock = false;
                                 {
-                                    continue;
-                                }
-                                if let EchoesEvent::ToolCall {
-                                    id, name, input, ..
-                                } = &ev
-                                    && (mcp_local::is_estimate_mutation_call(name, input)
-                                        || mcp_local::is_plan_mutation_call(name, input))
-                                {
-                                    estimate_mutations.insert(id.clone());
-                                }
-                                if let EchoesEvent::ToolCallUpdate {
-                                    tool_use_id,
-                                    is_error,
-                                    ..
-                                } = &ev
-                                    && estimate_mutations.remove(tool_use_id)
-                                    && !is_error
-                                {
-                                    let (p, s, x) = (
-                                        pump_project.clone(),
-                                        pump_store.clone(),
-                                        pump_proxy.clone(),
-                                    );
-                                    tokio::spawn(async move {
-                                        echoes_emit_facts(&p, &s, &x).await;
-                                    });
-                                }
-                                if tap_replay && replay_log::should_record(&ev) {
-                                    if let Err(e) = replay_log::append_conversation(
-                                        &pump_project,
-                                        log_key.as_deref(),
-                                        &ev,
-                                    ) {
-                                        tracing::warn!(target: "echoes", "replay log 記録失敗: {e}");
-                                    }
-                                    if matches!(ev, EchoesEvent::TurnCompleted { .. })
-                                        && let Err(e) = replay_log::truncate_conversation(
-                                            &pump_project,
-                                            log_key.as_deref(),
-                                        )
-                                    {
-                                        tracing::warn!(target: "echoes", "replay log truncate 失敗: {e}");
-                                    }
-                                }
-                                if matches!(ev, EchoesEvent::TurnCompleted { .. }) {
-                                    estimate_mutations.clear();
-                                    let (p, s, x) = (
-                                        pump_project.clone(),
-                                        pump_store.clone(),
-                                        pump_proxy.clone(),
-                                    );
-                                    tokio::spawn(async move {
-                                        echoes_emit_facts(&p, &s, &x).await;
-                                    });
-                                }
-                                if let EchoesEvent::SessionInit { model, .. } = &ev {
-                                    let measured = model.clone();
-                                    let current = pump_runtime.lock().await;
+                                    let mut current = pump_runtime.lock().await;
                                     if !current.activity.is_current(&pump_project, generation) {
                                         continue;
                                     }
-                                    if engine == EngineKind::Agy {
-                                        emit_agy_config(
-                                            &pump_project,
-                                            None,
-                                            None,
-                                            &current,
-                                            &pump_proxy,
-                                        );
+                                    if let EchoesEvent::ToolCall {
+                                        id, name, input, ..
+                                    } = &ev
+                                        && (mcp_local::is_estimate_mutation_call(name, input)
+                                            || mcp_local::is_plan_mutation_call(name, input))
+                                    {
+                                        estimate_mutations.insert(id.clone());
                                     }
-                                    // 旧案件の遅延 SessionInit で画面が巻き戻らないよう、一覧通知には現在の active を使う。
-                                    let active = current.active_project_id.clone();
-                                    if let Ok(mut s) = pump_store.lock() {
-                                        if measured.is_some() && engine == EngineKind::Claude {
-                                            s.set_model(&pump_project, measured);
+                                    if let EchoesEvent::ToolCallUpdate {
+                                        tool_use_id,
+                                        is_error,
+                                        ..
+                                    } = &ev
+                                        && estimate_mutations.remove(tool_use_id)
+                                        && !is_error
+                                    {
+                                        emit_facts_after_lock = true;
+                                    }
+                                    // attach 側の replay 読取・配信と同じ runtime ロック下で記録と配信を不可分に行い、本文チャンクの二重配信を防ぐ。
+                                    if matches!(&ev, EchoesEvent::CodexQueue {queue:Some(queue),request_id:None,..} if queue.turn_id.is_some())
+                                        && current.activity.begin(&pump_project)
+                                    {
+                                        ai_settings::emit_busy(&pump_project, true, &pump_proxy);
+                                    }
+                                    if matches!(ev, EchoesEvent::TurnCompleted { .. }) {
+                                        estimate_mutations.clear();
+                                        emit_facts_after_lock = true;
+                                    }
+                                    if let EchoesEvent::SessionInit { model, .. } = &ev {
+                                        let measured = model.clone();
+                                        if engine == EngineKind::Agy {
+                                            emit_agy_config(
+                                                &pump_project,
+                                                None,
+                                                None,
+                                                &current,
+                                                &pump_proxy,
+                                            );
                                         }
-                                        let _ = pump_proxy.send_event(UserEvent::Eval(
-                                            echoes_sessions_to_js(&active, &s),
-                                        ));
+                                        // 旧案件の遅延 SessionInit で画面が巻き戻らないよう、一覧通知には現在の active を使う。
+                                        let active = current.active_project_id.clone();
+                                        if let Ok(mut s) = pump_store.lock() {
+                                            if measured.is_some() && engine == EngineKind::Claude {
+                                                s.set_model(&pump_project, measured);
+                                            }
+                                            let _ = pump_proxy.send_event(UserEvent::Eval(
+                                                echoes_sessions_to_js(&active, &s),
+                                            ));
+                                        }
                                     }
+                                    record_and_emit_pump_event_locked(
+                                        &mut current.activity,
+                                        &pump_project,
+                                        generation,
+                                        tap_replay,
+                                        log_key.as_deref(),
+                                        &ev,
+                                        |out_ev| {
+                                            let _ = pump_proxy.send_event(UserEvent::Eval(
+                                                echoes_event_to_js(&pump_project, out_ev),
+                                            ));
+                                        },
+                                    );
                                 }
-                                let mut current = pump_runtime.lock().await;
-                                if !current.activity.is_current(&pump_project, generation) {
-                                    continue;
+                                if emit_facts_after_lock {
+                                    let (p, s, x) = (
+                                        pump_project.clone(),
+                                        pump_store.clone(),
+                                        pump_proxy.clone(),
+                                    );
+                                    tokio::spawn(async move {
+                                        echoes_emit_facts(&p, &s, &x).await;
+                                    });
                                 }
-                                if matches!(&ev, EchoesEvent::CodexQueue {queue:Some(queue),request_id:None,..} if queue.turn_id.is_some())
-                                    && current.activity.begin(&pump_project)
-                                {
-                                    ai_settings::emit_busy(&pump_project, true, &pump_proxy);
-                                }
-                                if matches!(
-                                    ev,
-                                    EchoesEvent::TurnCompleted { .. }
-                                        | EchoesEvent::Error { .. }
-                                        | EchoesEvent::EngineExited { .. }
-                                ) {
-                                    current.activity.finish(&pump_project, generation);
-                                }
-                                let _ = pump_proxy.send_event(UserEvent::Eval(echoes_event_to_js(
-                                    &pump_project,
-                                    &ev,
-                                )));
                             }
                             Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
                             Err(tokio::sync::broadcast::error::RecvError::Closed) => {
@@ -2478,16 +2466,24 @@ mod tests {
         assert_eq!(detail["error"], "停止失敗");
     }
 
-    #[tokio::test]
-    async fn concurrent_pump_completion_and_attach_replay_never_leave_streaming_true() {
-        fn fold_streaming(events: &[EchoesEvent]) -> bool {
+    #[test]
+    fn concurrent_pump_completion_and_attach_replay_never_leave_streaming_true() {
+        fn fold_state(events: &[EchoesEvent]) -> (bool, String) {
             let mut streaming = false;
+            let mut text = String::new();
             for ev in events {
                 match ev {
-                    EchoesEvent::ReplayStart => streaming = false,
-                    EchoesEvent::MessageChunk { .. }
-                    | EchoesEvent::ThoughtChunk { .. }
-                    | EchoesEvent::CodexMessage { .. } => streaming = true,
+                    EchoesEvent::ReplayStart => {
+                        streaming = false;
+                        text.clear();
+                    }
+                    EchoesEvent::MessageChunk { text: chunk } => {
+                        streaming = true;
+                        text.push_str(chunk);
+                    }
+                    EchoesEvent::ThoughtChunk { .. } | EchoesEvent::CodexMessage { .. } => {
+                        streaming = true;
+                    }
                     EchoesEvent::ReplayEnd { in_flight } => streaming = *in_flight,
                     EchoesEvent::TurnCompleted { .. }
                     | EchoesEvent::Error { .. }
@@ -2495,65 +2491,145 @@ mod tests {
                     _ => {}
                 }
             }
-            streaming
+            (streaming, text)
         }
 
-        for pump_wins_first in [true, false] {
-            let activity = Arc::new(tokio::sync::Mutex::new(
-                crate::echoes::turn_tracking::TurnTracking::default(),
-            ));
-            let generation = {
-                let mut a = activity.lock().await;
-                let g = a.replace_host("case-a");
-                assert!(a.begin("case-a"));
-                g
-            };
-            let sink = Arc::new(std::sync::Mutex::new(Vec::<EchoesEvent>::new()));
-            let gate = Arc::new(tokio::sync::Notify::new());
+        #[derive(Clone, Copy, Debug)]
+        enum Schedule {
+            PumpFinishesBeforeAttach,
+            AttachBetweenChunkAndExit,
+            AttachBeforePump,
+        }
 
-            let (pump_activity, pump_sink, pump_gate) =
-                (activity.clone(), sink.clone(), gate.clone());
-            let pump = tokio::spawn(async move {
-                if !pump_wins_first {
-                    pump_gate.notified().await;
-                }
-                let mut a = pump_activity.lock().await;
-                a.finish("case-a", generation);
-                pump_sink.lock().unwrap().push(EchoesEvent::EngineExited {
-                    message: "done".into(),
-                });
-                if pump_wins_first {
-                    pump_gate.notify_one();
-                }
-            });
-
-            let (attach_activity, attach_sink, attach_gate) =
-                (activity.clone(), sink.clone(), gate.clone());
-            let attach = tokio::spawn(async move {
-                if pump_wins_first {
-                    attach_gate.notified().await;
-                }
-                let a = attach_activity.lock().await;
-                emit_replay_locked(
-                    &a,
+        for schedule in [
+            Schedule::PumpFinishesBeforeAttach,
+            Schedule::AttachBetweenChunkAndExit,
+            Schedule::AttachBeforePump,
+        ] {
+            let tmp = tempfile::tempdir().unwrap();
+            let key = uuid::Uuid::now_v7().to_string();
+            let mut events = Vec::new();
+            workspace::with_env_root(tmp.path(), || {
+                replay_log::append_conversation(
                     "case-a",
-                    None,
-                    || {
-                        vec![EchoesEvent::MessageChunk {
-                            text: "履歴の応答".into(),
-                        }]
+                    Some(&key),
+                    &EchoesEvent::MessageChunk {
+                        text: "履歴・".into(),
                     },
-                    |ev| attach_sink.lock().unwrap().push(ev),
-                );
-                if !pump_wins_first {
-                    attach_gate.notify_one();
+                )
+                .unwrap();
+
+                let activity = Arc::new(tokio::sync::Mutex::new(
+                    crate::echoes::turn_tracking::TurnTracking::default(),
+                ));
+                let generation = {
+                    let mut guard = activity.blocking_lock();
+                    let g = guard.replace_host("case-a");
+                    assert!(guard.begin("case-a"));
+                    g
+                };
+                let sink = Arc::new(std::sync::Mutex::new(Vec::<EchoesEvent>::new()));
+                let chunk = EchoesEvent::MessageChunk {
+                    text: "ライブ応答".into(),
+                };
+                let exit = EchoesEvent::EngineExited {
+                    message: "done".into(),
+                };
+
+                // 同一 runtime ロックで record_and_emit_pump_event_locked と emit_replay_locked が直列化されることを全 3 順序で検証
+                match schedule {
+                    Schedule::PumpFinishesBeforeAttach => {
+                        {
+                            let mut guard = activity.blocking_lock();
+                            for ev in [&chunk, &exit] {
+                                record_and_emit_pump_event_locked(
+                                    &mut guard,
+                                    "case-a",
+                                    generation,
+                                    true,
+                                    Some(&key),
+                                    ev,
+                                    |out| sink.lock().unwrap().push(out.clone()),
+                                );
+                            }
+                        }
+                        {
+                            let guard = activity.blocking_lock();
+                            let in_flight = emit_replay_locked(
+                                &guard,
+                                "case-a",
+                                || replay_log::load_conversation("case-a", Some(&key)).unwrap(),
+                                |ev| sink.lock().unwrap().push(ev),
+                            );
+                            assert!(!in_flight);
+                        }
+                    }
+                    Schedule::AttachBetweenChunkAndExit => {
+                        {
+                            let mut guard = activity.blocking_lock();
+                            record_and_emit_pump_event_locked(
+                                &mut guard,
+                                "case-a",
+                                generation,
+                                true,
+                                Some(&key),
+                                &chunk,
+                                |out| sink.lock().unwrap().push(out.clone()),
+                            );
+                        }
+                        {
+                            let guard = activity.blocking_lock();
+                            let in_flight = emit_replay_locked(
+                                &guard,
+                                "case-a",
+                                || replay_log::load_conversation("case-a", Some(&key)).unwrap(),
+                                |ev| sink.lock().unwrap().push(ev),
+                            );
+                            assert!(in_flight);
+                        }
+                        {
+                            let mut guard = activity.blocking_lock();
+                            record_and_emit_pump_event_locked(
+                                &mut guard,
+                                "case-a",
+                                generation,
+                                true,
+                                Some(&key),
+                                &exit,
+                                |out| sink.lock().unwrap().push(out.clone()),
+                            );
+                        }
+                    }
+                    Schedule::AttachBeforePump => {
+                        {
+                            let guard = activity.blocking_lock();
+                            let in_flight = emit_replay_locked(
+                                &guard,
+                                "case-a",
+                                || replay_log::load_conversation("case-a", Some(&key)).unwrap(),
+                                |ev| sink.lock().unwrap().push(ev),
+                            );
+                            assert!(in_flight);
+                        }
+                        {
+                            let mut guard = activity.blocking_lock();
+                            for ev in [&chunk, &exit] {
+                                record_and_emit_pump_event_locked(
+                                    &mut guard,
+                                    "case-a",
+                                    generation,
+                                    true,
+                                    Some(&key),
+                                    ev,
+                                    |out| sink.lock().unwrap().push(out.clone()),
+                                );
+                            }
+                        }
+                    }
                 }
+                events = sink.lock().unwrap().clone();
             });
 
-            pump.await.unwrap();
-            attach.await.unwrap();
-
-            let events = sink.lock().unwrap().clone();
             let start_idx = events
                 .iter()
                 .position(|e| matches!(e, EchoesEvent::ReplayStart))
@@ -2562,14 +2638,20 @@ mod tests {
                 .iter()
                 .position(|e| matches!(e, EchoesEvent::ReplayEnd { .. }))
                 .unwrap();
-            assert_eq!(
-                end_idx - start_idx,
-                2,
-                "ReplayStart..ReplayEnd の間にライブイベントが割り込まない: {events:?}"
-            );
+            for inner in &events[start_idx + 1..end_idx] {
+                assert!(
+                    !matches!(inner, EchoesEvent::EngineExited { .. }),
+                    "ReplayStart..ReplayEnd の間に揮発イベントが混入しない ({schedule:?}): {events:?}"
+                );
+            }
+            let (streaming, text) = fold_state(&events);
             assert!(
-                !fold_streaming(&events),
-                "どちらの順序でも終端後に streaming が残留しない (pump_wins_first={pump_wins_first}): {events:?}"
+                !streaming,
+                "どの順序でも終端後に streaming が残留しない ({schedule:?}): {events:?}"
+            );
+            assert_eq!(
+                text, "履歴・ライブ応答",
+                "どの順序でもライブチャンクが欠落も二重化もしない ({schedule:?}): {events:?}"
             );
         }
     }

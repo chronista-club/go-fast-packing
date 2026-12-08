@@ -15,6 +15,9 @@ pub fn should_record(event: &EchoesEvent) -> bool {
     !matches!(
         event,
         EchoesEvent::Error { .. }
+            | EchoesEvent::EngineExited { .. }
+            | EchoesEvent::ReplayStart
+            | EchoesEvent::ReplayEnd { .. }
             | EchoesEvent::McpStatus { .. }
             | EchoesEvent::CodexRequests { .. }
             | EchoesEvent::CodexQueue { .. }
@@ -345,5 +348,20 @@ mod conversation_tests {
             }
         });
         assert_eq!(counts, vec![1, 1, 1]);
+    }
+
+    #[test]
+    fn should_record_excludes_transient_exit_and_replay_framing() {
+        assert!(!should_record(&EchoesEvent::EngineExited {
+            message: "idle".into(),
+        }));
+        assert!(!should_record(&EchoesEvent::ReplayStart));
+        assert!(!should_record(&EchoesEvent::ReplayEnd { in_flight: false }));
+        assert!(!should_record(&EchoesEvent::Error {
+            message: "err".into(),
+        }));
+        assert!(should_record(&EchoesEvent::MessageChunk {
+            text: "ok".into(),
+        }));
     }
 }
