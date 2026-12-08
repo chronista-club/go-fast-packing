@@ -16,7 +16,7 @@ import {
   type SourceRegionView,
 } from "../../apps/estimate/estimate";
 
-export type Zoom = "fit" | "actual";
+type Zoom = "fit" | "actual";
 
 type DrawingPaneProps = {
   /** 図面タスクでは積算への利用状況を表示しない。既存積算画面は既定のまま。 */

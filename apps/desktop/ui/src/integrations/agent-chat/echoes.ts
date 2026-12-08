@@ -1,19 +1,20 @@
 import { basename } from "../../shared/path";
+import type {
+  CodexConfigView,
+  CodexPermission,
+  CodexQueueView,
+  ConversationEvent as EchoesEvent,
+  McpServerStatus,
+  PlanEntry,
+  Request as ProtocolCodexRequest,
+} from "@chronista-club/agent-chat/protocol";
 
-export type CodexPermission = "ask" | "standard" | "auto_review" | "full_access";
+export type { CodexPermission, EchoesEvent, McpServerStatus, PlanEntry };
 export interface CodexPermissionState {
   conversation_key: string; selected: CodexPermission; effective: CodexPermission | null; error: string | null;
 }
-export interface CodexRequest {
-  request_id: string;
-  kind: string;
-  title: string;
-  detail: unknown;
-  can_accept: boolean;
-  /** 「この会話では許可」を出せるか（Codex が MCP ツール承認で session の記憶を示したときだけ）。旧 native では欠ける */
-  can_remember?: boolean;
-  questions: { id: string; header: string; question: string; isSecret: boolean; isOther: boolean; options: { label: string; description: string }[] | null }[];
-}
+/** `can_remember` を欠く旧イベントも受けられるよう、生成型 `Request` から optional 化する。 */
+export type CodexRequest = Omit<ProtocolCodexRequest, "can_remember"> & { can_remember?: boolean };
 export type CodexResponse = { behavior: "allow" | "allow_session" | "deny" | "cancel" } | { behavior: "answer"; answers: Record<string, string[]> };
 
 /**
@@ -35,10 +36,6 @@ export function canAllowForSession(r: CodexRequest): boolean {
  * EchoesEvent 列が envelope で届くだけなので、reducer を 1 本に寄せれば両者は必ず
  * 同じ最終状態に収束する（冪等）。fold を純関数化しておくことで単体テストも効く。
  */
-
-/** engine 非依存の構造化イベント（Rust `EchoesEvent` の serde 表現、tag=kind / snake_case）。 */
-export type { ConversationEvent as EchoesEvent } from '@chronista-club/agent-chat/protocol';
-import type { ConversationEvent as EchoesEvent, CodexConfigView, CodexQueueView } from '@chronista-club/agent-chat/protocol';
 
 /**
  * 承認要求（C3、Rust `EchoesEvent::PermissionRequest`）。
@@ -137,15 +134,6 @@ export function sessionScopedSuggestions(req: PermissionRequest): unknown[] | nu
   return scoped.length > 0 ? scoped : null;
 }
 
-/**
- * MCP サーバ 1 本の接続状態（Rust `McpServerStatus`、claude `system/init.mcp_servers[]`）。
- * status は engine の語彙そのまま（`connected` / `needs-auth` / `failed` / `pending` …）。
- */
-export interface McpServerStatus {
-  name: string;
-  status: string;
-}
-
 /** 積算 MCP の注入サーバ名（Rust `mcp_local::SERVER_NAME` と一致）。 */
 export const GFP_MCP_SERVER_PREFIX = "gfp-estimate";
 
@@ -234,17 +222,6 @@ export function planDotClass(auth: McpAuthEvent | null, live: string | null): "o
 export function gfpMcpStatus(header: ChatState["header"]): string | null {
   const s = header?.mcp?.find((m) => m.name === GFP_MCP_SERVER_PREFIX);
   return s ? s.status : null;
-}
-
-/**
- * plan（TodoWrite）1 項目。Rust `PlanEntry` の serde 表現。
- * active_form は `in_progress` 表示用（無い版もあるため optional）。
- */
-export interface PlanEntry {
-  content: string;
-  /** "pending" | "in_progress" | "completed"（claude の status をそのまま運ぶ）。 */
-  status: string;
-  active_form?: string;
 }
 
 /**

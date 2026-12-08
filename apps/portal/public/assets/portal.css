@@ -82,34 +82,6 @@ pre code { padding: 0; background: transparent; }
   padding: calc(var(--spacing-xl) * 2) var(--spacing-l);
 }
 
-.hero {
-  min-height: 100vh;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  text-align: center;
-  padding: calc(var(--spacing-xl) * 2) var(--spacing-l);
-}
-
-.hero__logo {
-  font-size: 56px;
-  font-weight: var(--typography-weight-bold);
-  letter-spacing: -0.04em;
-  background: linear-gradient(135deg, var(--color-brand-primary), var(--color-brand-secondary));
-  -webkit-background-clip: text;
-  background-clip: text;
-  -webkit-text-fill-color: transparent;
-  margin-bottom: var(--spacing-m);
-}
-
-.hero__tagline {
-  font-size: var(--typography-size-l);
-  color: var(--color-text-secondary);
-  margin-bottom: var(--spacing-xl);
-  max-width: 560px;
-}
-
 .pill {
   display: inline-flex;
   align-items: center;
@@ -126,27 +98,6 @@ pre code { padding: 0; background: transparent; }
   background-color: var(--color-surface-bg-emphasis);
   color: var(--color-text-primary);
   border: 1px solid var(--color-surface-border);
-}
-
-.button {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--spacing-s);
-  padding: var(--spacing-s) var(--spacing-xl);
-  background-color: var(--color-brand-primary);
-  color: var(--color-text-inverse);
-  border: none;
-  border-radius: var(--radius-m);
-  font-family: inherit;
-  font-size: var(--typography-size-m);
-  font-weight: var(--typography-weight-semibold);
-  cursor: pointer;
-  transition: background-color 120ms ease;
-  text-decoration: none;
-}
-.button:hover {
-  background-color: var(--color-brand-primary-hover);
-  color: var(--color-text-inverse);
 }
 
 .footer {

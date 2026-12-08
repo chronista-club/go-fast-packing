@@ -71,12 +71,6 @@ body {
     color: var(--color-text-secondary);
 }
 
-/* PhaseStrip の場所（S2 で工程ナビが入る）。S1 は伸縮スペーサ。 */
-.app-header-phasestrip {
-    flex: 1;
-    min-width: 0;
-}
-
 .app-header-side-toggle {
     background: transparent;
     border: 1px solid var(--color-border-subtle, rgba(255, 255, 255, 0.08));
@@ -288,12 +282,6 @@ body {
 .sidebar-new:disabled {
     opacity: 0.4;
     cursor: default;
-}
-
-/* 2 本目（Codex）は控えめに。 */
-.sidebar-new-codex {
-    font-weight: 500;
-    color: var(--color-text-secondary);
 }
 
 /* E1: codex セッションの engine バッジ（sidebar 行 / chat header 共通の見た目）。 */
@@ -591,20 +579,6 @@ body {
     flex-wrap: wrap;
     row-gap: 8px;
     border-bottom: 1px solid var(--color-border-subtle, rgba(255, 255, 255, 0.08));
-}
-
-.brand {
-    font-size: 20px;
-    color: var(--color-brand-primary);
-    letter-spacing: 0.04em;
-    font-weight: 700;
-}
-
-.chat-sub {
-    font-size: 12px;
-    color: var(--color-text-tertiary);
-    letter-spacing: 0.1em;
-    text-transform: uppercase;
 }
 
 .chat-log {
@@ -1079,22 +1053,6 @@ body {
     padding-left: 6px;
 }
 
-/* result 折りたたみ本文（長文は max-height で truncate、内部スクロール）。 */
-.echoes-tool-result {
-    margin-left: 8px;
-    padding: 8px 12px;
-    max-height: 260px;
-    overflow: auto;
-    border-left: 2px solid var(--color-surface-border-subtle, rgba(255, 255, 255, 0.12));
-    background: var(--color-surface-bg-subtle, rgba(255, 255, 255, 0.02));
-    color: var(--color-text-secondary);
-    white-space: pre-wrap;
-    word-break: break-word;
-    font-size: 11.5px;
-    line-height: 1.5;
-    font-family: var(--typography-family-sans, ui-monospace, monospace);
-}
-
 /* --- ActivityTree / ToolGroupRow / ToolDetail（VP doc 57: tool・思考の塊の木） --- */
 .echoes-tool-body,
 .echoes-toolgroup-body,
@@ -1527,140 +1485,12 @@ body {
     background: var(--color-semantic-error-subtle, rgba(208, 90, 90, 0.12));
 }
 
-/* ── PhaseStrip（工程ストリップ = ナビ、S2、docs/PANE-MECHANISM.md §6）──────────
-   資料 → 抽出 → 積算 → 精緻化 → 納品 を点列で。完了 ✓ / 進行中・現在地 ● / 未着手 ○。 */
-.phasestrip {
-    display: inline-flex;
-    align-items: center;
-    gap: 2px;
-}
-
-.phasestrip-phase {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    background: transparent;
-    border: 1px solid transparent;
-    border-radius: 999px;
-    color: var(--color-text-tertiary);
-    cursor: pointer;
-    font-family: inherit;
-    font-size: 12px;
-    padding: 3px 12px 3px 8px;
-}
-
-.phasestrip-phase + .phasestrip-phase::before {
-    /* 点列を繋ぐ線 */
-    content: "";
-    display: inline-block;
-    width: 12px;
-    height: 1px;
-    margin-right: 2px;
-    background: var(--color-border-subtle, rgba(255, 255, 255, 0.12));
-}
-
-.phasestrip-phase:hover {
-    color: var(--color-text-primary);
-}
-
-.phasestrip-phase.done .phasestrip-mark {
-    color: var(--color-brand-primary);
-}
-
-/* 全部完了のとき現在地 = 納品（done）になるが、✓ は brand 色のまま（current を優先しない）。 */
-.phasestrip-phase.doing .phasestrip-mark,
-.phasestrip-phase.current:not(.done) .phasestrip-mark {
-    color: var(--color-status-warning, #d9a441);
-}
-
-.phasestrip-phase.current .phasestrip-label {
-    color: var(--color-text-primary);
-    font-weight: 600;
-}
-
-.phasestrip-phase.active {
-    background: var(--color-surface-bg-emphasis, rgba(255, 255, 255, 0.08));
-    border-color: var(--color-border-subtle, rgba(255, 255, 255, 0.12));
-    color: var(--color-text-primary);
-}
-
-.phasestrip-mark {
-    font-size: 11px;
-    width: 12px;
-    text-align: center;
-}
-
-/* ── 工程ビュー（PhaseScreen、S2）: 要約 + 次の一手。編集はしない。 ─────────── */
 .stage-empty {
     margin: 40px auto;
     max-width: 480px;
     font-size: 13px;
     line-height: 1.7;
     color: var(--color-text-tertiary);
-}
-
-.screen-phase {
-    overscroll-behavior: contain;
-    flex: 1;
-    min-width: 0;
-    overflow-y: auto;
-    padding: 20px 24px;
-    max-width: 720px;
-}
-
-.phase-head {
-    display: flex;
-    align-items: baseline;
-    gap: 12px;
-    margin-bottom: 12px;
-}
-
-.phase-title {
-    font-size: 18px;
-    font-weight: 600;
-    color: var(--color-text-primary);
-}
-
-.phase-facts {
-    list-style: none;
-    margin: 0 0 20px;
-    padding: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    font-size: 13px;
-    color: var(--color-text-secondary, var(--color-text-primary));
-}
-
-.phase-next {
-    padding: 12px 14px;
-    border: 1px solid var(--color-border-subtle, rgba(255, 255, 255, 0.08));
-    border-radius: 8px;
-    font-size: 13px;
-}
-
-.phase-next-label {
-    display: block;
-    font-size: 11px;
-    letter-spacing: 0.08em;
-    color: var(--color-text-tertiary);
-    margin-bottom: 6px;
-}
-
-.phase-next p {
-    margin: 0 0 10px;
-    line-height: 1.6;
-}
-
-.phase-next-btn {
-    background: var(--color-brand-primary);
-    border: 1px solid transparent;
-    border-radius: 6px;
-    color: var(--color-text-on-brand, #fff);
-    cursor: pointer;
-    font-family: inherit;
-    font-size: 12px;
-    padding: 5px 14px;
 }
 
 /* ── 資料 Screen（R2、docs/PROJECT-SOURCES.md §2.2）─────────────────────────
@@ -1943,304 +1773,6 @@ body {
     white-space: nowrap;
 }
 
-
-/* ── 積算 Screen（S3、docs/PANE-MECHANISM.md §7）: 図面↔明細の固定ペア ────────────
-   左 = 図面（DrawingPane）、右 = 明細。ユーザーにレイアウトは組ませない（固定 2 列）。 */
-.screen-estimate {
-    flex: 1;
-    min-width: 0;
-    min-height: 0;
-    height: 100%;
-    display: grid;
-    grid-template-columns: minmax(300px, 4fr) minmax(440px, 6fr);
-    overflow: hidden;
-}
-
-.estimate-drawing {
-    min-width: 0;
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
-    border-right: 1px solid var(--color-border-subtle, rgba(255, 255, 255, 0.08));
-}
-
-.estimate-items {
-    overscroll-behavior: contain;
-    min-width: 0;
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
-    overflow-y: auto;
-    padding: 12px 16px 16px;
-}
-
-.estimate-head {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    margin-bottom: 10px;
-}
-
-.estimate-head-main {
-    flex: 1;
-    min-width: 0;
-    display: flex;
-    align-items: baseline;
-    gap: 10px;
-    flex-wrap: wrap;
-}
-
-.estimate-title {
-    font-size: 15px;
-    font-weight: 600;
-    color: var(--color-text-primary);
-}
-
-.estimate-meta {
-    font-size: 12px;
-    color: var(--color-text-tertiary);
-}
-
-.estimate-empty {
-    max-width: 560px;
-}
-
-/* 決定論クロスチェック（severity で色分け）。critical / warn は必ず見える位置 = 表の上。 */
-.estimate-flags {
-    list-style: none;
-    margin: 0 0 12px;
-    padding: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    font-size: 12px;
-}
-
-.estimate-flags li {
-    display: flex;
-    gap: 8px;
-    align-items: baseline;
-    color: var(--color-text-secondary);
-}
-
-.estimate-flag-sev {
-    flex: none;
-    min-width: 32px;
-    padding: 0 6px;
-    border-radius: 4px;
-    font-size: 10px;
-    line-height: 16px;
-    text-align: center;
-    border: 1px solid var(--color-border-subtle, rgba(255, 255, 255, 0.12));
-    color: var(--color-text-tertiary);
-}
-
-.estimate-flags li.warn .estimate-flag-sev {
-    color: var(--color-status-warning, #d9a441);
-    border-color: currentColor;
-}
-
-.estimate-flags li.critical .estimate-flag-sev {
-    color: var(--color-status-error, #e5484d);
-    border-color: currentColor;
-}
-
-.estimate-flags li.critical .estimate-flag-msg {
-    color: var(--color-text-primary);
-}
-
-/* 明細の表。工事種別ごとに tbody、先頭行が section 見出し + 小計。 */
-.estimate-table-wrap {
-    overflow-x: auto;
-}
-
-.estimate-table {
-    width: 100%;
-    border-collapse: collapse;
-    font-size: 13px;
-}
-
-.estimate-table th {
-    text-align: left;
-    font-weight: 500;
-    font-size: 11px;
-    letter-spacing: 0.06em;
-    color: var(--color-text-tertiary);
-    padding: 6px 8px;
-    border-bottom: 1px solid var(--color-border-subtle, rgba(255, 255, 255, 0.12));
-    white-space: nowrap;
-}
-
-.estimate-table td {
-    padding: 5px 6px;
-    border-bottom: 1px solid var(--color-border-subtle, rgba(255, 255, 255, 0.05));
-    color: var(--color-text-secondary);
-    vertical-align: middle;
-}
-
-.estimate-table .num {
-    text-align: right;
-    white-space: nowrap;
-    font-family: var(--typography-family-mono, ui-monospace, monospace);
-    font-variant-numeric: tabular-nums;
-}
-
-/* 名称 / 仕様は 1 行に収めて省略（全文は行の title と、選んだときの根拠パネルに出る）。
-   金額列が横スクロールの向こうに隠れるより、名称が省略される方がよい（積算書は金額が主役）。 */
-.estimate-table td.name {
-    color: var(--color-text-primary);
-    max-width: 200px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
-.estimate-table td.spec {
-    color: var(--color-text-tertiary);
-    max-width: 140px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
-.estimate-table td.amount {
-    color: var(--color-text-primary);
-}
-
-.estimate-table td.unit,
-.estimate-table td.conf {
-    white-space: nowrap;
-}
-
-.estimate-table td.conf .sources-badge {
-    margin-left: 0;
-}
-
-.estimate-base {
-    font-size: 11px;
-    color: var(--color-text-tertiary);
-}
-
-.estimate-section th {
-    padding-top: 12px;
-    font-size: 12px;
-    letter-spacing: 0;
-    color: var(--color-text-primary);
-    font-weight: 600;
-}
-
-.estimate-section td {
-    padding-top: 12px;
-    color: var(--color-text-primary);
-    font-weight: 600;
-}
-
-.estimate-total th,
-.estimate-total td {
-    padding-top: 10px;
-    border-top: 1px solid var(--color-border-subtle, rgba(255, 255, 255, 0.12));
-    border-bottom: none;
-    font-size: 13px;
-    color: var(--color-text-primary);
-    font-weight: 600;
-}
-
-/* 行 = 選べる（根拠と出典を下に出し、出典の図面へ飛ぶ）。要確定は名前を少し落とす、仮置きは warn。 */
-.estimate-row {
-    cursor: pointer;
-}
-
-.estimate-row:hover td {
-    background: color-mix(in srgb, var(--color-brand-primary) 6%, transparent);
-}
-
-.estimate-row.selected td {
-    background: color-mix(in srgb, var(--color-brand-primary) 14%, transparent);
-}
-
-.estimate-row.pending td.name {
-    color: var(--color-text-secondary);
-}
-
-.estimate-row.placeholder td.amount {
-    color: var(--color-status-warning, #d9a441);
-}
-
-/* SessionChanged の発光: 変わった行だけ 2.2s で消える（EstimateScreen の GLOW_MS と揃える）。 */
-@keyframes estimate-glow {
-    0% {
-        background-color: color-mix(in srgb, var(--color-brand-primary) 38%, transparent);
-    }
-
-    100% {
-        background-color: transparent;
-    }
-}
-
-.estimate-row.glow td {
-    animation: estimate-glow 2.2s ease-out;
-}
-
-/* 選んだ行の根拠（note）と出典の図番 chip（押すと図面側がそのページへ）。 */
-.estimate-detail {
-    margin-top: 12px;
-    padding: 10px 12px;
-    border: 1px solid var(--color-border-subtle, rgba(255, 255, 255, 0.08));
-    border-radius: 8px;
-    font-size: 12px;
-}
-
-.estimate-detail-head {
-    display: flex;
-    align-items: baseline;
-    gap: 10px;
-    margin-bottom: 4px;
-}
-
-.estimate-detail-name {
-    font-weight: 600;
-    color: var(--color-text-primary);
-}
-
-.estimate-detail-note {
-    margin: 0 0 8px;
-    line-height: 1.6;
-    color: var(--color-text-secondary);
-    white-space: pre-wrap;
-    word-break: break-word;
-}
-
-.estimate-detail-refs {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    flex-wrap: wrap;
-}
-
-.estimate-ref {
-    background: transparent;
-    border: 1px solid var(--color-brand-primary);
-    border-radius: 999px;
-    color: var(--color-brand-primary);
-    cursor: pointer;
-    font-family: var(--typography-family-mono, ui-monospace, monospace);
-    font-size: 11px;
-    padding: 1px 10px;
-}
-
-/* 根拠メモの図番から推定した出典は破線、積算士が宣言した出典（sources）は実線。 */
-.estimate-ref {
-    border-style: dashed;
-}
-
-.estimate-ref.structured {
-    border-style: solid;
-}
-
-.estimate-ref.active {
-    background: var(--color-brand-primary);
-    color: var(--color-text-on-brand, #fff);
-}
 
 /* ── 図面側（DrawingPane）: 資料タブ + ページ送り + 画像 ───────────────────── */
 .drawing {
@@ -2531,22 +2063,7 @@ details.conversation-model-readonly > div { font-size: 11px; line-height: 1.6; p
 .codex-permissions-choice span, .codex-permissions-dialog p { font-size:14px; line-height:1.6; color:var(--text-muted, #a5abb5); }
 .codex-permissions-choice[aria-pressed="true"], .codex-permissions-choice:hover { background:var(--bg-secondary, #262c36); }
 
-/* Box フォルダは案件一覧とは独立した外部ナビゲーション。 */
 .sidebar-list { min-height: 0; }
-.sidebar-box { flex-shrink: 0; padding: 12px; border-top: 1px solid var(--color-surface-border-subtle, #ffffff18); font-size: 12px; }
-.sidebar-box-heading { display: flex; align-items: center; gap: 8px; }
-.sidebar-box-heading > span, .sidebar-box-meta { opacity: .65; font-size: 11px; }
-.sidebar-box-heading button { margin-left: auto; background: transparent; color: inherit; border: 1px solid var(--color-surface-border-subtle, #ffffff28); border-radius: 5px; padding: 3px 7px; cursor: pointer; }
-.sidebar-box-heading button:disabled { opacity: .5; cursor: default; }
-.sidebar-box-meta { margin: 6px 0; }
-.sidebar-box-items { max-height: 160px; overflow-y: auto; }
-.sidebar-box-items a { display: flex; justify-content: space-between; gap: 8px; padding: 7px 6px; color: inherit; text-decoration: none; border-radius: 5px; overflow-wrap: anywhere; }
-.sidebar-box-items a:hover, .sidebar-box-items a:focus-visible { background: var(--color-surface-bg-subtle, #ffffff12); }
-.sidebar-box-items a span { opacity: .5; }
-.sidebar-box-error { color: var(--color-status-danger, #e98787); margin: 8px 0 0; overflow-wrap: anywhere; }
-
-.sidebar-box-root { display: block; color: inherit; text-decoration: none; font-size: 12px; padding: 7px 0; }
-.sidebar-box-root:hover { text-decoration: underline; }
 
 .box-discovery { padding: 24px; overflow: auto; height: 100%; box-sizing: border-box; }
 .box-discovery header { display:flex; align-items:center; justify-content:space-between; gap:12px; }
@@ -2585,7 +2102,6 @@ details.conversation-model-readonly > div { font-size: 11px; line-height: 1.6; p
 }
 .companion-chat > .codex-queue { order: 2; }
 .companion-chat > .chat-input-wrap { order: 3; }
-.chat-settings-hint { flex-basis: 100%; font-size: 11px; color: var(--color-text-secondary); }
 .chat-input button.chat-input-stop { white-space: nowrap; background: var(--color-surface-bg-subtle); color: var(--color-text-primary); border: 1px solid var(--color-border-subtle); }
 
 .companion-chat > .chat-stop-error { order: 2; margin: 4px 12px; color: var(--color-text-danger, #f88); }
@@ -2596,8 +2112,6 @@ details.conversation-model-readonly > div { font-size: 11px; line-height: 1.6; p
 .chat-input button.chat-input-attach { padding: 0; width: 32px; background: transparent; color: var(--color-text-secondary); }
 .chat-attachment-error { margin: 4px 12px; font-size: 12px; color: var(--color-text-danger, #f88); }
 
-.sidebar-source-choice { display:flex; flex-direction:column; gap:5px; margin:6px 0; }
-.sidebar-source-choice button { color:inherit; background:transparent; border:1px solid #ffffff25; border-radius:6px; padding:8px; text-align:left; cursor:pointer; }
 .box-case-open { margin:16px 0; border:1px solid color-mix(in oklab, var(--color-brand-primary, #56b99c) 40%, transparent); border-radius:8px; padding:12px; }
 .box-case-open > button { border-color:var(--color-brand-primary, #56b99c); }
 
@@ -2612,7 +2126,6 @@ details.conversation-model-readonly > div { font-size: 11px; line-height: 1.6; p
 .workflow-eyebrow, .workflow-intro { opacity:.7; font-size:13px; }
 .workflow-location { padding:16px; border:1px solid var(--color-surface-border-subtle); border-radius:8px; margin-bottom:20px; }
 .workflow-location p { margin:6px 0; font-size:13px; overflow-wrap:anywhere; }
-.workflow-tools { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; margin-bottom:20px; }
 .workflow-tool { display:flex; flex-direction:column; align-items:flex-start; gap:12px; padding:24px; text-align:left; }
 .workflow-tool strong { font-size:20px; }
 .workflow-tool small { opacity:.65; }
@@ -2631,7 +2144,7 @@ details.conversation-model-readonly > div { font-size: 11px; line-height: 1.6; p
 .workflow-preview { height:460px; border:1px solid var(--color-surface-border-subtle); border-radius:6px; overflow:hidden; }
 .project-workflow button { cursor:pointer; }
 .project-workflow button:disabled { cursor:default; opacity:.45; }
-@media (max-width:1000px) { .workflow-workspace { grid-template-columns:1fr; } .workflow-tools { grid-template-columns:1fr; } .project-workflow { padding:16px; } }
+@media (max-width:1000px) { .workflow-workspace { grid-template-columns:1fr; } .project-workflow { padding:16px; } }
 
 .workflow-nav button, .project-workflow button { padding:7px 12px; border:1px solid var(--color-surface-border-subtle); border-radius:5px; background:var(--color-surface-bg-subtle); color:var(--color-text-primary); font:inherit; font-size:12px; }
 .project-workflow .workflow-tool { padding:24px; }
@@ -3051,7 +2564,6 @@ body.plan-viewer-open { background:transparent; }
 /* Slice 2: 成果品・納品画面と積算の試算・費用モデルフォームの余白・密度整理 */
 .delivery-workspace .estimate-workspace-heading { margin-bottom: 10px; }
 .delivery-workspace .estimate-step-heading { margin-bottom: 8px; }
-.estimate-calculation-grid, .estimate-costing-grid { gap: 10px; margin: 10px 0; }
 .estimate-workspace-card fieldset { padding: 10px 12px; border-radius: 8px; }
 
 /* Slice 3: 左右 Edge の Rail (44px) + Peek 構造と slim 折りたたみ */

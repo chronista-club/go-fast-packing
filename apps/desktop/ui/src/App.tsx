@@ -71,10 +71,8 @@ import CadWorkspace from "./apps/cad/components/CadWorkspace";
 import { appendMention, cadMessage } from "./apps/cad/workspace";
 import ProjectWorkflow from "./workspace/components/ProjectWorkflow";
 import {
-  currentPhase,
   EMPTY_FACTS,
   paneStateOf,
-  phaseStates,
   type PaneStateEvent,
   type PhaseFacts,
   type PhasesEvent,
@@ -181,7 +179,6 @@ export default function App() {
   const onBoxOpen = (event: Event) => {
     const reply=(event as CustomEvent).detail;
     if (!boxOpen().requestId || reply?.request_id !== boxOpen().requestId) return;
-    if (reply.pending) {setBoxOpen(s=>({...s,message:reply.message}));return;}
     clearTimeout(boxOpenTimer);
     setBoxOpen(s=>({pending:false,path:reply.path ?? s.path,name:s.name,legacy:reply.legacy,fingerprint:reply.fingerprint,error:reply.error}));
     if (reply.project_id) {
@@ -676,13 +673,11 @@ export default function App() {
     if (id != null) send({ type: "update_snapshot", project_id: id, snapshot_id: snapshotId, patch });
   };
 
-  // S2: active プロジェクトの工程の事実と判定（純関数）。
+  // active プロジェクトの工程の事実。
   const activeFacts = createMemo((): PhaseFacts => {
     const id = activeId();
     return (id == null ? null : viewState().facts.get(id)) ?? EMPTY_FACTS;
   });
-  const states = createMemo(() => phaseStates(activeFacts()));
-  const current = createMemo(() => currentPhase(states()));
 
   // S3: active プロジェクトの積算 Screen の材料とページキャッシュ。描画要求は project 単位で null を置いて
   // 二重要求を防ぐ（応答で置き換わる）。再試行はキャッシュを消して要求し直す。
@@ -852,8 +847,6 @@ export default function App() {
         <AppHeader
           projectName={activeName()}
           screen={screen()}
-          states={states()}
-          current={current()}
           onScreenChange={next => { setBoxLocation(undefined); selectScreen(next); }}
           companionSide={companionSide()}
           onToggleCompanionSide={toggleCompanionSide}
@@ -1006,15 +999,9 @@ export default function App() {
               {renderControlBar("header")}
             </Show>
             <ChatLog
-              busy={activeBusy()}
               state={chat}
               logRef={(el) => (logEl = el)}
               engine={activeEngine()}
-              modelValue={pickerValue()}
-              modelPending={pendingModel()}
-              onModelChange={changeModel}
-              permissionMode={permissionModeValue()}
-              onPermissionModeChange={changePermissionMode}
               onPermissionDecide={decidePermission}
               onCodexRespond={(requestId, response) => {
                 const project_id = codexRequestProject();

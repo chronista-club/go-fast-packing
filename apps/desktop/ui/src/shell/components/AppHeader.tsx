@@ -9,7 +9,7 @@
  */
 import { For, Show } from "solid-js";
 import type { CompanionSide } from "./AppShell";
-import { type PhaseKind, type PhaseState, type ScreenKind } from "../../apps/estimate/phases";
+import { type ScreenKind } from "../../apps/estimate/phases";
 import { screenEntry } from "../packages";
 import { MAIN_WORKFLOW_SCREENS } from "../route";
 import ScreenPicker from "./ScreenPicker";
@@ -19,8 +19,6 @@ type AppHeaderProps = {
   projectName: string | null;
   /** Stage に出ている Screen。 */
   screen: ScreenKind;
-  states: Record<PhaseKind, PhaseState>;
-  current: PhaseKind;
   onScreenChange: (screen: ScreenKind) => void;
   companionSide: CompanionSide;
   onToggleCompanionSide: () => void;

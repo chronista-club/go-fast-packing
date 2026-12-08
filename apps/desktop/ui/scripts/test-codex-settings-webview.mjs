@@ -17,18 +17,18 @@ try {
   const bundle = await build({
     stdin: { contents: `
       import { render } from '@solidjs/web';
-      import ChatLog from './src/integrations/agent-chat/components/ChatLog';
+      import ChatControlBar from './src/integrations/agent-chat/components/ChatControlBar';
       import { emptyChatState } from './src/integrations/agent-chat/echoes';
       const post = value => window.webkit.messageHandlers.result.postMessage(JSON.stringify(value));
       window.addEventListener('error', event => post({ error: event.message }));
       const calls = [];
       const permission = { conversation_key: 'c', selected: 'full_access', effective: 'full_access', error: null };
-      const mount = (id, state, supportsMode = true) => render(() => ChatLog({
-        state, logRef: () => {}, engine: 'codex', modelValue: 'default', modelPending: false, onModelChange: () => {},
+      const mount = (id, state, supportsMode = true) => render(() => ChatControlBar({
+        placement: 'header', state, engine: 'codex', modelValue: 'default', modelPending: false, onModelChange: () => {},
         codexPermissionPending: false, onCodexPermissionChange: mode => calls.push(['permission', mode]),
         onCodexSelection: (model, effort) => calls.push(['selection', model, effort]),
         onCodexMode: supportsMode ? mode => calls.push(['mode', mode]) : undefined,
-        permissionMode: 'default', onPermissionModeChange: () => {}, onPermissionDecide: () => {},
+        permissionMode: 'default', onPermissionModeChange: () => {},
       }), document.getElementById(id));
       const legacy = emptyChatState(); legacy.codexPermission = permission;
       const shared = emptyChatState(); shared.codexPermission = permission;
