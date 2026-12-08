@@ -1,4 +1,3 @@
-//! Creo設定のIPC。ネットワーク待機中は案件ストアをlockしない。
 use super::{ProjectStore, UserEvent};
 use crate::creo::{self, Action, Atlas, connection::Service};
 use anyhow::{Result, anyhow, ensure};
@@ -23,6 +22,7 @@ fn directory(store: &ProjectStore, project: &str) -> Result<Option<PathBuf>> {
     ensure!(path.is_dir(), "案件フォルダが見つかりません");
     Ok(Some(path))
 }
+// ネットワーク待機中は案件ストアの lock を保持しない。
 pub(super) async fn handle(
     request_id: String,
     project_id: String,
@@ -55,14 +55,12 @@ struct ConnectionView {
     case_error: Option<String>,
 }
 
-// GUI通知と資格情報ストアの構築を外側に置き、同じ処理を一時案件で検証する。
 async fn execute(
     project_id: &str,
     action: Action,
     store: &Mutex<ProjectStore>,
     service: &Service,
 ) -> ConnectionView {
-    // 案件の読取失敗は、アプリ全体の認証操作を止めない。案件更新だけは厳格に拒否する。
     let context = (|| -> Result<_> {
         let guard = store.lock().map_err(|_| anyhow!("案件を読めません"))?;
         let target = directory(&guard, project_id)?;
@@ -115,7 +113,6 @@ async fn execute(
                     .ok_or_else(|| anyhow!("案件を選んでください"))?;
                 creo::save_selection(path, project_id, None, &[])?;
                 selected = None;
-                // 解除はオフラインでも可能。接続表示は次の再確認で確定する。
                 Ok((false, Vec::new()))
             }
         }
@@ -176,7 +173,6 @@ mod tests {
             test(&case, &id, Mutex::new(store), &runtime);
         });
     }
-    // 設計記録: GUI/Keychainを使わず、実処理の分岐順を確認する。
     #[test]
     fn disconnect_still_clears_credentials_when_case_is_unmounted() {
         with_case(|case, id, store, runtime| {

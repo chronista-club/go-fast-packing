@@ -1,4 +1,3 @@
-/** esbuild entry: Solid app を #root にマウント */
 import { render } from "@solidjs/web";
 import App from "./App";
 import AppearancePanel from "./shell/components/AppearancePanel";

@@ -51,7 +51,6 @@ export default function Premises(props:Props) {
     const id=local().selected==="new"?confirmationId():local().selected;
     const data=clone(content());
     const edits={...local().edits};if(local().selected==="new")delete edits.new;
-    // 固定IDを保存し、応答喪失時にも同じ入力で照合する。
     change({selected:id,edits:{...edits,[id]:data}});
     save("premise.save",id,data);
   };

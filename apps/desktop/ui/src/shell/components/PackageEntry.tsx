@@ -1,7 +1,6 @@
 import { TIERS, type ScreenEntry } from "../packages";
 import type { ScreenKind } from "../../apps/estimate/phases";
 
-/** 未実装の画面は準備中と示し、案件ホーム・資料へ戻れる入口を置く。共通機能を専門パッケージとして案内しない（spec 38）。 */
 export default function PackageEntry(props: {
   entry: ScreenEntry;
   projectName: string;

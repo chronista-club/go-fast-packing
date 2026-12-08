@@ -18,21 +18,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from mac_poppler import default_prefix, mach_o_files, stage_poppler_mac  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
-# 両 OS で同じ 4 本: デスクトップ、積算 MCP、図面 MCP、法令 MCP（gfp-app が隣を探す）
 MAC_BINARIES = ('gfp-app', 'gfp-estimate', 'gfp-plan', 'gfp-law')
 WINDOWS_BINARIES = ('gfp-app.exe', 'gfp-estimate.exe', 'gfp-plan.exe', 'gfp-law.exe')
-# Apache-2.0 第 4 条（ライセンス本文・NOTICE・第三者表示の同梱）および建築・積算・法規ドメイン免責書の配布物同梱
 LEGAL_FILES = ('LICENSE', 'NOTICE', 'DISCLAIMER.md', 'THIRD-PARTY-NOTICES.md')
 
-# Windows に同梱する Poppler（design 13、2026-10-20）。版と sha256 を固定し、照合できない zip は使わない。
-# 開発 PC の scoop と同じ配布物だが、scoop は Library/ しか展開しないので日本語の CMap（share/poppler）が欠ける。
 POPPLER_VERSION = '26.07.0-0'
 POPPLER_URL = ('https://github.com/oschwartz10612/poppler-windows/releases/download/'
                f'v{POPPLER_VERSION}/Release-{POPPLER_VERSION}.zip')
 POPPLER_SHA256 = 'a711b0563b06edc488583d28198b6734c5a494afbbd1b9d87d3d2866062fb7e2'
-# 配る bin の一式 = GFP が使う 3 本（pdfinfo / pdftotext / pdftoppm）と、それらが読み込む DLL の閉包。
-# zip の bin は 122 DLL（86 MB）あるが、GLib / Cairo / Kerberos 等は 3 本から辿れない。配る範囲を絞ると
-# サイズとライセンス表示の範囲が減る。POPPLER_VERSION を上げたら scripts/release/poppler_closure.py で出し直す。
 POPPLER_BIN_FILES = (
     'pdfinfo.exe', 'pdftotext.exe', 'pdftoppm.exe', 'poppler.dll',
     'deflate.dll', 'freetype.dll', 'icudt78.dll', 'icuuc78.dll', 'jpeg8.dll', 'lcms2.dll', 'lerc.dll',
@@ -44,10 +37,6 @@ POPPLER_BIN_FILES = (
 # アプリの隣のファイルを使わない（conda-forge の ucrt パッケージ自身が「Windows 10 より前だけ必要」と明記）。
 # GFP の対象は Windows 10 以降（WebView2 の前提）。抜いた一式で cad-pdf の Poppler 依存テストが通ることを確認済み。
 
-# 配る bin の各ファイルが属する部品とライセンス（GPL 対応、2026-10-21）。
-# 版は DLL の版情報から読んだもの。読めなかったもの（estimated=True）は Poppler のビルド日（2026-09-04）時点の
-# conda-forge 最新版と推定した。ライセンス文書は conda-forge の各パッケージの info/licenses/ を
-# scripts/release/poppler_licenses.py で取り出して LICENSES_DIR に置いている。
 POPPLER_COMPONENTS = (
     dict(name='Poppler', package='poppler', version='26.07.0', estimated=False, license='GPL-2.0-or-later',
          files=('pdfinfo.exe', 'pdftotext.exe', 'pdftoppm.exe', 'poppler.dll'),
@@ -92,9 +81,6 @@ POPPLER_COMPONENTS = (
 )
 LICENSES_DIR = ROOT / 'scripts/release/poppler-licenses'
 
-# WebView2 Evergreen Bootstrapper（design 13、2026-10-21）。Runtime が無い PC では installer がこれで導入する。
-# Microsoft が随時更新するファイルなので sha256 を固定せず、Microsoft の Authenticode 署名で照合する。
-# installer の [Code] が ExtractTemporaryFile で取り出すので、名前を固定する。
 WEBVIEW2_BOOTSTRAPPER_URL = 'https://go.microsoft.com/fwlink/p/?LinkId=2124703'
 WEBVIEW2_BOOTSTRAPPER_NAME = 'MicrosoftEdgeWebview2Setup.exe'
 
@@ -179,7 +165,6 @@ def stage_poppler(archive, dest, expected_sha256):
         raise FileExistsError(f'既存の成果物を上書きしません: {dest}')
     wanted = set(POPPLER_BIN_FILES)
     with zipfile.ZipFile(archive) as z:
-        # 先に全部を振り分けてから書く（欠け・不正なパスで途中まで置かない）
         plan = []
         for info in z.infolist():
             parts = Path(info.filename).parts
@@ -188,10 +173,10 @@ def stage_poppler(archive, dest, expected_sha256):
             # 展開先の外へ書かせない（照合済みでも念のため）
             if '..' in parts or Path(info.filename).is_absolute():
                 raise ValueError(f'不正なパスを含む zip です: {info.filename}')
-            # <top>/Library/bin/<一式> → bin/、<top>/share/poppler/* → share/poppler/*
             if parts[1:3] == ('Library', 'bin') and len(parts) == 4 and parts[3].lower() in wanted:
                 plan.append((info, dest / 'bin' / parts[3]))
                 wanted.discard(parts[3].lower())
+            # Scoop 配布物は Library/ しか展開せず日本語 CMap (share/poppler) が欠けるため完全アーカイブから補完する
             elif parts[1:3] == ('share', 'poppler'):
                 plan.append((info, dest / 'share' / 'poppler' / Path(*parts[3:])))
         if wanted:
@@ -307,7 +292,6 @@ def main():
         sign_mac(app, identity)
         signed = True
         poppler = mac_poppler_info(app)
-        # Applications への drag-install。staging は各実行の専用 output 内だけを使う。
         stage = output / 'dmg-staging'
         stage.mkdir()
         shutil.copytree(app, stage / 'GFP.app')

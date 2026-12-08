@@ -1,4 +1,3 @@
-//! アプリ外観。案件・Agent の設定から独立し、名前付き外観を保存する。
 use anyhow::ensure;
 use gfp_case_store::{codec::Kind, store::CaseFile};
 use serde::{Deserialize, Serialize};
@@ -52,7 +51,6 @@ fn valid_color(value: &str) -> bool {
     if let Some(hex) = value.strip_prefix('#') {
         return matches!(hex.len(), 3 | 4 | 6 | 8) && hex.bytes().all(|b| b.is_ascii_hexdigit());
     }
-    // Editor が生成する OKLCH literal。CSS式・URL・変数参照は保存しない。
     let Some(body) = value
         .strip_prefix("oklch(")
         .and_then(|v| v.strip_suffix(')'))

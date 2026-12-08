@@ -20,7 +20,6 @@ async function readBody(request,limit) {
   return Buffer.concat(chunks);
 }
 
-// このサーバーが扱うファイルは正本SVGと生成物のみ。任意パスは受け取らない。
 export function createStudioServer({assetDir,webDir}) {
   const token=randomBytes(24).toString('hex');
   const sourcePath=join(assetDir,'source.svg');

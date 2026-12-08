@@ -1,7 +1,3 @@
-//! gfp-app バイナリエントリポイント
-//!
-//! Windows GUI subsystem で build (console window 抑制)。
-//! VP の vp-app pattern 踏襲。
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
 fn main() -> anyhow::Result<()> {
@@ -16,6 +12,5 @@ fn main() -> anyhow::Result<()> {
         args.is_empty(),
         "GFPは起動引数を受け付けません。保存形式はKDLのみです。"
     );
-    // GUI アプリはコンソールが無いので、起動失敗をダイアログで見せてから終える（crate::startup）。
     gfp_app::app::run().inspect_err(gfp_app::startup::report_fatal)
 }

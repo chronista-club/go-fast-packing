@@ -1,44 +1,29 @@
-/**
- * 積算・図面ワークスペース共通の表示型・ページキャッシュ・資料一覧・書式ユーティリティ（純関数）。
- */
 import { type Snapshot } from "../../workspace/sources";
 import { basename } from "../../shared/path";
 
-// ---------------------------------------------------------------------------
-// 事実（Rust `estimate::SessionView` 等の serde 表現）
-// ---------------------------------------------------------------------------
 
 export type ItemConfidence = "confirmed" | "assumed" | "placeholder";
 
 export interface ItemView {
   quantity_evidence?: {value:number|null;unit:string|null;confidence:string|null;legacy_confidence:string|null}|null;
   id: string;
-  /** 工事種別（= section） */
   category: string;
   name: string;
   spec: string;
   quantity: number;
   quantity_decimal?: string | null;
   unit: string;
-  /** 単価（円） */
   unit_price: number;
-  /** 基本料（円）。null = 無し */
   base_price: number | null;
-  /** 根拠メモ（出典の図番はここから拾う） */
   note: string;
-  /** confirmed | assumed | placeholder（未知は assumed 扱い） */
   confidence: string;
   quantity_confidence?: string | null;
   price_basis?: { confidence: string; source: string; version: string; region: string; scope: string } | null;
-  /** unit_price_db | claude | manual */
   source: string;
-  /** 金額（円）。native が付ける */
   amount: number;
-  /** 出典（sessions.json v3）。空 = 未記録（note の図番 heuristics に倒す） */
   sources: SourceRefView[];
 }
 
-/** 出典の領域（ページ比率 0–1、左上原点 = RenderRegion と同じ）。 */
 export interface SourceRegionView {
   x0: number;
   y0: number;
@@ -46,10 +31,8 @@ export interface SourceRegionView {
   y1: number;
 }
 
-/** 明細の出典（gfp-estimate `SourceRef`）。`document_id` → `documents[].source_path` で図面が決まる。 */
 export interface SourceRefView {
   document_id: string;
-  /** 1 始まり */
   page: number;
   drawing_no: string | null;
   region: SourceRegionView | null;
@@ -60,15 +43,12 @@ export interface DocumentView {
   id: string;
   filename: string;
   is_primary: boolean;
-  /** 積算時の原本の sha256。台帳の現在値と違えば「差替後の図面」 */
   sha256: string | null;
-  /** 案件フォルダからの相対パス。null = 案件外 / 旧データ（描けない） */
   source_path: string | null;
 }
 
 export interface FlagView {
   check: string;
-  /** info | warn | critical */
   severity: string;
   message: string;
   field: string | null;
@@ -95,34 +75,20 @@ export interface SessionView {
   flags: FlagView[];
 }
 
-/** `gfp:page` の detail。`png` は data URL、失敗なら null + `error`。 */
 export interface PageEvent {
-  /** 描画要求との照合用。古い応答で再要求や案件切替を巻き戻さない。 */
   request_id?: string | null;
   project_id: string;
   file: string;
   page: number;
-  /** PDF の総ページ数（pdfinfo）。取れなければ null */
   pages: number | null;
   dpi: number | null;
   png: string | null;
   error: string | null;
-  /** ディスクキャッシュ hit だったか（Q6）。観測用 */
   cached?: boolean;
 }
 
-/**
- * GUI が **active な project** に持つページ画像の上限。ディスクにあるので溢れた分の再要求は安い（Q6）。
- * project を切り替えたら離れる側の分は捨てる（`App.tsx` `switchTo`）ので、メモリの上限は
- * これ × 1 ページ（150dpi の A3 で 0.3〜1.3 MB × base64 1.33）≈ 最大 30 MB 弱。
- */
 const PAGE_MEMORY_CAP = 16;
 
-/**
- * ページキャッシュへの追加（純関数）: 上限を超えたら**最も古く入れた**ものから捨てる（Map の挿入順 = FIFO。
- * 表示しただけでは順序を動かさない — 見直したページは再要求になるが、ディスクにあるので安い）。
- * 描画中の印（null）は数えない（応答で置き換わる）。既存キーの更新は末尾に入れ直す。
- */
 export function withPageCapped(
   pages: Map<string, PageEvent | null>,
   key: string,
@@ -142,23 +108,11 @@ export function withPageCapped(
   return next;
 }
 
-/** ページ画像のキャッシュキー。 */
 export function pageKey(file: string, page: number): string {
   return `${file}#${page}`;
 }
 
-// ---------------------------------------------------------------------------
-// 図面側の資料（セッションが束ねた PDF × 台帳の現在値）
-// ---------------------------------------------------------------------------
 
-/**
- * 図面側の 1 資料の状態:
- * - `ok`: 案件フォルダにあり、積算時と同じ中身
- * - `revised`: 案件フォルダにあるが sha256 が積算時と違う（差替後の図面 = L-4 の pdf_changed）
- * - `placeholder`: 未ダウンロード（読むと暗黙 DL が走るので描かない）
- * - `missing`: 台帳に無い（移動 / 削除 / 未スキャン）
- * - `unlinked`: 案件フォルダ外 / 旧データ（`source_path` 無し）。描けない
- */
 export type DrawingDocStatus =
   | "ok"
   | "revised"
@@ -168,26 +122,14 @@ export type DrawingDocStatus =
 
 export interface DrawingDoc {
   id: string;
-  /** タブに出す名前（ファイル名） */
   label: string;
-  /** 描くファイル（案件フォルダからの相対パス）。null = 描けない */
   file: string | null;
-  /** 台帳が知るページ数（sheets の行数）。0 なら null（描画結果の pages で埋まる） */
   pages: number | null;
   status: DrawingDocStatus;
   primary: boolean;
-  /** 積算セッションが束ねた資料か。false = 台帳にあるだけの受領図（参照のみ、出典ジャンプの飛び先） */
   bundled: boolean;
 }
 
-/**
- * 図面側に並べる資料（純関数）: **セッションが束ねた資料**（主図面を先頭、あとはセッションの順）に続けて、
- * **台帳にあって束ねていない PDF**（受領図の残り、`bundled: false`）を並べる。明細の出典（`sheetRefsOf`）は
- * 台帳の全 PDF を指しうるので、図面側も台帳の全 PDF を描けないと出典へ飛べない（レビュー指摘）。
- * 束ねた資料は台帳（現在の受領図）と突き合わせて状態を付ける。台帳が無ければ束ねた資料は全部 `missing`
- * （描けるかは描いてみるまで分からないが、案内は出せる）。セッションが無くても台帳の PDF は並ぶ
- * （Agent に頼む前から図面は見られる）。
- */
 export function drawingDocsOf(
   session: SessionView | null,
   snapshot: Snapshot | null,
@@ -243,7 +185,6 @@ export function drawingDocsOf(
   ];
 }
 
-/** 資料の状態の短い説明（図面側に出す）。ok は空。 */
 export function drawingDocHint(status: DrawingDocStatus): string {
   switch (status) {
     case "ok":
@@ -259,9 +200,6 @@ export function drawingDocHint(status: DrawingDocStatus): string {
   }
 }
 
-// ---------------------------------------------------------------------------
-// 表示の語彙
-// ---------------------------------------------------------------------------
 
 export function confidenceLabel(c: string): string {
   switch (c) {
@@ -274,7 +212,6 @@ export function confidenceLabel(c: string): string {
   }
 }
 
-/** 金額（円）の表示: 3 桁区切り。負も同じ。 */
 export function formatYen(n: number): string {
   const sign = n < 0 ? "-" : "";
   return `${sign}${Math.abs(Math.trunc(n))
@@ -282,7 +219,6 @@ export function formatYen(n: number): string {
     .replace(/\B(?=(\d{3})+(?!\d))/g, ",")}`;
 }
 
-/** 数量の表示: 小数 2 桁まで、末尾 0 は落とす、3 桁区切り。 */
 export function formatQty(q: number): string {
   const fixed = Math.round(q * 100) / 100;
   const [int, frac] = fixed.toString().split(".");

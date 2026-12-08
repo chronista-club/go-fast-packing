@@ -1,4 +1,3 @@
-//! 工程へ、同じ読取時点の積算正本を投影する。ファイル I/O はここだけ。
 use crate::echoes::workspace;
 use std::{collections::HashMap, path::Path};
 
@@ -37,8 +36,6 @@ impl SessionsSnapshot {
     }
 }
 
-/// 「現在のセッション」の並び: 更新の新しい順（RFC3339 の Z 表記は文字列順 = 時刻順）。同時刻は id で
-/// 決定論。
 pub(crate) fn cmp_newest_first(
     (a_updated, a_id): (&str, &str),
     (b_updated, b_id): (&str, &str),

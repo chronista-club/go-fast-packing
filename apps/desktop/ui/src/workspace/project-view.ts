@@ -1,4 +1,3 @@
-/** 案件表示の状態遷移。Chatの状態やDOM/IPCは持たない。 */
 import {
   DEFAULT_SHELL,
   EMPTY_FACTS,
@@ -23,7 +22,6 @@ export interface ProjectViewState {
   epoch: string;
   panePending: Map<string, string>;
   paneErrors: Map<string, string>;
-  /** attach後の初回復元を待ち、未読の設定を既定値で上書きしない。 */
   paneRestored: boolean;
   paneEdits: Partial<ShellState>;
   paneSaveDeferred: boolean;
@@ -31,11 +29,8 @@ export interface ProjectViewState {
   facts: Map<string, PhaseFacts>;
   sources: Map<string, SourcesEvent>;
   pages: Map<string, Map<string, PageEvent | null>>;
-  /** 図面文書（`gfp:plan`、design 16）。案件ごと */
   plans: Map<string, PlanView>;
-  /** 案件ごとに最後に受け取った `gfp:plan` の番号（集め始めた順）。古い配信を捨てるのに使う */
   planSeq: Map<string, number>;
-  /** 同じく `gfp:phases`（工程の事実）の番号。図面文書と同じ集めで同じ番号が付く */
   factsSeq: Map<string, number>;
 }
 
@@ -63,7 +58,6 @@ export function emptyProjectView(): ProjectViewState {
     factsSeq: new Map(),
   };
 }
-// 人による切替もnative通知による切替も、同じ境界で表示状態を切り替える。
 export function activateProject(
   state: ProjectViewState,
   id: string | null,
@@ -136,11 +130,6 @@ export function receiveSources(
   };
 }
 
-/**
- * 案件ごとに最後に受け取った番号と比べ、古い配信なら null（捨てる）。受け取るなら、番号を覚えた新しい表。
- * 番号は native が集め始めた順に付ける（増えるだけ）。配り直しは並んで走るので、届く順と読んだ順が入れ替わりうる。
- * 番号の無い配信（番号を付ける前の native）は受け取る。
- */
 function fresh(seen: Map<string, number>, event: { project_id: string; seq?: number }): Map<string, number> | null {
   const last = seen.get(event.project_id);
   if (event.seq != null && last != null && event.seq < last) return null;
@@ -165,13 +154,10 @@ export function receiveFacts(
   };
 }
 
-/** `gfp:plan`（図面文書の事実、design 16）を案件ごとに置き換える。 */
 export function receivePlan(
   state: ProjectViewState,
   event: PlanEvent,
 ): ProjectViewState {
-  // 集め始めた順で古い配信は捨てる。別の配り直し（Agent の turn の完了など）が、画面の採用より前に読み始めて後から届くと、
-  // 新しい版を古い版で上書きしてしまう（team-b の deep レビュー、2026-11-20）。
   const planSeq = fresh(state.planSeq, event);
   if (!planSeq) return state;
   const plans = new Map(state.plans);
@@ -179,7 +165,6 @@ export function receivePlan(
   return { ...state, plans, planSeq };
 }
 
-/** 人が操作した項目だけを記録する。false・nullへの明示変更も保持する。 */
 export function editPane(state: ProjectViewState, patch: Partial<ShellState>): ProjectViewState {
   return {
     ...state,
@@ -209,7 +194,6 @@ export function receivePane(
   };
 }
 
-/** 描画要求を予約する。再試行も新しい要求番号を使う。 */
 export function beginPage(
   state: ProjectViewState,
   file: string,
@@ -245,7 +229,6 @@ export function beginPage(
   };
 }
 
-/** 案件削除時にその案件の表示材料を捨てる。 */
 export function forgetProject(
   state: ProjectViewState,
   id: string,

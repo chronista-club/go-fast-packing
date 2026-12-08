@@ -1,4 +1,3 @@
-// 設計記録: 実AppのIPC境界とDOMを通す。実agent/WebViewの確認とは別。
 import { afterEach, beforeAll, expect, test } from "bun:test";
 import { build } from "esbuild";
 import { solidPlugin } from "../../../scripts/solid-plugin.mjs";
@@ -76,7 +75,6 @@ function mount(pane?: Record<string, unknown>, deferPane = false) {
     editor = null;
     emit("gfp:appearance-window",{open:false});
   };
-  // nativeのtransportだけをfixture化し、本体とEditorは別々のDOMで実コードを動かす。
   Object.assign(win,{ipc:{postMessage:(raw:string) => {
     const message = JSON.parse(raw);
     messages.push(message);
@@ -271,7 +269,6 @@ test("保存したSTEPと案を復元し、遅い復元値や旧工程通知で�
 
 const savedPane = {last_screen:"project",estimate_session_id:"older",estimate_step:"pricing",companion_open:true,companion_side:"left"};
 
-// 設計記録: 外観を調整しても業務画面と入力中の会話を維持する。
 test("設定からCreo Editorを開閉してもSTEPとチャット入力を保持する", () => {
   const m = mount({...savedPane,last_screen:"estimate-v2"});
   m.reply(m.latest("estimate_read")!,"older");
@@ -293,7 +290,6 @@ test("設定からCreo Editorを開閉してもSTEPとチャット入力を保�
   expect(m.latest("submit")).toBeUndefined();
 });
 
-// 設計記録: 操作案を実データと既存Composerへつなぐ。
 test("前後のSTEP移動は閲覧だけを変え、端で止まり、次へ渡す内容を示す", () => {
   const m = mount({...savedPane,last_screen:"estimate-v2",estimate_step:"documents"});
   m.reply(m.latest("estimate_read")!,"older");
@@ -393,7 +389,6 @@ function openAppearance(m: ReturnType<typeof mount>) {
 function appearanceReply(m: ReturnType<typeof mount>, request: Record<string, any>, values: object, error: string | null = null) {
   m.emit("gfp:appearance", {request_id:request.request_id, theme:request.theme, preset:request.preset, values, error});
 }
-// 保存済みの外観を保持する本体controllerの検証。
 let appearanceSeq = 0;
 function appearanceAction(m: ReturnType<typeof mount>, intent: Record<string, unknown>) {
   const current = m.latest("state")!.state;
@@ -407,7 +402,6 @@ function changeTextColor(m: ReturnType<typeof mount>, value: string) {
 }
 function appearanceState(m: ReturnType<typeof mount>) { return m.latest("state")!.state.state; }
 
-// 設計記録: Editorは業務画面に重ねずnativeの別窓を要求する。
 test("Editorを別窓で開く要求を送り、本体のSTEPとチャットを維持する", () => {
   const m = mount({...savedPane,last_screen:"estimate-v2"});
   const composer = m.doc.querySelector<HTMLTextAreaElement>(".chat-input textarea")!;
@@ -553,7 +547,6 @@ test("別窓の作成失敗を本体で知らせ、チャットを保持する",
   expect(m.editor).toBeNull();
 });
 
-// 設計記録: Editor内のテーマ選択を、本体の保存経路につなぐ。
 function selectEditorTheme(m: ReturnType<typeof mount>, id: string) {
   const choice = m.editor!.document.querySelector<HTMLInputElement>(`input[name="editor-theme"][value="${id}"]`);
   expect(choice, `Editor theme: ${id}`).not.toBeNull();
@@ -988,7 +981,6 @@ test("案件追加は直接OSフォルダ選択を要求し、選択後にだけ
   expect(m.latest("pick_case_dir")).toEqual({type:"pick_case_dir"});
   expect(m.doc.querySelector(".sidebar-new-form")).toBeNull();
   expect(m.latest("create_project")).toBeUndefined();
-  // OS側のキャンセルでは結果イベントが来ない。選択時だけフォームを表示する。
   m.emit("gfp:case-dir-picked", {path:"/tmp/new-case",suggested_name:"新規案件"});
   expect(m.doc.querySelector<HTMLInputElement>(".sidebar-new-name")!.placeholder).toBe("新規案件");
   expect(m.latest("create_project")).toBeUndefined();
@@ -1187,7 +1179,6 @@ test("採用時の根拠と版を表示し、未保存の訂正を採用せず�
 });
 function strategyFixture() {
   const m=mount();m.choosePackage("estimate-v2");m.reply(m.latest("estimate_read")!,null);m.select("older");
-  // KDL/JSONの返却ではキー順が入力時と異なる。値が同じなら未保存と判定しない。
   const content={hold_policy:"厚さ未回答は保留",summary:"1階の床を先に整理",work_order:["資料と条件の確認","床の数量拾い"]};
   const basis={documents:[{id:"pdf",filename:"保存時.pdf",sha256:null,size:null,source_path:null}],reading_status:"unrecorded",premises:[{id:"premise",draft:{title:"厚さ",statement:"未回答",scope:{kind:"unspecified"},status:"on_hold",evidence:"",application:"",sources:[],confirmation_ids:[]},adopted:null,review_item_ids:[]}],confirmations:[{id:"question",question:"厚さは?",evidence:"",item_ids:[],answer:null}],premise_reviews:[],items:[{id:"floor",name:"保存時の床"}]};
   const draft={content,source_revision:3,saved_revision:4,basis};
@@ -1230,7 +1221,7 @@ test("確定基準は保存時の資料・条件を表示し、上流変更で�
   const fixed=m.doc.querySelector('[aria-label="確定済みの作業基準"]')!;
   expect(fixed).not.toBeNull();for(const label of ["保存版4","確定版5","読取履歴未記録","未採用","保留","対象不明","未回答","保存時の床","要見直し"])expect(fixed.textContent,label).toContain(label);
   expect(m.button("保存済み方針を確定").disabled).toBe(true);
-  expect(m.button("方針の下書きを保存").disabled).toBe(false); // 同じ内容でも根拠を再保存できる
+  expect(m.button("方針の下書きを保存").disabled).toBe(false);
   m.fill("方針の本文","未保存の変更");expect(fixed.textContent).toContain(m.content.summary);expect(fixed.textContent).not.toContain("未保存の変更");
   fixed.querySelector<HTMLButtonElement>('button')!.click();expect(m.latest("estimate_document")).toMatchObject({document_id:"pdf",original:"adopted",revision:4});
 });
@@ -1550,7 +1541,6 @@ test("案件ホームの一貫フローから最新積算案・成果品画面�
   m.click("積算案「採用案」（版3）を開く");
   expect(m.latest("screen_changed")).toMatchObject({ screen: "estimate-v2", estimate_session_id: "older" });
 
-  // 案を未選択に戻したとき、中央の空状態からワンクリックで案カード選択または初手作成相談ができる
   m.select("");
   m.reply(m.latest("estimate_read")!, null);
   const composer = m.doc.querySelector<HTMLTextAreaElement>(".chat-input textarea")!;
@@ -1565,13 +1555,11 @@ test("案件ホームの一貫フローから最新積算案・成果品画面�
   expect(m.latest("estimate_read")).toMatchObject({ session_id: "older" });
   m.reply(m.latest("estimate_read")!, "older");
 
-  // STEP 5（金額算定）でも「数量と関連費用の採用」（Costing）が表示され、STEP別の相談ボタンが動く
   m.click("金額算定");
   expect(m.doc.querySelector('[aria-label="数量と関連費用の採用"]')).not.toBeNull();
   m.click("単価と単価根拠・包含範囲を整理する（チャットで頼む）");
   expect(composer.value).toContain("単価根拠");
 
-  // STEP 6（見積確認）から成果品・納品画面へ直接遷移できる
   m.click("見積確認");
   m.click("成果品・納品を開く");
   expect(m.latest("screen_changed")).toMatchObject({ screen: "delivery" });
@@ -1671,14 +1659,12 @@ test("積算案の状況サマリ・数量拾いからのCAD数量連携と相�
     },
   });
 
-  // 1. コンテキストバーに合計金額・確度内訳・未解決の確認事項件数が表示される
   const ctx = m.doc.querySelector('[aria-label="積算案の状況"]')!;
   expect(ctx).not.toBeNull();
   expect(ctx.textContent).toContain("確定 1 / 要確定 1");
   expect(ctx.textContent).toContain("保存合計 69,480 円");
   expect(ctx.textContent).toContain("未解決の確認事項 1 件");
 
-  // 2. 数量拾い STEP の要確認・未確定フィルター
   const qtyTargets = () => [...m.doc.querySelectorAll(".quantity-targets li")].map(li => li.textContent);
   expect(qtyTargets()).toHaveLength(2);
   m.click("要確認・未確定のみ (1)");
@@ -1687,7 +1673,6 @@ test("積算案の状況サマリ・数量拾いからのCAD数量連携と相�
   m.click("すべて (2)");
   expect(qtyTargets()).toHaveLength(2);
 
-  // 3. 数量拾い STEP から CAD の数量取り込み・照合をチャットに頼める
   const composer = m.doc.querySelector<HTMLTextAreaElement>(".chat-input textarea")!;
   m.click("CAD の数量を取り込む・照合（チャットで頼む）");
   expect(composer.value).toContain("plan_quantities");
@@ -1695,7 +1680,6 @@ test("積算案の状況サマリ・数量拾いからのCAD数量連携と相�
   composer.value = "";
   composer.dispatchEvent(new m.win.Event("input", { bubbles: true }));
 
-  // 4. 金額算定 STEP の要確認・未確定フィルター
   m.click("金額算定");
   const pricingGroup = m.doc.querySelector('[aria-label="金額明細の絞り込み"]')!;
   const pricingRows = () => [...m.doc.querySelectorAll(".estimate-workspace-table tbody tr")].map(tr => tr.textContent);
@@ -1706,7 +1690,6 @@ test("積算案の状況サマリ・数量拾いからのCAD数量連携と相�
   [...pricingGroup.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent?.includes("すべて"))!.click();
   expect(pricingRows()).toHaveLength(2);
 
-  // 5. 数量拾い STEP から CAD の数量 STEP へ直接遷移できる
   m.click("数量拾い");
   m.click("CAD の数量STEPを開く");
   expect(m.latest("screen_changed")).toMatchObject({ screen: "cad", cad_step: "quantities" });

@@ -1,4 +1,3 @@
-//! 外観の操作窓。本体の状態を表示し、外観の操作だけを本体へ返す。
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tao::{
@@ -50,7 +49,6 @@ pub enum Intent {
     Reload,
 }
 
-/// Editor窓からは案件・Agent・ファイル保存のIPCを直接受け付けない。
 fn parse_panel(raw: &str) -> Option<PanelCommand> {
     #[derive(Deserialize)]
     struct Envelope {
@@ -62,7 +60,7 @@ fn parse_panel(raw: &str) -> Option<PanelCommand> {
 }
 
 pub(crate) struct EditorWindow {
-    // WebViewを先にdropし、ホストWindowより長生きさせない。
+    // ホスト Window より先に WebView を drop させるため宣言順を維持する。
     pub webview: WebView,
     pub window: Window,
     pub ready: bool,

@@ -1,4 +1,3 @@
-//! Box Drive 一覧表示で用いるフォルダ・ファイル項目の共通型定義。
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Deserialize, Serialize)]

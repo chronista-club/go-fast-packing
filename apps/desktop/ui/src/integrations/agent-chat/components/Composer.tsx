@@ -1,4 +1,3 @@
-/** Echoes ChatView — Composer（入力欄 + 送信）。IME ガードは D4c から維持。 */
 import { Show, createSignal } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { ImageAttachmentList, MAX_IMAGE_BYTES, type createImageAttachments } from "@chronista-club/agent-chat/images";
@@ -8,17 +7,12 @@ interface ComposerProps {
   busy: boolean;
   onInput: (text: string) => void;
   onSend: () => void;
-  /** 実行中の応答だけを停止する。host は維持する。 */
   onStop?: () => void;
   stopping?: boolean;
   stopDisabled?: boolean;
-  /** S2: 頼むボタン（「チャットに依頼文を入れる」など）でフォーカスするため App が textarea を受け取る。 */
   inputRef?: (el: HTMLTextAreaElement) => void;
-  /** 画像の添付（共有、design 12）。engine が画像を読めない会話では拾わない（`take` が空を返す）。 */
   images?: ReturnType<typeof createImageAttachments>;
-  /** 応答中に入力を Codex の送信待ちの列へ積む。無ければボタンを出さない。 */
   queue?: { disabled: boolean; onQueue: () => void };
-  /** 下部配置（`placement === "composer"`）のときに差し込む設定バー（`<ChatControlBar />`、design 44 §1.6）。 */
   controls?: JSX.Element;
 }
 
@@ -30,7 +24,6 @@ export default function Composer(props: ComposerProps) {
     // （WebKit が変換中キー入力に付ける値）も見る。これを怠ると日本語入力の変換確定の
     // たびに未確定文が送信される（実機 E2E で「この」「せっしょんのcwd」が暴発した回帰）。
     if (e.isComposing || e.keyCode === 229) return;
-    // Enter=送信 / Shift+Enter=改行。
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       props.onSend();
@@ -61,14 +54,12 @@ export default function Composer(props: ComposerProps) {
         value={props.value}
         onInput={(e) => props.onInput(e.currentTarget.value)}
         onKeyDown={onKeyDown}
-        // ⚠️ 画像の判定と preventDefault は同期（`take` が同期で File を確定する）。画像が無ければ text を貼らせる。
         onPaste={(e) => {
           const files = props.images?.take(e.clipboardData) ?? [];
           if (files.length === 0) return;
           e.preventDefault();
           void props.images?.attach(files);
         }}
-        // dragover ではファイルの中身が読めない。受け付ける会話なら drop の合図だけ出す。
         onDragOver={(e) => { if (props.images?.enabled()) e.preventDefault(); }}
         onDrop={(e) => {
           const files = props.images?.take(e.dataTransfer) ?? [];

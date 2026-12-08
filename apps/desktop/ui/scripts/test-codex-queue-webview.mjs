@@ -1,8 +1,3 @@
-/**
- * macOS の実 WKWebView で、Codex の送信待ちの列と画像添付（design 12）を検証する。
- * 列の行と操作・画像の貼り付けで付くチップと外す操作・「次に実行」ボタンを確かめる。
- * 引数に出力先を渡すと画面を PNG で保存する（見た目の確認用）。
- */
 import { build } from 'esbuild';
 import { solidPlugin } from './solid-plugin.mjs';
 import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';

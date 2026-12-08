@@ -1,12 +1,3 @@
-/**
- * AppHeader — アプリ全体軸のヘッダ（docs/PANE-MECHANISM.md §2）。
- *
- * ここに置くのは「アプリ / プロジェクトの属性」だけ。会話の属性（model picker・
- * コストメーター・context ゲージ）は Companion 側に属するため持ち上げない。
- *
- * S2: PhaseStrip（工程ストリップ = ナビ）がここに入る。R2 の暫定タブ（会話 / 資料）は
- * 置き換わった — 会話は Screen ではなくチャットパネル（Companion）に移った。
- */
 import { For, Show } from "solid-js";
 import type { CompanionSide } from "./AppShell";
 import { type ScreenKind } from "../../apps/estimate/phases";
@@ -15,9 +6,7 @@ import { MAIN_WORKFLOW_SCREENS } from "../route";
 import ScreenPicker from "./ScreenPicker";
 
 type AppHeaderProps = {
-  /** active なプロジェクト名（未確定なら null）。 */
   projectName: string | null;
-  /** Stage に出ている Screen。 */
   screen: ScreenKind;
   onScreenChange: (screen: ScreenKind) => void;
   companionSide: CompanionSide;
@@ -46,7 +35,7 @@ export default function AppHeader(props: AppHeaderProps) {
           }</For>
         </nav>
       </Show>
-      {/* チャットパネルの左右位置。「使ってみて決める」ための設定（PANE-MECHANISM §2）。 */}
+      {/* チャットパネルの左右位置切替。 */}
       <button
         class="app-header-side-toggle"
         onClick={props.onToggleCompanionSide}

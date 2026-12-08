@@ -1,12 +1,3 @@
-/**
- * DrawingPane — 積算 Screen の図面側（S3、docs/PANE-MECHANISM.md §7）。
- *
- * セッションが束ねた資料（PDF）をタブに、選んだ資料のページを画像で見せる。画像は native が pdftoppm で
- * 描いて `gfp:page` で返す（要求は container の `onRenderPage`、ここは表示だけ）。
- * 明細行の選択で container が `file` / `page` を動かす（出典の図番 → 台帳の図面）。
- *
- * 描けない資料（未ダウンロード / 台帳に無い / 案件外）は理由の文を出す（無反応にしない）。
- */
 import { createEffect, For, Show } from "solid-js";
 import type { SheetEntry } from "../sources";
 import {
@@ -19,17 +10,12 @@ import {
 type Zoom = "fit" | "actual";
 
 type DrawingPaneProps = {
-  /** 図面タスクでは積算への利用状況を表示しない。既存積算画面は既定のまま。 */
   purpose?: "estimate" | "cad";
   docs: DrawingDoc[];
-  /** 選択中の資料（`DrawingDoc.file`）。null = 何も選べない */
   file: string | null;
   page: number;
-  /** 表示中のページの画像。undefined = 未要求、null = 描画中 */
   image: PageEvent | null | undefined;
-  /** 表示中のページの図面（台帳）。図番・図面名の見出しに使う */
   sheet: SheetEntry | null;
-  /** 出典の領域（ページ比率、左上原点）。構造化された出典で飛んだときだけ。null = 無し */
   region: SourceRegionView | null;
   zoom: Zoom;
   onSelectDoc: (file: string) => void;
@@ -40,21 +26,17 @@ type DrawingPaneProps = {
 
 export default function DrawingPane(props: DrawingPaneProps) {
   const current = () => props.docs.find((d) => d.file != null && d.file === props.file) ?? null;
-  // 出典の領域を画面内に（画像が載った後 / 領域が変わった後の次フレームで）
   let regionEl: HTMLDivElement | undefined;
   const reveal = () =>
     requestAnimationFrame(() =>
       regionEl?.scrollIntoView({ block: "center", inline: "center", behavior: "smooth" }),
     );
-  // 画像が変わる遷移は onLoad が担当し、同じ画像のまま領域だけ変わったときだけここで寄せる
-  // （両方で呼ぶと smooth scroll が二重に走る。レビュー指摘）
   createEffect(
     () => [props.region, props.image?.png] as const,
     ([region, png], prev) => {
       if (region && prev && prev[1] === png) reveal();
     },
   );
-  // 総ページ数: 描画結果（pdfinfo）> 台帳の枚数 > 不明
   const pages = () => props.image?.pages ?? current()?.pages ?? null;
   const canPrev = () => props.page > 1;
   const canNext = () => {

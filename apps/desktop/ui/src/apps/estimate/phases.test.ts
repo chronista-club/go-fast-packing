@@ -1,8 +1,3 @@
-/**
- * 工程の判定（S2、docs/PANE-MECHANISM.md §6）— 純関数。
- *
- * native は事実（`gfp:phases`）を配るだけで、現在地・完了・未着手はここで決める。
- */
 import { describe, expect, test } from "bun:test";
 import {
   applyPaneState,
@@ -21,7 +16,6 @@ import {
   type ShellState,
 } from "./phases";
 
-// 設計記録: 新しいパッケージも案件別の画面設定として往復する。spec 38 の区分変更でも画面IDは変えない。
 test("共通・専門パッケージの画面を復元しても積算案・STEPとチャットの配置を保持する", () => {
   for (const screen of ["estimate-v2", "cad", "bim-cim", "model", "survey", "drawing-review", "site", "delivery"] as const) {
     const restored = applyPaneState(DEFAULT_SHELL, {project_id:"a",pane:{last_screen:screen,
@@ -32,7 +26,6 @@ test("共通・専門パッケージの画面を復元しても積算案・STEP�
   }
 });
 
-// design 39: CAD の閲覧中 STEP も案件別の画面設定。未知の値は捨てて先頭 STEP に倒す（画面側の既定）。
 test("CADのSTEPを案件別の画面設定として往復し、未知のSTEPは捨てる", () => {
   const restored = applyPaneState(DEFAULT_SHELL, {project_id:"a",pane:{last_screen:"cad",cad_step:"elevation",
     estimate_step:"quantities",companion_open:true,companion_side:"right"}}, "a", EMPTY_FACTS);
@@ -148,7 +141,6 @@ describe("normalizePaneState（復元の検証）", () => {
       companion_open: false,
       companion_side: "right",
     });
-    // 型の不正（文字列 "true"）は false
     expect(normalizePaneState({ last_screen: "sources", companion_open: "true" as unknown as boolean })?.companion_open).toBe(false);
     expect(normalizePaneState(null)).toBeNull();
     expect(normalizePaneState(undefined)).toBeNull();

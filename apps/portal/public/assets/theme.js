@@ -1,18 +1,3 @@
-/*
- * GFP 共通 theme switcher runtime
- *
- * @chronista-club/creo-ui@0.25.0 tokens.css の [data-theme="{id}"] 切替を制御する。
- * localStorage で永続化、FOUC 回避は <head> で theme-init.js を同期読み込み推奨。
- *
- * API: window.__gfpTheme
- *   current(): string  — 現在の theme id
- *   set(id): void       — theme 切替 + 永続化 + event 発火
- *   subscribe(cb): ()   — unsubscribe 関数を返す
- *   list: Theme[]       — 8 テーマ (primary / experimental)
- *   mount(el): void     — el の中に UI (primary 2 択 + experimental 6 展開) を注入
- *
- * event: 'gfp-theme-change' を window に dispatch (detail: { id })
- */
 (function () {
   var LS_KEY = 'gfp-theme';
   var THEMES = [
@@ -48,7 +33,6 @@
     return function () { listeners.delete(cb); };
   }
 
-  // ─────────────── style (idempotent inject) ───────────────
   var STYLE_ID = 'gfp-theme-switcher-style';
   function injectStyleOnce() {
     if (document.getElementById(STYLE_ID)) return;
@@ -98,7 +82,6 @@
       el.appendChild(b);
     });
 
-    // experimental expand
     var wrap = document.createElement('span');
     wrap.className = 'wrap';
     var exp = document.createElement('button');

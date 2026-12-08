@@ -1,6 +1,5 @@
 import { readModel, updateLogo } from './logo-model.mjs';
 
-// q=(x-z)/2、v=(x+z)/2-y。等角投影を逆算し、3面を各平面に戻す。
 export function createLogo3D(source) {
   const model = readModel(source);
   const svg = updateLogo(source);
@@ -10,7 +9,6 @@ export function createLogo3D(source) {
   const left = points('left').map(([q, v]) => [leftZ + 2*q, leftZ + q - v, leftZ]);
   const lowerX = left[1][0];
   const lower = points('lower').map(([q, v]) => [lowerX, lowerX - q - v, lowerX - 2*q]);
-  // 天板以外は薄い板。正面の輪郭を保ち、背面方向にのみ厚みを足す。
   const panelThickness = 6;
   return {parts: [
     {name:'top', front:top, normal:[0,1,0], extrusion:[0,-model.parameters.topThickness.value,0], color:model.parameters.topColor.value},

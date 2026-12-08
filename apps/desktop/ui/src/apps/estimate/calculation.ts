@@ -29,7 +29,6 @@ export function calculationInput(form:CalculationForm):CalculationInput|null {
   if([model.width,model.length,model.thickness].some(d=>!Number.isFinite(d.mm)||!d.evidence.note.trim())||model.deductions.some(d=>![d.x_mm,d.y_mm,d.width_mm,d.length_mm].every(Number.isFinite)||!d.id.trim()||!d.counterpart_item_id||!d.evidence.note.trim()))return null;
   return {kind:"included",model};
 }
-// JSON/KDLのキー順に依存せず、入力の値だけを比較する。
 const canonical=(value:unknown):unknown=>Array.isArray(value)?value.map(canonical):value&&typeof value==="object"?Object.fromEntries(Object.entries(value).sort(([a],[b])=>a.localeCompare(b)).map(([k,v])=>[k,canonical(v)])):value;
 export const sameCalculation=(a:unknown,b:unknown)=>JSON.stringify(canonical(a))===JSON.stringify(canonical(b));
 export const calculationStale=(r?:CalculationReview)=>!!r&&(r.draft_changed||r.strategy_changed||r.upstream_changed||r.target_changed||r.missing_item_ids.length>0||r.invalid_sources||r.basis_unconfirmed);

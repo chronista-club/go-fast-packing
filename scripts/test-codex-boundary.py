@@ -110,7 +110,6 @@ class Rpc:
             params = value["params"]
             self.thread_settings[params["threadId"]] = params["threadSettings"]
         if "method" in value and "id" in value:
-            # No escalation/permission grants are ever approved by this fixture.
             self.send({"id": value["id"], "error": {"code": -32601, "message": "No test approval"}})
         return value
 
@@ -156,8 +155,6 @@ def main(manifest_path):
         path.mkdir(parents=True, exist_ok=True)
     (cwd / "shortcut").symlink_to(paths["outside"], target_is_directory=True)
     config = paths["codex"] / "config.toml"
-    # app-server records project trust on first start. Predeclare it in this
-    # synthetic config so the byte comparison isolates permission persistence.
     project = next((p for p in [cwd, *cwd.parents] if (p / ".git").exists()), cwd)
     config.write_text('approval_policy="never"\napprovals_reviewer="user"\n'
                       'sandbox_mode="danger-full-access"\ncli_auth_credentials_store="file"\n'
@@ -291,8 +288,6 @@ def main(manifest_path):
                 finish_turn(rpc, offset, turn_id, label, files, expected)
 
             def paused_queue(rpc, tid, active_mode, selected, label):
-                # Wait for an actual running command, then interrupt immediately;
-                # this leaves a queued input for the manual resume path.
                 server.calls = 0
                 server.command = "/bin/sleep 30"
                 params = copy.deepcopy(manifest["modes"][active_mode]["turn"])

@@ -1,14 +1,3 @@
-/**
- * AppShell — 「工程 = 画面」の器（docs/PANE-MECHANISM.md §2）。
- *
- * 原理:「中央 = その人がいまやること、左右 = いつも同じ道具」。
- * Header / Sidebar / Stage / Companion の 4 スロットを CSS grid で並べるだけで、
- * 各スロットの中身は知らない（差し込み口に徹する）。
- *
- * Companion の左右位置は未確定のため `side` で切り替えられる（grid-template-areas
- * の宣言だけが変わり、子コンポーネントは不変）。Stage が中央であることは設計原理
- * そのものなので動かさない。
- */
 import { createSignal, For, onCleanup } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import folderIcon from "@phosphor-icons/core/assets/regular/folder-simple.svg";
@@ -25,16 +14,12 @@ type AppShellProps = {
   companion: JSX.Element;
   /** チャットパネルの位置（既定 right）。使ってみて決めるための設定。 */
   companionSide: CompanionSide;
-  /** 3x3 Principal Layout（design 43）の pseudo-route */
   route?: string;
-  /** 現在の Scene（workspace / drive / settings） */
   scene?: ShellScene;
-  /** 左 Rail（cases / drive / settings）の選択通知 */
   onSelectRail?: (rail: ShellRailId) => void;
 };
 
 export default function AppShell(props: AppShellProps) {
-  // ウインドウ単位。案件の切替では開閉をリセットしない。
   const [sidebarOpen, setSidebarOpen] = createSignal(true);
   const [peekOpen, setPeekOpen] = createSignal(true);
   const toggleSidebar = () => setSidebarOpen(open => !open);
@@ -48,7 +33,6 @@ export default function AppShell(props: AppShellProps) {
   };
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.defaultPrevented || event.isComposing || !event.metaKey || !event.shiftKey || event.ctrlKey || event.altKey) return;
-    // Shift+[ は配列・OSにより key が [ または { になる。
     if (event.key !== "[" && event.key !== "{") return;
     event.preventDefault();
     if (!event.repeat) toggleSidebar();

@@ -7,13 +7,8 @@ import {
 } from "../orbit";
 import { svgDataUrl } from "../plan";
 
-/** 押してから離すまでの動きがこの px 以内ならクリック（部材を選ぶ）。超えたらドラッグ（回転・移動）で、選ばない。 */
 const CLICK_SLOP = 4;
 
-/**
- * 立体を描いて操作する。外れるとき（タブ・STEP の切り替え、別の案件・別の文書の立体へ移るとき）に GPU と入力イベントを解放する。
- * 同じ文書の形が変わっても（文書が直された・表示する階を変えた）作り直さず、視点はそのままで形だけ差し替える。選択の変化でも作り直さない。
- */
 function OrbitCanvas(props: { scene: OrbitScene; from: OrbitFrom; onUnavailable: () => void; selection: OrbitTarget | null; onSelect?: (target: OrbitTarget | null) => void }) {
   let host!: HTMLDivElement;
   let reset = () => {};
@@ -40,7 +35,6 @@ function OrbitCanvas(props: { scene: OrbitScene; from: OrbitFrom; onUnavailable:
       const light = new DirectionalLight(0xffffff, 1.3);
       light.position.set(8, 12, 6);
       scene.add(light);
-      // 画面に収める基準（形の範囲と半径）。視点を戻したときだけ今の形に合わせ直す。形が変わっても、見ている大きさを勝手に変えない。
       let bounds = new Box3().setFromObject(model);
       const fitRadius = () => Math.max(bounds.getBoundingSphere(new Sphere()).radius, 0.1);
       let radius = fitRadius();
@@ -49,7 +43,6 @@ function OrbitCanvas(props: { scene: OrbitScene; from: OrbitFrom; onUnavailable:
       release.push(() => controls.dispose());
       controls.minZoom = 0.25;
       controls.maxZoom = 16;
-      // 動いていない間は描かない。慣性や自動回転は使わない。
       const draw = () => {
         if (stopped || frame) return;
         frame = requestAnimationFrame(() => {
@@ -67,7 +60,6 @@ function OrbitCanvas(props: { scene: OrbitScene; from: OrbitFrom; onUnavailable:
       };
       controls.addEventListener("change", draw);
       release.push(() => controls.removeEventListener("change", draw));
-      // 部材を選ぶ（単位 3b）: 動かさずに離した左クリックだけ。今のカメラで手前に見えている面の部材を返し、何も無い所は選択を外す。
       const canvas = renderer.domElement;
       let press: { x: number; y: number } | null = null;
       const pressed = (event: PointerEvent) => { press = event.isPrimary && event.button === 0 ? { x: event.clientX, y: event.clientY } : null; };
@@ -84,9 +76,8 @@ function OrbitCanvas(props: { scene: OrbitScene; from: OrbitFrom; onUnavailable:
       canvas.addEventListener("pointerup", released);
       canvas.addEventListener("pointercancel", cancelled);
       release.push(() => { canvas.removeEventListener("pointerdown", pressed); canvas.removeEventListener("pointerup", released); canvas.removeEventListener("pointercancel", cancelled); });
-      // 形が変わったら、視点（向き・拡大・見ている位置）はそのままで形だけ差し替える。直した結果を、見ていた所でそのまま確かめられる。
       createEffect(() => props.scene, (next, prev) => {
-        if (prev === undefined || !next) return; // 形が無くなるときは親がこの部品ごと外す
+        if (prev === undefined || !next) return;
         scene.remove(model);
         disposeOrbitModel(model);
         model = makeOrbitModel(next);
@@ -95,7 +86,6 @@ function OrbitCanvas(props: { scene: OrbitScene; from: OrbitFrom; onUnavailable:
         highlightOrbit(model, props.selection);
         draw();
       });
-      // 選んでいる部材を色で示す。平面で選んだものも、ここで選んだものも同じ。
       createEffect(() => props.selection, (sel) => { highlightOrbit(model, sel); draw(); });
       const contextLost = (event: Event) => { event.preventDefault(); if (!stopped) props.onUnavailable(); };
       renderer.domElement.addEventListener("webglcontextlost", contextLost);
@@ -130,13 +120,10 @@ function OrbitCanvas(props: { scene: OrbitScene; from: OrbitFrom; onUnavailable:
 }
 
 type Props = {
-  /** どの案件・どの文書の立体か。変わったら作り直す（別の建物に、前の視点・表示する階・静止画の切替を持ち越さない） */
   identity?: string;
   /** 保存済みの 3D の図（`<stem>-3D.svg`）。静止画と、文書の形が届かないときの互換表示に使う。まだ描いていなければ空 */
   svg: string;
-  /** 文書から直接作った今の形（design 39 単位 3b）。あればこちらを描く */
   live?: OrbitScene | null;
-  /** 保存済みの図が図面文書より古い（静止画に切り替えたときだけ注意を出す。操作中の形は文書のもの） */
   stale?: boolean;
   onRegenerate: () => void;
   selection?: OrbitTarget | null;
@@ -144,15 +131,12 @@ type Props = {
 };
 
 export default function OrbitPane(props: Props) {
-  // 同じ内容の gfp:plan 通知ではカメラをリセットしない。
   const source = createMemo(() => props.svg);
   const saved = createMemo(() => (source() ? readOrbitScene(source()) : null));
-  // 文書から届いた形を優先する。native は毎 turn 同じ内容を新しい値で配るので、内容が同じなら前の形を保つ（差し替えない）。
   const data = createMemo<OrbitScene | null>((previous: OrbitScene | null = null) => {
     const next = (props.live ? parseOrbitScene(props.live) : null) ?? saved();
     return previous && next && sameOrbitScene(previous, next) ? previous : next;
   });
-  // 最初の向きと積む階は、Agent が最後に描いた図（保存済みの図）の指定があればそれに揃える。無ければ文書の形の既定（南東・一番上の階まで）。
   const from = (): OrbitFrom => saved()?.from ?? data()?.from ?? "se";
   const floors = () => data()?.floors ?? [];
   const [wanted, setWanted] = createSignal<string | null>(null);
@@ -166,10 +150,8 @@ export default function OrbitPane(props: Props) {
   const [unavailable, setUnavailable] = createSignal(false);
   const [still, setStill] = createSignal(false);
   createEffect(data, () => { setUnavailable(false); });
-  // 視点を保つのは同じ文書の形が変わったときだけ。別の案件・別の文書へ移ったら、表示する階と静止画の切替を戻し、下で立体ごと作り直す。
   const identity = createMemo(() => props.identity ?? "");
   createEffect(identity, (_, prev) => { if (prev !== undefined) { setWanted(null); setStill(false); } });
-  // 静止画に切り替えられるのは、保存済みの図があるときだけ。
   const interactive = () => shown() !== null && !unavailable() && !(still() && !!source());
   return <div class="plan-orbit">
     <div class="plan-orbit-heading">

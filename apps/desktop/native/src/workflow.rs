@@ -1,4 +1,3 @@
-//! 案件の図面・積算タスク。docs/design/09-project-tools.md。
 use anyhow::{Context, ensure};
 use gfp_case_store::{codec::Kind, store::CaseFile};
 use serde::{Deserialize, Serialize};
@@ -152,7 +151,6 @@ pub fn execute(case_dir: &Path, action: WorkflowAction) -> anyhow::Result<Workfl
         .with_max_bytes(MAX_BYTES);
     let lock_path = gfp.join("tasks.lock");
     regular_path(&lock_path)?;
-    // 同じ案件を別ウィンドウで開いた場合も、読み取りから置換まで一つのトランザクション。
     let lock = std::fs::OpenOptions::new()
         .create(true)
         .truncate(false)

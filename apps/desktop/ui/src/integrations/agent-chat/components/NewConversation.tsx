@@ -1,7 +1,6 @@
 import { createEffect, createSignal, onCleanup, onSettled, Show } from "solid-js";
 import { requestId } from "../ai-settings";
 
-/** 会話だけを刷新する。成功するまで現表示を消さず、nativeのreplay_startで切り替える。 */
 export default function NewConversation(props: {
   projectId: string | null;
   conversationKey: string;
@@ -25,7 +24,6 @@ export default function NewConversation(props: {
       setError(reply.error);
       if (!reply.error) {
         dialog.close();
-        // 新しい会話の権限・モデル設定を既存の attach 経路から取得する。
         props.send({ type: "attach", project_id: props.projectId });
       }
     };

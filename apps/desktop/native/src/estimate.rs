@@ -1,11 +1,5 @@
-//! 積算ワークスペースの表示用セッション投影モデル（`SessionView` / `DocumentView` / `ItemView` 等）。
-//!
-//! `sessions.kdl` を部分集合の serde で読み、金額（基本料 + 数量 × 単価の四捨五入）は
-//! `gfp-estimate-core` の規則で導出する。
-
 use serde::{Deserialize, Serialize};
 
-/// 積算セッション（gfp-estimate `EstimateSession` の表示用部分集合）。未知キーは無視。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SessionView {
     #[serde(default)]
@@ -31,7 +25,6 @@ pub struct SessionView {
     pub revision: u64,
     #[serde(default)]
     pub updated_at: String,
-    /// 受領スナップショットの pin（L-3）。None = 未 pin
     #[serde(default)]
     pub snapshot_id: Option<String>,
     #[serde(default)]
@@ -44,7 +37,6 @@ pub struct SessionView {
     pub confirmations: Vec<gfp_estimate_core::session::confirmation::Confirmation>,
 }
 
-/// 数量拾い用の記録有無。保存モデルへ書き戻さない。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct QuantityEvidence {
     pub value: Option<f64>,
@@ -53,7 +45,6 @@ pub struct QuantityEvidence {
     pub legacy_confidence: Option<String>,
 }
 
-/// 束ねた資料（gfp-estimate `SessionDocument` の部分集合）。図面側はこの `source_path` を描く。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DocumentView {
     #[serde(default)]
@@ -63,15 +54,12 @@ pub struct DocumentView {
     pub filename: String,
     #[serde(default)]
     pub is_primary: bool,
-    /// 積算時の原本の sha256。台帳の現在値と違えば「差替後の図面」（L-4 の pdf_changed と同じ意味）
     #[serde(default)]
     pub sha256: Option<String>,
-    /// 案件フォルダからの相対パス（L-3）。None = 案件外 / 旧データ（原本コピー）で、GUI は描けない
     #[serde(default)]
     pub source_path: Option<String>,
 }
 
-/// 明細 1 行（gfp-estimate `SessionItem` の部分集合 + `amount`）。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(remote = "Self")]
 pub struct ItemView {
@@ -79,7 +67,6 @@ pub struct ItemView {
     #[serde(default, skip_deserializing)]
     pub quantity_evidence: Option<QuantityEvidence>,
     pub id: String,
-    /// 工事種別（= 表示時の section）
     #[serde(default)]
     pub category: String,
     #[serde(default)]
@@ -92,29 +79,22 @@ pub struct ItemView {
     pub quantity_decimal: Option<String>,
     #[serde(default)]
     pub unit: String,
-    /// 単価（円）
     #[serde(default)]
     pub unit_price: i64,
-    /// 基本料（円）。None = 無し
     #[serde(default)]
     pub base_price: Option<i64>,
-    /// 根拠メモ（出典の図番はここから拾う: GUI の `sheetRefsOf`）
     #[serde(default)]
     pub note: String,
-    /// `confirmed` | `assumed` | `placeholder`。無ければ assumed（gfp-estimate の既定と同じ = 要確定側）
     #[serde(default = "default_confidence")]
     pub confidence: String,
     #[serde(default)]
     pub quantity_confidence: Option<gfp_estimate_core::session::ItemConfidence>,
     #[serde(default)]
     pub price_basis: Option<gfp_estimate_core::session::PriceBasis>,
-    /// `unit_price_db` | `claude` | `manual`
     #[serde(default)]
     pub source: String,
-    /// 金額（円）= 基本料 + round(数量 × 単価)。読み込み後に [`ItemView::amount_of`] で埋める
     #[serde(default, skip_deserializing)]
     pub amount: i64,
-    /// 出典（sessions.json v3、gfp-estimate `SourceRef`）。空 = 未記録（GUI は note の図番 heuristics に倒す）
     #[serde(default)]
     pub sources: Vec<SourceRefView>,
 }
@@ -149,16 +129,13 @@ impl Serialize for ItemView {
     }
 }
 
-/// 明細の出典（gfp-estimate `SourceRef` の部分集合）。`document_id` → `documents[].source_path` で図面が決まる。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SourceRefView {
     pub document_id: String,
-    /// 1 始まり
     #[serde(default)]
     pub page: u32,
     #[serde(default)]
     pub drawing_no: Option<String>,
-    /// ページ比率 0–1、左上原点（RenderRegion と同じ）。None = ページ全体
     #[serde(default)]
     pub region: Option<SourceRegionView>,
     #[serde(default)]
@@ -178,7 +155,6 @@ fn default_confidence() -> String {
 }
 
 impl ItemView {
-    /// gfp-estimate `SessionItem::amount()` と同じ規則（契約テストで固定）。
     fn amount_of(&self) -> i64 {
         if let Some(exact) = &self.quantity_decimal {
             gfp_estimate_core::money::exact_amount(
@@ -215,12 +191,10 @@ mod exact_quantity_contract {
     }
 }
 
-/// 決定論クロスチェックの検出（gfp-estimate `CrossCheckFlag` の部分集合）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FlagView {
     #[serde(default)]
     pub check: String,
-    /// `info` | `warn` | `critical`
     #[serde(default)]
     pub severity: String,
     #[serde(default)]

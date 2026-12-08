@@ -1,10 +1,8 @@
-// design 39 単位 3d（四切れ目・残り）: 部屋を分ける。輪郭の上の点・辺の上の新設点への吸着、既定の名前、コマンドを、純関数で確かめる。
 import { expect, test } from "bun:test";
 import type { FloorGeometry } from "./plan";
 import { outlinePoints, pickOutlinePoint, splitCommand, splitName, type SplitDraft } from "./room";
 import { newPoints } from "./wall";
 
-// 通り芯 X1(400) X2(2220) X3(4040)、Y1(8400) Y2(6580) Y3(4760)。部屋 LDK は X1..X3 × Y1..Y3 の輪（原点は [-400, 8400]）。
 const geometry: FloorGeometry = {
   view_box: [0, 0, 12000, 9000],
   origin: [-400, 8400],
@@ -20,7 +18,6 @@ const geometry: FloorGeometry = {
 
 test("吸着できるのは、その部屋の輪郭の上にある点だけ（角と、辺の上の点）", () => {
   const names = outlinePoints(geometry, "LDK").map(p => p.name).sort();
-  // 輪郭の上: 名前付きの点 P2（右の辺の上）と、交点のうち X2/Y2 以外の 8 つ。部屋の中の X2/Y2 と、外の P1 は入らない。
   expect(names).toEqual(["P2", "X1/Y1", "X1/Y2", "X1/Y3", "X2/Y1", "X2/Y3", "X3/Y1", "X3/Y2", "X3/Y3"]);
 });
 
@@ -48,26 +45,21 @@ test("新しい名前が空・空白だけ、両端が同じなら、コマン�
 });
 
 test("輪郭の上で点を選ぶ: 既存の輪郭点が半径内ならそれ、無ければ輪郭の辺の上に 10 mm 刻みで新しい点を作る。輪郭の外は null", () => {
-  // 1. 既存の輪郭点（X2/Y1: 図の (2220, 8400)）から半径 100 mm 以内は既存の点に吸着する。
   expect(pickOutlinePoint(geometry, "LDK", [2250, 8380], 100)).toEqual({ name: "X2/Y1", x: 2220, y: 8400 });
-  // 2. 南の辺（y = 8400、doc_y = 0）の上で既存の点が無い所（図の x = 1314 → doc_x = 914 → 910）は、辺の上に新しい点を作る。
   expect(pickOutlinePoint(geometry, "LDK", [1314, 8360], 100)).toEqual({
     name: "新しい点 (910, 0)",
     x: 1310,
     y: 8400,
     doc: [910, 0],
   });
-  // 東の辺（x = 4040、doc_x = 3640）の上で既存の点が無い所（図の y = 5666 → doc_y = 2734 → 2730）。
   expect(pickOutlinePoint(geometry, "LDK", [4010, 5666], 100)).toEqual({
     name: "新しい点 (3640, 2730)",
     x: 4040,
     y: 5670,
     doc: [3640, 2730],
   });
-  // 3. 部屋の中の交点 X2/Y2 (2220, 6580) や輪郭から半径の外は null。
   expect(pickOutlinePoint(geometry, "LDK", [2220, 6580], 100)).toBeNull();
   expect(pickOutlinePoint(geometry, "LDK", [3000, 3000], 100)).toBeNull();
-  // 斜めの辺でも、新設点の文書座標は辺の線分上（距離 < 0.001 mm = cad-plan の same_pt）に乗る。
   const tri: FloorGeometry = {
     view_box: [0, 0, 6000, 6000],
     origin: [0, 4000],
@@ -84,7 +76,6 @@ test("輪郭の上で点を選ぶ: 既存の輪郭点が半径内ならそれ、
   const diag = pickOutlinePoint(tri, "三角", [1500, 2000], 100)!;
   expect(diag.doc).toBeDefined();
   const [dx, dy] = diag.doc!;
-  // A(0,0) → B(3000,4000) の直線 4x - 3y = 0 からの距離が 0.001 mm 未満。
   expect(Math.abs(4 * dx - 3 * dy) / 5).toBeLessThan(1e-3);
 });
 

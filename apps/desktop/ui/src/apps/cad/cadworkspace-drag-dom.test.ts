@@ -1,4 +1,3 @@
-// design 39 単位 3d（一切れ目）: 図の上でドラッグして離した後の、作業場の動き（選ぶ・欄に値を入れる・プレビューを頼む）を、疑似の DOM で確かめる。
 import { afterEach, beforeAll, expect, test } from "bun:test";
 import { build } from "esbuild";
 import { solidPlugin } from "../../../scripts/solid-plugin.mjs";
@@ -36,7 +35,6 @@ beforeAll(async () => {
 afterEach(() => { for (const win of windows.splice(0)) win.happyDOM.abort(); });
 
 const svg = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12000 9000'></svg>";
-// 図は 12000 × 9000 mm。検査では 600 × 450 px の箱に収まるので、1 px = 20 mm。`x2` は通り芯 X2 の文書の位置。
 const geometry = (x2 = 1820): FloorGeometry => ({
   view_box: [0, 0, 12000, 9000],
   points: [
@@ -70,19 +68,16 @@ async function mount(initial: PlanView = plan()) {
   win.document.body.innerHTML = '<div class="app-shell"><main class="app-stage"><div id="root"></div></main></div>';
   const messages: Message[] = [];
   Object.assign(win, { ipc: { postMessage: (raw: string) => messages.push(JSON.parse(raw)) }, __initialPlan: initial });
-  // 疑似の DOM は配置を計算しないので、図の箱の大きさを決めておく。
   for (const [name, value] of [["clientWidth", 600], ["clientHeight", 450], ["offsetLeft", 0], ["offsetTop", 0]] as const) {
     Object.defineProperty(win.HTMLImageElement.prototype, name, { get: () => value, configurable: true });
   }
   win.eval(bundle);
   await win.happyDOM.waitUntilComplete();
-  // 載せた後は、次の一巡だけ待つ。プレビューの依頼には 15 秒の時間切れがあり、疑似の DOM の「全部終わるまで待つ」では、それまで待ってしまう。
   const settle = () => new Promise<void>(resolve => setTimeout(resolve, 0));
   const overlay = () => win.document.querySelector(".planpane-overlay")!;
   const hit = (selector: string) => overlay().querySelector(selector)!;
   const pointer = (target: { dispatchEvent(e: unknown): boolean }, type: string, x: number, y: number) =>
     target.dispatchEvent(new win.PointerEvent(type, { clientX: x, clientY: y, button: 0, buttons: type === "pointerup" || type === "pointercancel" ? 0 : 1, pointerId: 1, bubbles: true, cancelable: true }));
-  /** 図形を押して、`by` px 動かして離す。 */
   const drag = async (selector: string, by: [number, number]) => {
     const shape = hit(selector);
     pointer(shape, "pointerdown", 200, 200);
@@ -96,7 +91,6 @@ async function mount(initial: PlanView = plan()) {
   const button = (label: string) => Array.from(win.document.querySelectorAll("button")).find(b => b.textContent?.trim() === label) as unknown as HTMLButtonElement | undefined;
   const heading = () => win.document.querySelector(".cad-selection h3")?.textContent ?? null;
   const previews = () => messages.filter(m => m.cmd.type === "plan_preview");
-  /** native からのプレビューの応答。`shape` は、コマンドを当てた後の形。 */
   const answer = async (request: Message, shape: FloorGeometry) => {
     const preview: PlanPreview = { document: request.cmd.document, base_version: "v1", command: request.cmd.command!, summary: "検査のプレビュー", report, floors: [{ floor: "1F", geometry: shape, svg }], orbit: null };
     win.dispatchEvent(new win.CustomEvent("gfp:plan-preview", { detail: { project_id: request.cmd.project_id, request_id: request.cmd.request_id, error: null, preview } }));
@@ -108,14 +102,12 @@ async function mount(initial: PlanView = plan()) {
 
 test("通り芯をドラッグして離すと、その通り芯を選び、欄に離した所の値を入れて、プレビューを頼む。図面文書には書かない", async () => {
   const { messages, drag, field, heading, previews } = await mount();
-  // 右へ 9 px = 180 mm。1820 + 180 = 2000。
   await drag('line[data-kind="grid_x"][data-name="X2"]', [9, 0]);
   expect(heading()).toBe("通り芯 X2（X 方向、位置 1,820 mm）");
   expect(field("通り芯の位置 (mm)")!.value).toBe("2000");
   expect(previews().length).toBe(1);
   expect(previews()[0].cmd.command).toEqual({ op: "move_grid", axis: "x", name: "X2", at: 2000 });
   expect(previews()[0].cmd.document).toBe("GFP/plan.gfp");
-  // ドラッグだけでは書かない。図面文書への依頼は、プレビューだけ（採用は出ていない）。
   expect(messages.filter(m => m.kind === "pane").map(m => m.cmd.type)).toEqual(["plan_preview"]);
 });
 
@@ -136,7 +128,6 @@ test("別の要素を選んでいても、掴んだ要素に選び直す。前�
   click(hit('circle[data-kind="point"][data-name="c"]'));
   await settle();
   type("x (mm)", "9999");
-  // 下へ 15 px = 300 mm。図の下向きは、文書の y が減る向き。1820 − 300 = 1520。
   await drag('line[data-kind="grid_y"][data-name="Y2"]', [0, 15]);
   expect(heading()).toBe("通り芯 Y2（Y 方向、位置 1,820 mm）");
   expect(field("x (mm)")).toBeNull();
@@ -149,7 +140,6 @@ test("同じ要素を選んだまま別の欄に打った値は残し、ドラ�
   click(hit('polygon[data-kind="opening"][data-name="d1"]'));
   await settle();
   type("幅 (mm)", "900");
-  // 壁は右向き。右へ 15 px = 300 mm。1200 + 300 = 1500。
   await drag('polygon[data-kind="opening"][data-name="d1"]', [15, 0]);
   expect(field("位置 (mm)")!.value).toBe("1500");
   expect(field("幅 (mm)")!.value).toBe("900");
@@ -161,7 +151,6 @@ test("点を横だけに動かしたら、y の欄に打ってあった値は残
   click(hit('circle[data-kind="point"][data-name="c"]'));
   await settle();
   type("y (mm)", "5000");
-  // 右へ 5 px = 100 mm。縦には動かしていない。
   await drag('circle[data-kind="point"][data-name="c"]', [5, 0]);
   expect(field("x (mm)")!.value).toBe("3740");
   expect(field("y (mm)")!.value).toBe("5000");
@@ -170,7 +159,6 @@ test("点を横だけに動かしたら、y の欄に打ってあった値は残
 
 test("点は、x と y の両方を欄に入れて頼む", async () => {
   const { drag, field, previews } = await mount();
-  // 右へ 5 px、上へ 10 px = x +100 mm、y +200 mm。
   await drag('circle[data-kind="point"][data-name="c"]', [5, -10]);
   expect(field("x (mm)")!.value).toBe("3740");
   expect(field("y (mm)")!.value).toBe("3840");
@@ -181,10 +169,8 @@ test("欄に打ち直した後で、前と同じ値へドラッグしても、�
   const { drag, type, field, previews, answer, settle } = await mount();
   await drag('line[data-kind="grid_x"][data-name="X2"]', [9, 0]);
   await answer(previews()[0], geometry(2000));
-  // 欄に別の値を打つ。プレビューは外れ、図は図面文書の形（1820）に戻る。
   type("通り芯の位置 (mm)", "2500");
   await settle();
-  // もう一度、同じ 2000 へドラッグする。欄には打った 2500 が見えているが、離した所の値に置き換える。
   await drag('line[data-kind="grid_x"][data-name="X2"]', [9, 0]);
   expect(field("通り芯の位置 (mm)")!.value).toBe("2000");
   expect(previews().at(-1)!.cmd.command).toEqual({ op: "move_grid", axis: "x", name: "X2", at: 2000 });
@@ -194,9 +180,7 @@ test("プレビュー中の図をさらにドラッグすると、見えてい�
   const { drag, field, previews, answer, overlay } = await mount();
   await drag('line[data-kind="grid_x"][data-name="X2"]', [9, 0]);
   await answer(previews()[0], geometry(2000));
-  // プレビューの形では、通り芯は 2000 の位置に描かれている。
   expect(overlay().querySelector('line[data-kind="grid_x"]')!.getAttribute("x1")).toBe("2400");
-  // 右へ 5 px = 100 mm。2000 + 100 = 2100（文書の 1820 からではない）。
   await drag('line[data-kind="grid_x"][data-name="X2"]', [5, 0]);
   expect(field("通り芯の位置 (mm)")!.value).toBe("2100");
   expect(previews().map(m => m.cmd.command)).toEqual([
@@ -223,7 +207,6 @@ test("採用・取り消し・やり直しの応答を待っている間も掴�
   button("採用する")!.click();
   await settle();
   expect(messages.filter(m => m.cmd.type === "plan_adopt").length).toBe(1);
-  // 採用の応答はまだ来ていない。
   expect(overlay().classList.contains("draggable")).toBe(false);
   await drag('line[data-kind="grid_y"][data-name="Y2"]', [0, 15]);
   expect(previews().length).toBe(1);
@@ -237,7 +220,6 @@ test("ドラッグ中に別の STEP へ移ったら、離してもプレビュ�
   fire(line, "pointerdown", 200);
   fire(line, "pointermove", 220);
   await settle();
-  // 下図の STEP には同じ平面図が出る。
   workspace.setStep("underlay");
   await settle();
   fire(win.document.body, "pointerup", 220);
@@ -250,7 +232,6 @@ test("文書の値へ戻すドラッグでは、プレビューをやめて、�
   await drag('line[data-kind="grid_x"][data-name="X2"]', [9, 0]);
   await answer(previews()[0], geometry(2000));
   expect(button("採用する")).toBeDefined();
-  // プレビューの 2000 から、左へ 9 px = 180 mm 戻すと、文書の値の 1820。変える所が無い。
   await drag('line[data-kind="grid_x"][data-name="X2"]', [-9, 0]);
   expect(field("通り芯の位置 (mm)")!.value).toBe("1820");
   expect(button("採用する")).toBeUndefined();

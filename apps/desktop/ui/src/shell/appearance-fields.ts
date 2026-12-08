@@ -13,7 +13,6 @@ export const appearanceHostConfig: EditorHostConfig = {
   localStorageNamespace:"gfp-appearance",
 };
 
-/** 本体と操作窓で同じ項目を使う。変更の正本・保存は本体が持つ。 */
 export function useAppearanceFields(values: () => Values, changed: (id: string, value: string | number, snapshot: Values) => void) {
   const host = useEditorHost();
   const extras: EditorField[] = fields.filter(field => field.type === "color" && !host.getField(field.id)).map(field => {
@@ -35,7 +34,6 @@ export function useAppearanceFields(values: () => Values, changed: (id: string, 
     .filter(field => !Object.is(host.getValue(field.id),field.initial))
     .map(field => [field.id,host.getValue<string | number>(field.id)!]));
   createEffect(values, next => {
-    // 相対調整を先、個別の指定を後に適用する。
     for (const field of registered) host.setValue(field.id,field.initial,{silent:true});
     for (const field of registered) if (Object.hasOwn(next,field.id)) host.setValue(field.id,next[field.id],{silent:true});
   });

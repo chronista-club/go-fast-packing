@@ -1,8 +1,5 @@
-/* GFP gfp-app WebView — Echoes ChatWindow layout (D3、Creo tokens 前提) */
 
 html,
-/* ページ自体はスクロールさせない（器は 100vh 固定。スクロールは各領域 = チャット / 図面 / 明細 / 資料 が
-   自分で持つ）。チャットパネル（Companion）でスクロールが端に達したときに舞台まで動く（scroll chaining / rubber band）のを止める。 */
 html,
 body {
     height: 100%;
@@ -21,9 +18,6 @@ body {
     display: contents;
 }
 
-/* AppShell — 「工程 = 画面」の器（docs/PANE-MECHANISM.md §2）。
-   原理:「中央 = その人がいまやること、左右 = いつも同じ道具」。
-   Companion の左右は data-companion 属性の宣言だけで入れ替わる（子は不変）。 */
 .app-shell {
     display: grid;
     height: 100vh;
@@ -105,13 +99,11 @@ body {
 .app-companion {
     grid-area: companion;
     min-width: 0;
-    /* grid item の既定 min-height: auto だと、チャットが伸びたとき行を押し広げて器が 100vh を超える */
     min-height: 0;
     overflow: hidden;
     display: flex;
 }
 
-/* チャットパネル（Companion）。畳んでも幅 0 にはせず 48px を残す（常駐の可視化）。 */
 .companion {
     display: flex;
     flex-direction: column;
@@ -122,7 +114,6 @@ body {
 }
 
 .companion.open {
-    /* S2: チャットが入るので広め（設計裁定「幅は広めに」）。 */
     width: 440px;
 }
 
@@ -165,12 +156,10 @@ body {
     overflow: hidden;
 }
 
-/* 畳んでも子は unmount しない（スクロール位置 / IME を守る）。 */
 .companion-body.hidden {
     display: none;
 }
 
-/* S2: チャットパネルの中身（ChatLog + Composer）。縦いっぱいに使う。 */
 .companion-chat {
     flex: 1;
     min-height: 0;
@@ -188,7 +177,6 @@ body {
     padding: 10px 12px;
 }
 
-/* 左サイドバー: セッション一覧・切替・新規・削除。 */
 .sidebar {
     flex: 1;
     min-width: 0;
@@ -199,7 +187,6 @@ body {
     overflow: hidden;
 }
 
-/* 新規プロジェクト作成フォーム（名前 input + engine 2 ボタン）。 */
 .sidebar-create-toolbar {
     display: flex;
     flex-shrink: 0;
@@ -284,7 +271,6 @@ body {
     cursor: default;
 }
 
-/* E1: codex セッションの engine バッジ（sidebar 行 / chat header 共通の見た目）。 */
 .session-engine,
 .echoes-engine-badge {
     padding: 1px 6px;
@@ -338,8 +324,6 @@ body {
     gap: 2px;
 }
 
-/* 案件フォルダ選択（docs/PROJECT-SOURCES.md §3.1）。作成フローの 1 段目。
-   選択済みならフォルダ名を出す = 何を指しているかが一目で分かる。 */
 .sidebar-pick-case {
     padding: 7px 10px;
     border-radius: 8px;
@@ -362,7 +346,6 @@ body {
     color: var(--color-text-primary);
 }
 
-/* 案件フォルダが読めない行（PROJECT-LAYOUT §4.2）。消えたのではなく一時的に見つからない。 */
 .session-row.unavailable .session-title {
     opacity: 0.55;
 }
@@ -398,7 +381,6 @@ body {
     font-weight: 700;
 }
 
-/* 削除ボタン: 通常は hover 時のみ可視。確認待ちは常時可視 + error 色。 */
 .session-remove {
     flex: 0 0 auto;
     padding: 2px 6px;
@@ -428,7 +410,6 @@ body {
     font-weight: 600;
 }
 
-/* 名前変更ボタン: 削除ボタンと同じく hover 時のみ可視。 */
 .session-edit {
     flex: 0 0 auto;
     padding: 2px 6px;
@@ -451,7 +432,6 @@ body {
     background: var(--color-surface-raised, rgba(255, 255, 255, 0.08));
 }
 
-/* 名前の編集欄: 行の中でタイトルと同じ位置・幅に置く。 */
 .session-rename-input {
     width: 100%;
     box-sizing: border-box;
@@ -464,7 +444,6 @@ body {
     font-size: 13px;
 }
 
-/* sidebar 最下部: 左下の歯車 + 積算 MCP 行。区切り線は行のまとまりの上に引く。 */
 .sidebar-foot {
     display: flex;
     align-items: center;
@@ -498,7 +477,6 @@ body {
     background: var(--color-surface-bg-subtle, rgba(255, 255, 255, 0.05));
 }
 
-/* 積算 MCP 行（sidebar 最下部、docs/ECHOES-MCP-AUTH.md §4）。VP #962 の Hub 行と同型。 */
 .sidebar-conn {
     display: flex;
     align-items: center;
@@ -508,7 +486,6 @@ body {
     color: var(--color-text-secondary);
 }
 
-/* ドット = 生きた接続（ok / ng / 不明）。 */
 .sidebar-conn-dot {
     flex: 0 0 auto;
     width: 8px;
@@ -573,9 +550,6 @@ body {
     align-items: center;
     gap: 10px;
     padding: 12px 16px;
-    /* C3 で承認モードセレクタが増え、狭い窓幅では要素（brand / Echoes / model /
-       承認モード / cost / context ゲージ）が溢れて select が操作できない幅まで
-       潰れるようになった。折り返しを許して全要素の可触性を保つ。 */
     flex-wrap: wrap;
     row-gap: 8px;
     border-bottom: 1px solid var(--color-border-subtle, rgba(255, 255, 255, 0.08));
@@ -585,7 +559,6 @@ body {
     flex: 1;
     min-height: 0;
     overflow-y: auto;
-    /* 端に達しても親（舞台 / ページ）へスクロールを渡さない */
     overscroll-behavior: contain;
     padding: 16px;
     display: flex;
@@ -675,7 +648,6 @@ body {
     border-top: none;
 }
 
-/* 応答中に送信待ちの列へ積む（design 12）。主ボタンの「送信」より一段控えめに。 */
 .chat-input button.chat-input-queue {
     background: transparent;
     color: var(--color-text-secondary);
@@ -684,7 +656,6 @@ body {
     white-space: nowrap;
 }
 
-/* 添付画像のチップ列（共有 ImageAttachmentList、design 12）。入力欄の上に小さく並べる。 */
 .conversation-attachments { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 12px 0; }
 .conversation-attachment { position: relative; display: inline-flex; }
 .conversation-attachment img {
@@ -698,7 +669,6 @@ body {
 }
 .conversation-attachment-x:hover { color: var(--color-text-primary); }
 
-/* Codex 本体の送信待ちの列（共有 CodexQueuePanel、design 12）。 */
 .codex-queue {
     flex: none; margin: 0 12px; padding: 6px 0; font-size: 12px; color: var(--color-text-secondary);
     max-height: 240px; overflow: auto;
@@ -719,26 +689,17 @@ body {
     border: 1px solid var(--color-surface-border-subtle, rgba(255, 255, 255, 0.12)); border-radius: 6px; padding: 6px;
 }
 
-/* ====================================================================
-   D5a widget — ヘッダ（model バッジ / context ゲージ / 累計 cost）/ plan /
-   thinking 折りたたみ / tool 行。VP chatview.tsx の描画意味論を Creo tokens に移植。
-   =========================================================================== */
-
-/* --- ヘッダ右群（cost + context ゲージ）。model バッジは brand の隣に置く。 --- */
 .chat-head-right {
     margin-left: auto;
     display: flex;
     align-items: center;
     gap: 10px;
-    /* 折り返した行でも右端に寄り、かつ潰れない。 */
     flex: 0 0 auto;
 }
 
-/* D5c: model picker（旧 model バッジを select 化）。バッジと同じ subtle トーンを保つ。 */
 .echoes-model-select,
 .echoes-permission-select,
 .conversation-model-select {
-    /* 潰れさせない — 縮むと選択肢の文字が読めず、選べても中身が分からなくなる。 */
     flex: 0 0 auto;
     font-size: 11px;
     padding: 2px 22px 2px 8px;
@@ -781,7 +742,6 @@ body {
     color: var(--color-text-primary);
 }
 
-/* 選択 ≠ 実測（次メッセージから適用）のヒント。控えめな brand トーン。 */
 .echoes-model-pending {
     font-size: 10px;
     padding: 1px 6px;
@@ -806,7 +766,6 @@ body {
     font-family: var(--typography-family-sans, ui-monospace, monospace);
 }
 
-/* context ゲージ（Act I statusline の bar :context 相当）。>=60% warn / >=85% crit。 */
 .echoes-context {
     display: flex;
     align-items: center;
@@ -850,7 +809,6 @@ body {
     color: var(--color-semantic-error-text, #f0a3a3);
 }
 
-/* --- plan ウィジェット（ヘッダ下に 1 個、最新 Plan で置換）。 --- */
 .echoes-plan {
     padding: 10px 16px;
     border-bottom: 1px solid var(--color-border-subtle, rgba(255, 255, 255, 0.08));
@@ -903,7 +861,6 @@ body {
     text-decoration: line-through;
 }
 
-/* --- turn / block — assistant turn は本文 / thinking / tool を縦に並べる。 --- */
 .echoes-turn {
     display: flex;
     flex-direction: column;
@@ -912,7 +869,6 @@ body {
     align-self: stretch;
 }
 
-/* streaming カーソル。 */
 .echoes-cursor {
     width: 7px;
     height: 15px;
@@ -922,7 +878,6 @@ body {
     animation: echoes-blink 1s step-start infinite;
 }
 
-/* --- thinking 折りたたみ（default 閉、streaming 中の末尾は live）。 --- */
 .echoes-thinking {
     align-self: flex-start;
     font-size: 12px;
@@ -950,7 +905,6 @@ body {
     transform: rotate(90deg);
 }
 
-/* live（末尾 thinking かつ turn 進行中）: shimmer で「考え中」を伝える。 */
 .echoes-thinking-toggle.live .echoes-thinking-label {
     background: linear-gradient(100deg,
             var(--color-text-tertiary) 30%,
@@ -975,7 +929,6 @@ body {
     line-height: 1.55;
 }
 
-/* --- tool 行（アイコン + name + 要約 + ✓/✗、result 折りたたみ）。 --- */
 .echoes-tool-wrap {
     align-self: flex-start;
     max-width: 100%;
@@ -1053,7 +1006,6 @@ body {
     padding-left: 6px;
 }
 
-/* --- ActivityTree / ToolGroupRow / ToolDetail（VP doc 57: tool・思考の塊の木） --- */
 .echoes-tool-body,
 .echoes-toolgroup-body,
 .echoes-activity-body {
@@ -1192,7 +1144,6 @@ body {
         opacity: 0.6;
     }
 
-    /* motion off: shimmer は止めるが text-fill:transparent のままだと消えるので色を戻す。 */
     .echoes-thinking-toggle.live .echoes-thinking-label {
         animation: none;
         background: none;
@@ -1200,11 +1151,6 @@ body {
         color: var(--color-text-primary);
     }
 }
-
-/* ---------------------------------------------------------------------------
-   Markdown 本文（C2）— 解析は marked、装飾は creo-ui トークン。
-   積算は表で語る仕事なので table の可読性を最優先で整える。
-   --------------------------------------------------------------------------- */
 
 .md-body > *:first-child {
     margin-top: 0;
@@ -1264,7 +1210,6 @@ body {
     background: transparent;
 }
 
-/* 表 — 明細・面積表・部材リストが読める形に。数値列は等幅で桁を揃える。 */
 .md-body table {
     margin: 10px 0;
     border-collapse: collapse;
@@ -1286,7 +1231,6 @@ body {
     white-space: nowrap;
 }
 
-/* 数値セル（右寄せ指定の列）は等幅 + tabular-nums で桁を揃える。 */
 .md-body td[align="right"],
 .md-body th[align="right"] {
     text-align: right;
@@ -1316,7 +1260,6 @@ body {
     color: var(--color-text-primary);
 }
 
-/* mermaid 図 */
 .md-mermaid {
     margin: 10px 0;
     padding: 10px;
@@ -1331,9 +1274,6 @@ body {
     height: auto;
 }
 
-/* mermaid の文字色は外から当てる。SVG 内に mermaid が注入する <style> は
-   DOMPurify のサニタイズで落ち得るため、こちらのスタイルシートで確実に指定する
-   （2026-08-28: 図形だけ出て文字が見えない事象の対策）。 */
 .md-mermaid svg text,
 .md-mermaid svg .nodeLabel,
 .md-mermaid svg .edgeLabel,
@@ -1351,7 +1291,6 @@ body {
     fill: var(--color-surface-bg-emphasis, rgba(255, 255, 255, 0.06)) !important;
 }
 
-/* ノードの枠線と矢印は薄すぎると沈むので、境界色に寄せる。 */
 .md-mermaid svg .node rect,
 .md-mermaid svg .node polygon,
 .md-mermaid svg .node circle,
@@ -1364,10 +1303,6 @@ body {
     stroke: var(--color-text-tertiary, #8b98a9) !important;
 }
 
-/* --------------------------------------------------------------------------
-   承認カード（C3）— 「この操作を許しますか？」
-   engine は応答まで turn を止めているので、会話ログの最前線で必ず目に入る扱いにする。
-   -------------------------------------------------------------------------- */
 .echoes-permission {
     align-self: stretch;
     display: flex;
@@ -1376,7 +1311,6 @@ body {
     padding: 12px 14px;
     border-radius: 12px;
     background: var(--color-surface-bg-emphasis, rgba(255, 255, 255, 0.05));
-    /* 左の縦線で「今あなたの判断を待っている」ことを示す（tool 行との差別化）。 */
     border: 1px solid var(--color-surface-border, rgba(255, 255, 255, 0.16));
     border-left: 3px solid var(--color-semantic-warning, #d9a13b);
 }
@@ -1493,8 +1427,6 @@ body {
     color: var(--color-text-tertiary);
 }
 
-/* ── 資料 Screen（R2、docs/PROJECT-SOURCES.md §2.2）─────────────────────────
-   「◯月◯日受領図」の下に図面（図番・図面名・分野）が並ぶ。全幅を使う（図面は横に長い）。 */
 .screen-sources {
     overscroll-behavior: contain;
     flex: 1;
@@ -1605,7 +1537,6 @@ body {
     white-space: nowrap;
 }
 
-/* 図番か図面名が読めなかった行は薄く（目視で補うべき印）。 */
 .sources-table tr.needs-vision td {
     color: var(--color-text-tertiary);
 }
@@ -1633,7 +1564,6 @@ body {
     border-color: currentColor;
 }
 
-/* R4: 前回の受領図からの差分（見出し 1 行）と「新」バッジ、図番重複 / 消えた図面の一覧 */
 .sources-diff {
     margin: 0 0 12px;
     font-size: 12px;
@@ -1666,7 +1596,6 @@ body {
     color: var(--color-text-primary);
 }
 
-/* R3: 受領日 / 発行元 / 表示名の確定フォーム（入力は任意。空のままで積算できる） */
 .sources-form {
     display: flex;
     align-items: flex-end;
@@ -1773,8 +1702,6 @@ body {
     white-space: nowrap;
 }
 
-
-/* ── 図面側（DrawingPane）: 資料タブ + ページ送り + 画像 ───────────────────── */
 .drawing {
     flex: 1;
     min-height: 0;
@@ -1894,7 +1821,6 @@ body {
     color: var(--color-status-warning, #d9a441);
 }
 
-/* 画像の器。既定は幅に合わせる（fit）、原寸（actual）は横スクロール。背景は紙より少し暗く。 */
 .drawing-canvas {
     overscroll-behavior: contain;
     flex: 1;
@@ -1918,7 +1844,6 @@ body {
     max-width: none;
 }
 
-/* 画像 + 出典の領域（S3.1）。矩形はページ比率（%）で置くので、幅に合わせても原寸でも同じ場所に載る。 */
 .drawing-sheet {
     position: relative;
     width: 100%;
@@ -1951,7 +1876,6 @@ body {
     color: var(--color-status-warning, #d9a441);
 }
 
-/* 動きを減らす設定では発光をフェードさせず、glow の間だけ静かに色を付ける（既存アニメーションと同じ慣習）。 */
 @media (prefers-reduced-motion: reduce) {
     .estimate-row.glow td {
         animation: none;
@@ -1959,10 +1883,6 @@ body {
     }
 }
 
-/* ── スクロールバーを常時表示（細く、控えめに）────────────────────────────────
-   macOS のオーバーレイ式だとスクロール中しか出ず、領域が独立した器ではどこがスクロールできるか
-   分からない（dev 報告 2026-09-04）。::-webkit-scrollbar を当てると WebKit は常時表示の
-   クラシック型で描く。チャット / 明細 / 図面 / 資料 / サイドバーの全スクロール領域に効く。 */
 *::-webkit-scrollbar {
     width: 9px;
     height: 9px;
@@ -1988,7 +1908,6 @@ body {
     background: transparent;
 }
 
-/* アプリの好みと会話の閲覧は、作業中の画面から独立したdialogに置く。 */
 .ai-settings-dialog, .conversation-history-dialog {
     color: var(--color-text-primary);
     background: var(--color-surface-bg-base);
@@ -2011,12 +1930,10 @@ body {
     border-radius: 6px; padding: 7px 12px; cursor: pointer;
 }
 .ai-settings-dialog button:disabled { opacity: .5; cursor: default; }
-/* fieldset は既定で min-width: min-content を持ち中身より狭くならない（グリッドが横にはみ出す）。 */
 .ai-settings-dialog fieldset { border: 0; padding: 8px 0; margin: 0; min-width: 0; }
 .ai-choice { display: flex; align-items: center; gap: 12px; padding: 12px; border: 1px solid var(--color-border-subtle, #555); border-radius: 8px; margin-bottom: 8px; cursor: pointer; }
 .ai-choice small { margin-left: auto; color: var(--color-text-secondary); }
 .ai-settings-note, .ai-switch-note { color: var(--color-text-secondary); font-size: 12px; }
-/* アプリの設定（左下の歯車 → 画面中央のダイアログ）。節ごとに見出しを置く。 */
 .app-settings-section { padding: 4px 0 12px; border-top: 1px solid var(--color-border-subtle, #555); }
 .app-settings-section h3 { margin: 12px 0 4px; font-size: 15px; }
 .app-settings-section:first-of-type { border-top: 0; }
@@ -2048,7 +1965,6 @@ body {
 .codex-permissions { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; font-size: 12px; }
 .codex-permissions > button { background: var(--bg-secondary, #222730); color: inherit; border: 1px solid var(--border-color, #39404b); border-radius: 7px; padding: 3px 9px; cursor: pointer; }
 .codex-permissions-effective { color: var(--text-muted, #a5abb5); }
-/* 共有の Codex 入力設定（@chronista-club/agent-chat/codex-settings、design 11）。select は上の echoes-model-select と同じ見た目。 */
 .conversation-model-select:disabled { opacity: .5; cursor: default; }
 .conversation-model-readonly { font-size: 12px; color: var(--text-muted, #a5abb5); white-space: nowrap; }
 details.conversation-model-readonly summary { cursor: pointer; }
@@ -2082,7 +1998,6 @@ details.conversation-model-readonly > div { font-size: 11px; line-height: 1.6; p
 .box-discovery-item:hover, .box-discovery-item.selected { border-color:var(--color-brand-primary, #56b99c); }
 .box-discovery-detail { margin-top:18px; padding:16px; border:1px solid #ffffff25; border-radius:8px; overflow-wrap:anywhere; }
 
-/* 設定バー（ChatControlBar）は header（上）と composer（下）のどちらにも移動できる（design 44 §1.6）。 */
 .chat-control-bar[data-placement="header"] { border-bottom: 1px solid var(--color-border-subtle); border-top: 0; padding: 6px 12px; }
 .chat-control-bar[data-placement="composer"] { border-top: 1px solid var(--color-border-subtle); border-bottom: 0; padding: 6px 10px 2px; }
 .chat-control-placement-btn {
@@ -2117,7 +2032,6 @@ details.conversation-model-readonly > div { font-size: 11px; line-height: 1.6; p
 
 .box-local-path { padding:8px 16px; margin:0; font-size:11px; overflow-wrap:anywhere; }
 
-/* 案件を入口に、同じ資料を使うツールへ進む。 */
 .workflow-nav { display:flex; gap:4px; flex-wrap:wrap; }
 .workflow-nav button[aria-current], .workflow-task-list button[aria-current] { color:var(--color-text-primary); border-color:var(--color-border-focus, #86aabf); background:var(--color-surface-bg-subtle); }
 .project-workflow { padding:24px; overflow:auto; min-height:0; height:100%; box-sizing:border-box; }
@@ -2152,7 +2066,6 @@ details.conversation-model-readonly > div { font-size: 11px; line-height: 1.6; p
 .workflow-nav button:hover, .project-workflow button:hover:not(:disabled) { border-color:var(--color-text-secondary); }
 .workflow-nav button:focus-visible, .project-workflow :is(button,input,textarea,select):focus-visible { outline:2px solid var(--color-text-secondary); outline-offset:2px; }
 
-/* タイトルバーまで WebView を広げる。標準 traffic lights の位置は OS に任せる。 */
 .window-bar {
     grid-area: windowbar;
     display: flex;
@@ -2190,10 +2103,8 @@ details.conversation-model-readonly > div { font-size: 11px; line-height: 1.6; p
 .app-shell[data-sidebar-open="false"] { --sidebar-width: 0px; }
 .app-sidebar[hidden] { display: none; }
 
-/* 文字の可視部分の中心に合わせる光学補正（SVG の枠中心との差）。 */
 .window-sidebar-toggle .phosphor-icon { transform: translateY(2px); }
 
-/* 図面パネル（CadTool、docs/design/16-cad-plan.md）。描画は <img>（data URL の SVG）。 */
 .planpane { display:flex; flex-direction:column; margin:0 0 12px; border:1px solid var(--color-surface-border-subtle); border-radius:6px; overflow:hidden; background:var(--color-surface-bg-subtle); }
 .planpane-bar { display:flex; align-items:center; gap:12px; padding:6px 12px; }
 .planpane-title { flex:1; min-width:0; font-size:13px; font-weight:600; color:var(--color-text-primary); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
@@ -2201,7 +2112,6 @@ details.conversation-model-readonly > div { font-size: 11px; line-height: 1.6; p
 .planpane-meta { font-size:12px; color:var(--color-text-tertiary); }
 .planpane-error { font-size:12px; color:var(--color-status-error, #d33); }
 .planpane-empty { margin:0; padding:14px 12px; font-size:13px; color:var(--color-text-secondary); display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
-/* 図の器（#173 で落ちた規則を 2026-11-08 に戻した）。図は白い紙の SVG なので背景は白、3D は紙色。 */
 .planpane-canvas { height:560px; overflow:auto; background:#fff; display:flex; align-items:flex-start; justify-content:center; }
 .planpane-img { max-width:100%; max-height:100%; object-fit:contain; display:block; }
 .planpane-canvas.actual { justify-content:flex-start; }
@@ -2217,15 +2127,9 @@ details.conversation-model-readonly > div { font-size: 11px; line-height: 1.6; p
 .plan-orbit-viewport canvas { display:block; width:100%; height:100%; touch-action:none; }
 .plan-orbit-note { display:flex; align-items:center; flex-wrap:wrap; gap:12px; margin:0; padding:8px 12px; font-size:12px; }
 .plan-orbit-still { flex:1; min-height:0; width:100%; }
-/* CAD の作業場（design 39）では図面パネルが主役。縦に詰まっても図を潰さず、作業場をスクロールさせる。 */
 .cad-workspace > .planpane { flex-shrink:0; }
-/* 平面図を大きく開く表示域（docs/design/42-plan-gpu-viewer.md）。図は、WebView の下に敷いた GPU の描画面が描く。
-   開いている間は、中央の中身を隠し、body を透明にして描画面を見せる。描画面は図の外側をページの背景色で塗るので、
-   表示域の外の見た目は変わらない。 */
 body.plan-viewer-open { background:transparent; }
 .app-shell[data-plan-viewer="open"] > .app-stage { visibility:hidden; }
-/* 窓の上端の帯は自分の色を持たず、ふだんは body の色が見えている。body を透明にする間は、同じ色を自分で塗る
-   （描画面の色は、画面の色と数値がわずかにずれる。同じ色の領域と隣り合う所には出さない）。 */
 .app-shell[data-plan-viewer="open"] > .window-bar { background:var(--color-surface-bg-base); }
 .planviewer-host { grid-area:stage; z-index:5; min-width:0; min-height:0; display:flex; }
 .planviewer { flex:1; min-width:0; min-height:0; display:flex; flex-direction:column; }
@@ -2235,7 +2139,6 @@ body.plan-viewer-open { background:transparent; }
 .planviewer-canvas { flex:1; min-height:0; cursor:grab; touch-action:none; }
 .planviewer-canvas:active { cursor:grabbing; }
 .planviewer-probe { position:absolute; width:0; height:0; visibility:hidden; background:var(--color-surface-bg-base); }
-/* 図の上で選ぶ層（design 39 単位 3a）。<img> を測った箱（.planpane-canvas 基準）に同じ viewBox の透明な SVG を重ねる。 */
 .planpane-canvas { position:relative; }
 .planpane-overlay { position:absolute; }
 .planpane-stale { display:flex; align-items:center; gap:10px; flex-wrap:wrap; padding:6px 12px; font-size:12px; color:#6b5f4a; background:#fbf6e9; border-bottom:1px solid #e8dfc8; }
@@ -2249,15 +2152,12 @@ body.plan-viewer-open { background:transparent; }
 .planpane-overlay line.selected { fill:none; stroke:rgba(29,111,209,.45); stroke-width:140; }
 /* 通り芯の端の丸い記号（単位 3d）も当たり。選んだときは、下の符号の文字が読めるように薄く塗る。 */
 .planpane-overlay circle.bubble.selected { fill:rgba(29,111,209,.25); }
-/* 図の上でのドラッグ（単位 3d）。掴める図形は、動く向きを指の形で示す。掴める図形の上では、指やペンの動きでページを動かさない。 */
 .planpane-overlay { user-select:none; -webkit-user-select:none; }
 .planpane-overlay.draggable [data-kind="grid_x"] { cursor:ew-resize; touch-action:none; }
 .planpane-overlay.draggable [data-kind="grid_y"] { cursor:ns-resize; touch-action:none; }
 .planpane-overlay.draggable [data-kind="point"], .planpane-overlay.draggable [data-kind="opening"] { cursor:move; touch-action:none; }
 .planpane-overlay.dragging, .planpane-overlay.dragging [data-kind] { cursor:grabbing; }
-/* ドラッグ中の仮の図形と見出し。当たりにしない。線の太さは、図の縮尺に依らず画面で同じにする。 */
 .planpane-drag, .planpane-drag-label { pointer-events:none; }
-/* 開口を置いている間（単位 3d）: 壁だけが押せる。指の形で示し、ほかの図形は押しても何も起きないので普通の矢印にする。 */
 .planpane-overlay.placing [data-kind] { cursor:default; }
 .planpane-overlay.placing [data-kind="wall"] { cursor:crosshair; }
 .planpane-overlay.placing [data-kind="wall"]:hover { fill:rgba(29,111,209,.18); stroke:#1d6fd1; stroke-width:20; }
@@ -2268,7 +2168,6 @@ body.plan-viewer-open { background:transparent; }
 .planpane-drag-label { fill:#0b3d91; stroke:#fff; paint-order:stroke; stroke-linejoin:round; font-weight:500; }
 .cad-selection h3 { font-size:15px; font-weight:500; margin:0 0 10px; }
 .cad-workspace-actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:10px; }
-/* 単位 3c: プレビュー（まだ書いていない形）と履歴。 */
 .cad-preview-banner { margin:0 0 8px; padding:8px 12px; border-radius:8px; font-size:13px; color:#6b5f4a; background:#fbf6e9; border:1px solid #e8dfc8; }
 .cad-preview { margin-top:12px; padding:10px 12px; border-radius:8px; border:1px dashed var(--color-surface-border-subtle); font-size:13px; }
 .cad-preview p { margin:0 0 6px; }
@@ -2289,8 +2188,6 @@ body.plan-viewer-open { background:transparent; }
 .cad-workspace-card ul { margin:6px 0; padding-left:1.2em; }
 .cad-workspace-card li .creo-btn { margin-left:10px; }
 
-/* 積算v2: 閲覧STEPと成果の確認状態を別の場所に表示する。 */
-/* 積算v2: 中央の成果と常駐チャットを保つ。色と操作部品はCreo UIに従う。 */
 .estimate-workspace, .cad-workspace, .delivery-workspace {
     container-type: inline-size;
     padding: 24px;
@@ -2392,7 +2289,6 @@ body.plan-viewer-open { background:transparent; }
     .estimate-workspace, .cad-workspace, .delivery-workspace { padding: 16px; }
 }
 
-/* Editorは独立ウィンドウ。本体のstage/Chatの上には重ねない。 */
 .appearance-overview { max-height: 100vh; overflow: auto; font-size: 13px; }
 .appearance-breadcrumb { padding: 14px 20px; color: var(--color-text-secondary); font-size: 12px; }
 .appearance-breadcrumb ol { display: flex; list-style: none; margin: 0; padding: 0; gap: 8px; }
@@ -2443,7 +2339,6 @@ body.plan-viewer-open { background:transparent; }
 .estimate-history-controls select { max-width: 100%; padding: 8px 10px; border: 1px solid var(--color-surface-border-subtle); border-radius: 6px; background: var(--color-surface-bg-base); color: var(--color-text-primary); font: inherit; }
 .estimate-history-badge { padding: 8px 0; color: var(--color-text-secondary); font-size: 12px; }
 
-/* U5: 資料確認。PDF領域はチャットパネルと独立してスクロールする。 */
 .estimate-document-list { list-style: none; padding: 0; }
 .estimate-document-list > li { padding: 1rem 0; border-bottom: 1px solid var(--color-border-default, #6665); overflow-wrap: anywhere; }
 .estimate-document-controls, .estimate-document-viewer > header { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; }
@@ -2463,7 +2358,6 @@ body.plan-viewer-open { background:transparent; }
 .appearance-presets p { margin: 0; }
 .appearance-presets select:focus-visible { outline: 2px solid var(--color-brand-primary); outline-offset: 2px; }
 
-/* 必要時に開くDriveと設定。詳細状態は設定内へ。 */
 .sidebar-foot { gap: 8px; justify-content: flex-start; align-items: center; }
 .sidebar-tool-warning { color: var(--color-status-warning, #d99a39); border: 1px solid currentColor; border-radius: 50%; width: 20px; height: 20px; margin-left: auto; padding: 0; }
 .settings-tools { display: flex; flex-wrap: wrap; gap: 16px; }
@@ -2479,7 +2373,6 @@ body.plan-viewer-open { background:transparent; }
 .case-open-dialog button { background: transparent; color: inherit; border: 1px solid var(--color-border-subtle, #555); border-radius: 6px; padding: 7px 12px; cursor: pointer; }
 .case-open-dialog button:disabled { opacity: .5; cursor: default; }
 
-/* 共通機能と専門パッケージを区分ごとのグループに分け、一つの選択欄で切り替える（spec 38）。 */
 .package-picker { display: flex; align-items: center; min-width: 0; font-size: 12px; }
 .screen-picker-trigger { display: flex; align-items: center; gap: 8px; max-width: 100%; min-width: 0; padding: 7px 10px; border: 1px solid var(--color-surface-border-subtle); border-radius: 7px; background: var(--color-surface-bg-subtle); color: var(--color-text-primary); font: inherit; cursor: pointer; }
 .screen-picker-trigger > span:nth-child(2) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -2506,7 +2399,6 @@ body.plan-viewer-open { background:transparent; }
 .package-entry p { max-width: 42em; line-height: 1.8; }
 .package-entry-tier, .package-entry-status { display: inline-block; padding: 2px 12px; border: 1px solid var(--color-surface-border-subtle); border-radius: 20px; color: var(--color-text-secondary); font-size: 12px; }
 
-/* 積算の作業タスクは6STEPと同じ画面の補助パネル。 */
 .estimate-work-tasks { min-width: 0; margin-top: 24px; border: 1px solid var(--color-surface-border-subtle); border-radius: 8px; }
 .estimate-work-tasks > summary { cursor: pointer; padding: 14px 16px; font-size: 14px; }
 .estimate-work-tasks > summary span { margin-left: 12px; color: var(--color-text-secondary); font-size: 12px; }
@@ -2517,7 +2409,6 @@ body.plan-viewer-open { background:transparent; }
     .estimate-work-tasks .workflow-fields { grid-template-columns: minmax(0, 1fr); }
 }
 
-/* 案件ホームの一貫フロー4段階ダッシュボードと積算初手カード。 */
 .workflow-flow-dashboard { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin: 12px 0 18px; }
 .workflow-flow-stage { display: flex; flex-direction: column; gap: 8px; padding: 14px; border: 1px solid var(--color-surface-border-subtle); border-radius: 10px; background: var(--color-surface-bg-subtle); }
 .workflow-flow-stage h2 { margin: 2px 0 0; font-size: 15px; }
@@ -2535,7 +2426,6 @@ body.plan-viewer-open { background:transparent; }
 .estimate-session-card span { font-size: 12px; color: var(--color-text-secondary); }
 .estimate-empty-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 
-/* 3x3 Principal Layout (spec/design 43): upEdge の主要5画面直結ナビと中央ステージの見出し・余白スリム化 */
 .app-header-quick-nav { display: flex; align-items: center; gap: 4px; padding: 2px; border: 1px solid var(--color-surface-border-subtle); border-radius: 8px; background: var(--color-surface-bg-subtle); }
 .app-header-quick-pill { padding: 4px 10px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--color-text-secondary); font: inherit; font-size: 12px; font-weight: 500; cursor: pointer; white-space: nowrap; transition: background .12s ease, color .12s ease, border-color .12s ease; }
 .app-header-quick-pill:hover { color: var(--color-text-primary); background: var(--color-surface-bg-emphasis); }
@@ -2561,12 +2451,10 @@ body.plan-viewer-open { background:transparent; }
 .estimate-confirmations-drawer > summary span { margin-left: 10px; color: var(--color-text-secondary); font-size: 12px; }
 .estimate-confirmations-drawer > .estimate-confirmations { margin: 0; padding: 12px 16px 16px; border: 0; border-top: 1px solid var(--color-surface-border-subtle); border-radius: 0; background: transparent; }
 
-/* Slice 2: 成果品・納品画面と積算の試算・費用モデルフォームの余白・密度整理 */
 .delivery-workspace .estimate-workspace-heading { margin-bottom: 10px; }
 .delivery-workspace .estimate-step-heading { margin-bottom: 8px; }
 .estimate-workspace-card fieldset { padding: 10px 12px; border-radius: 8px; }
 
-/* Slice 3: 左右 Edge の Rail (44px) + Peek 構造と slim 折りたたみ */
 .app-sidebar { width: auto; }
 .app-left-rail { display: flex; flex-direction: column; justify-content: space-between; align-items: center; width: 44px; padding: 8px 0; box-sizing: border-box; background: var(--gfp-sidebar-background, var(--color-surface-bg-subtle)); border-right: 1px solid var(--color-surface-border-subtle); flex-shrink: 0; }
 .app-rail-group { display: flex; flex-direction: column; align-items: center; gap: 6px; }

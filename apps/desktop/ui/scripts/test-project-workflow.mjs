@@ -1,4 +1,3 @@
-/** 設計記録: 実 WKWebView + 疑似 IPC。保存・再開と案件切替を検証。 */
 import { build } from 'esbuild';
 import { solidPlugin } from './solid-plugin.mjs';
 import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';

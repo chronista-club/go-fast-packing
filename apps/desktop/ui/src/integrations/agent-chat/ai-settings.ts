@@ -9,9 +9,7 @@ export interface SettingsState {
   pending: string | null;
   error: string | null;
   installed: { claude: boolean; codex: boolean; agy?: boolean } | null;
-  /** 保存済みのテーマ（native の settings.kdl）。null = 未保存または未取得（既定を使う）。 */
   theme: string | null;
-  /** テーマの保存待ち。Agent の選択の保存待ち（pending）とは独立させる（互いの結果で解けない）。 */
   themePending: string | null;
   themeError: string | null;
 }
@@ -20,9 +18,7 @@ export interface SettingsEvent {
   engine: EngineId;
   error: string | null;
   installed: { claude: boolean; codex: boolean; agy?: boolean };
-  /** 旧 native は送らない。 */
   theme?: string | null;
-  /** 実務利用に関する免責確認済みフラグ（native の workspace root に保存）。 */
   disclaimer_accepted?: boolean;
 }
 export const emptySettings = (): SettingsState => ({
@@ -38,7 +34,6 @@ export function receiveSettings(
   state: SettingsState,
   event: SettingsEvent,
 ): SettingsState {
-  // テーマの保存結果。失敗は確定値を変えずテーマのエラーに出す。
   if (state.themePending != null && state.themePending === event.request_id) {
     return {
       ...state,

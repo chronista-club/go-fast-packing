@@ -1,11 +1,3 @@
-/**
- * Echoes ChatView — ChatLog（会話ログ + widget）。
- *
- * turn / block の描画意味論は VP `chatview.tsx`（doc 57: chat tool tree）を踏襲
- * （ActivityTree による tool / thinking 連続塊の折りたたみ、連続同名 tool の ×N 集約、
- * input / result の詳細展開、plan の ✓▶○）。state は App が持つ store を props で受け取り、
- * component は描画に徹する。
- */
 import { createMemo, createSignal, For, Match, Show, Switch, type Accessor } from "solid-js";
 import {
   activityRunStatus,
@@ -37,7 +29,6 @@ function clampToolDetail(text: string, max = TOOL_DETAIL_MAX): { text: string; o
   return { text: text.slice(0, max), omitted: text.length - max };
 }
 
-/** thinking ブロック — default 閉、streaming 中の末尾ブロックは live 表示。木の中では冒頭 1 行を添える。 */
 function ThinkingBlock(props: { text: string; active: Accessor<boolean>; liner?: boolean }) {
   const [open, setOpen] = createSignal(false);
   return (
@@ -61,7 +52,6 @@ function ThinkingBlock(props: { text: string; active: Accessor<boolean>; liner?:
   );
 }
 
-/** tool detail の 1 節（input / result）。長文は clamp し、省略数を明示する。 */
 function ToolDetail(props: { label: string; text: string }) {
   const clamped = createMemo(() => clampToolDetail(props.text));
   return (
@@ -75,7 +65,6 @@ function ToolDetail(props: { label: string; text: string }) {
   );
 }
 
-/** tool 行 — アイコン + name + input 要約、✓/✗、input / result 折りたたみ。 */
 function ToolRow(props: { block: ToolBlock }) {
   const [open, setOpen] = createSignal(false);
   const inputText = createMemo(() => formatToolInput(props.block.input));
@@ -124,7 +113,6 @@ function ToolRow(props: { block: ToolBlock }) {
   );
 }
 
-/** 連続同名 tool run（Read ×N 等）を 1 行に畳む accordion（VP `ToolGroupRow` 踏襲）。 */
 function ToolGroupRow(props: { name: string; tools: Accessor<ToolBlock[]> }) {
   const [open, setOpen] = createSignal(false);
   const count = () => props.tools().length;
@@ -171,15 +159,8 @@ function ToolGroupRow(props: { name: string; tools: Accessor<ToolBlock[]> }) {
   );
 }
 
-/** 塊（activity run）の開閉の記憶。key = 先頭 tool の id（表示所有権は利用者 — VP doc 57 §4.5）。 */
 const activityOpen = new Map<string, boolean>();
 
-/**
- * activity run（tool / thinking の連続塊）を 1 root の木に畳む（VP `ActivityTree` 踏襲、doc 57 §4.2-4.3）。
- *
- * 走行中は畳んだまま root が「現在の 1 ライナー + (done/total)」を生更新し、完了で
- * 「✓ N tools」に収束する。既定 = 畳み。利用者が開いたら stream 追記でも turn 完了でも閉じない。
- */
 function ActivityTree(props: { run: Accessor<Block[]>; tailStreaming: Accessor<boolean> }) {
   const key = (props.run().find((i) => i.kind === "tool") as ToolBlock | undefined)?.id ?? "";
   const [open, setOpenRaw] = createSignal(activityOpen.get(key) ?? false);
@@ -252,7 +233,6 @@ function ActivityTree(props: { run: Accessor<Block[]>; tailStreaming: Accessor<b
   );
 }
 
-/** plan ウィジェット — 最新 Plan を 1 個。completed=✓打消し / in_progress=▶強調 / pending=○。 */
 function PlanWidget(props: { entries: Accessor<PlanEntry[]> }) {
   return (
     <Show when={props.entries().length > 0}>
@@ -280,9 +260,7 @@ interface ChatLogProps {
   state: ChatState;
   /** 最下部追従のため App が ref を受け取る（scroll 制御は App が持つ）。 */
   logRef: (el: HTMLDivElement) => void;
-  /** active セッションの engine。 */
   engine: EngineId;
-  /** C3: 承認カードの判断ハンドラ（respond_permission を送り、カードを閉じる）。 */
   onPermissionDecide: (requestId: string, decision: PermissionDecision) => void;
   onCodexRespond?: (requestId: string, response: CodexResponse) => void;
 }
@@ -354,7 +332,6 @@ export default function ChatLog(props: ChatLogProps) {
                                 return (
                                   <ThinkingBlock
                                     text={block.text}
-                                    // 末尾 block かつ末尾 turn 進行中 = 今まさに考え中 → live 表示。
                                     active={() =>
                                       isLastTurn() &&
                                       blockIdx() === turn.blocks.length - 1 &&

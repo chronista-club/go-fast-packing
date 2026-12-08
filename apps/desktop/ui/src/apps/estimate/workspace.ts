@@ -1,4 +1,3 @@
-/** 積算v2の閲覧契約。STEPは業務成果の完了状態と分ける。design 24。 */
 import type { ItemView, SessionView } from "./estimate";
 import { hasViewingHeader } from "../cad/workspace";
 
@@ -33,16 +32,13 @@ export function matchesWorkspace(request: WorkspaceRequest | null, event: Worksp
   return request != null && request.project_id === event.project_id && request.session_id === event.session_id && request.request_id === event.request_id && (request.revision ?? null) === (event.revision ?? null) && (request.compare_revision ?? null) === (event.compare_revision ?? null);
 }
 
-/** 送信時点の閲覧対象。会話文から保存済み判定や画面操作を推測しない。 */
 export function estimateMessage(text: string, projectId: string, sessionId: string | null, step: EstimateStep, historicalRevision?: number | null): string {
-  // 画面から作った下書きは相談元を本文で示している。送信時の表示案で包み直さない（CAD の見出しも同じ、design 39）。
   if (hasViewingHeader(text)) return text;
   const guard = historicalRevision == null ? "" : `\n過去版 ${historicalRevision} を閲覧中です。この相談は読取専用です。現在の積算案を更新・採用・削除しないでください。`;
   const label = ESTIMATE_STEPS.find(s => s.id === step)!.label;
   return `[積算v2の閲覧対象]\n案件ID: ${projectId}\n積算案ID: ${sessionId ?? "未選択（案を確認してから作業する）"}\nSTEP: ${label}${guard}\n対象案は上記IDで確認し、更新日時が新しい別案へ切り替えないでください。画面移動は成果の採用・完了を意味しません。\n\n${text}`;
 }
 
-/** 同じ明細IDで比較する。名称が同じ別明細を合併しない。 */
 export function compareVersions(before: SessionView, after: SessionView): {id:string;before?:ItemView;after?:ItemView}[] {
   const previous = new Map(before.items.map(item => [item.id,item]));
   const current = new Map(after.items.map(item => [item.id,item]));
@@ -52,12 +48,10 @@ export function compareVersions(before: SessionView, after: SessionView): {id:st
   });
 }
 
-/** 積算案が未作成または未選択のときに、資料から初版を作る相談文。 */
 export function estimateInitialPrompt(projectName: string, fileCount: number): string {
   return `案件「${projectName || "現在の案件"}」の受領資料（${fileCount} ファイル）を確認し、積算案を作成して対象範囲・前提条件・明細の初版を整理してください。`;
 }
 
-/** 6STEP ごとの次の一手をチャットで頼む相談ボタン定義。 */
 export function estimateStepQuickAction(step: EstimateStep): { label: string; prompt: string } {
   switch (step) {
     case "documents":
@@ -93,9 +87,6 @@ export function estimateStepQuickAction(step: EstimateStep): { label: string; pr
   }
 }
 
-// ---------------------------------------------------------------------------
-// 積算案の状況サマリ・CAD 数量との照合相談文・要確認明細フィルター（純関数）
-// ---------------------------------------------------------------------------
 
 export type EstimateContextSummary = {
   totalAmount: number;
@@ -107,7 +98,6 @@ export type EstimateContextSummary = {
   flagCount: number;
 };
 
-/** 積算作業場の上部コンテキストバー（`.estimate-workspace-context`）に出す要約（純関数）。 */
 export function estimateContextSummary(session: SessionView | null): EstimateContextSummary | null {
   if (!session) return null;
   const totalAmount = session.items.reduce((sum, item) => sum + item.amount, 0);
@@ -127,13 +117,6 @@ export function estimateContextSummary(session: SessionView | null): EstimateCon
   };
 }
 
-/**
- * 数量拾い・金額算定 STEP で「要確認・未確定」として絞り込む明細か（純関数）。
- * - 確度が `confirmed` でない（旧共通確度・数量確度・単価根拠の確度のいずれか）
- * - 出典（`sources`）または単価根拠（`price_basis`）が未記録
- * - 保存金額（`amount`）が 0 円
- * - 前提の採用・訂正による要確認（`premiseTargetIds`）に含まれる
- */
 export function itemNeedsAttention(item: ItemView, premiseTargetIds?: ReadonlySet<string>): boolean {
   if (premiseTargetIds?.has(item.id)) return true;
   if (item.confidence !== "confirmed") return true;
@@ -144,7 +127,6 @@ export function itemNeedsAttention(item: ItemView, premiseTargetIds?: ReadonlySe
   return false;
 }
 
-/** 数量拾い STEP から、CAD 図面文書（`plan.gfp`）の展開図数量（`plan_quantities`）を取り込む／照合する相談文。 */
 export function cadQuantitiesImportPrompt(): string {
   return "この案件の図面文書（GFP/plan.gfp）の展開図から plan_quantities で数量候補を取得し、現在選択している積算案の明細と照合して反映してください。GetSession で対象の積算案と保存版を確認し、basis（数量の式）と assumptions（推定の理由）は note に原文で残してください。数量の assumed を確認回答なしに昇格せず、単価未定の行は 0 円で埋めずに私に聞くか仮置き（price_basis.confidence=placeholder）と明示してください。";
 }

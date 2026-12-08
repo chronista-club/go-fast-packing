@@ -1,10 +1,3 @@
-/**
- * DeliveryScreen — 共通パッケージ「成果品・納品」（screen: "delivery"、spec/design 38・39 単位 4）。
- *
- * CAD の清書物一覧・清書依頼（`plan_export`）と、積算の条件付き確認版 CSV 出力（`review_export` IPC）・
- * 出力済み納品台帳（`GFP/estimate/deliveries.jsonl`）を一つの共通画面から扱えるようにする。
- * ファイルや出力履歴の存在を検収済み・承認済みとは扱わない。
- */
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js";
 import { CUButton } from "@chronista-club/creo-ui/controls";
 import { requestId } from "../../integrations/agent-chat/ai-settings";

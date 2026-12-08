@@ -6,7 +6,6 @@ import { appearanceHostConfig, useAppearanceFields } from "../appearance-fields"
 import OklchColorInput from "./OklchColorInput";
 import { postAppearanceWindow, type AppearanceAction, type AppearanceIntent, type AppearanceState, type AppearanceView } from "../appearance-window";
 
-/** 操作窓には業務画面・Chat・永続保存をmountしない。 */
 export default function AppearancePanel() {
   document.documentElement.dataset.appearanceWindow = "true";
   document.title = "GFPエディタ";
@@ -25,7 +24,6 @@ export default function AppearancePanel() {
     const current = view();
     if (!current) return;
     const action: AppearanceAction = {...intent,client_id,seq:++seq,theme:current.theme,epoch:current.epoch};
-    // 未ackの入力を重ね、途中のsnapshotで色を巻き戻さない。
     if (intent.intent === "set" || intent.intent === "reset_field") setEdits(pending => [...pending,action]);
     postAppearanceWindow({type:"action",action});
   };

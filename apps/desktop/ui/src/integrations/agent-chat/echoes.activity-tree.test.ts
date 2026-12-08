@@ -1,9 +1,3 @@
-/**
- * ActivityTree / ToolGroupRow / toolOneLiner の純関数テスト（VP doc 57: chat tool tree 踏襲）。
- *
- * チャットパネルで連続する ToolUse と思考ブロックを 1 行の live root に折り畳み、
- * 対話（本文・承認カード）が流れ落ちないようにする契約を固定する。
- */
 import { describe, expect, test } from "bun:test";
 import {
   activityRunStatus,

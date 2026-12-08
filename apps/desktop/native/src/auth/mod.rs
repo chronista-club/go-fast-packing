@@ -1,8 +1,5 @@
-//! WebView ↔ Native の IPC 契約（JSON envelope）および PKCE ユーティリティ。
-
 pub mod pkce;
 pub mod store {
-    /// OS 資格情報ストア（Creo OAuth 等）および app support dir の共通サービス識別子。
     pub const SERVICE: &str = "works.gfp.app";
 }
 
@@ -10,11 +7,9 @@ use serde::Deserialize;
 
 use crate::echoes::PermissionDecision;
 
-/// WebView → Rust の IPC メッセージ (JSON envelope)。
 #[derive(Debug, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum IpcMessage {
-    /// WebView のタイトルバーから native ウインドウを操作する。
     Window {
         cmd: WindowCommand,
     },
@@ -25,13 +20,11 @@ pub enum IpcMessage {
     AppearanceWindow {
         cmd: crate::appearance_window::Command,
     },
-    /// console bridge: SPA の console 出力を tracing へ転送する。
     Console {
         level: String,
         host: String,
         msg: String,
     },
-    /// Echoes 会話コマンド (ChatWindow → engine)。D4 で cmd 形式へ拡張。
     Echoes {
         cmd: EchoesCommand,
     },
@@ -43,7 +36,6 @@ pub enum IpcMessage {
         request_id: String,
         action: crate::drive_settings::Action,
     },
-    /// 平面図の GPU の表示域（design 42）。使えるかの問い合わせと、図を描く・やめるの指示。
     #[serde(rename = "plan_gpu")]
     PlanGpu {
         cmd: crate::plan_gpu::Command,
@@ -60,31 +52,20 @@ pub enum IpcMessage {
         request_id: String,
         folder_id: String,
     },
-    /// 外部リンクをシステムブラウザで開く (C2 markdown のリンク経由)。
-    ///
-    /// WebView 内で `<a href>` の遷移を許すと、単一 HTML を焼き込んでいる gfp-app では
-    /// **戻る手段が無く復帰不能になる**（2026-08-28 実機で発生 → アプリ強制終了）。
-    /// そのため JS 側で遷移を preventDefault し、本 kind で native に委譲する。
-    /// 許可するのは http/https のみ（file:// 等は受領セット判定ができる S2 以降に検討）。
     Open {
         url: String,
     },
-    /// 画面 state（`docs/PANE-MECHANISM.md` §4、S2）: PhaseStrip の操作 / チャットの開閉 / 左右切替で
-    /// GUI が送る。native が project 単位で永続化する（SSOT）。**echo back はしない**（無限 loop 防止。
-    /// 復元は attach 時の `gfp:pane-state` だけ）。
     Pane {
         cmd: PaneCommand,
     },
 }
 
-/// ウインドウ操作は許可したコマンドだけを受け付ける。
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WindowCommand {
     Drag,
 }
 
-/// 画面 state のコマンド（`{kind:"pane"}`）。
 #[derive(Debug, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum PaneCommand {
@@ -161,28 +142,21 @@ pub enum PaneCommand {
         #[serde(flatten)]
         pane: crate::echoes::store::PaneState,
     },
-    /// S3: 図面ページの描画要求（積算 Screen の図面側）。`file` は案件フォルダからの相対パス（台帳の
-    /// `files[].path` / セッションの `documents[].source_path`）、`page` は 1 始まり。native は案件
-    /// フォルダに閉じ込めて解き（`sources::resolve::resolve_in_case`）、pdftoppm で描いた PNG を
-    /// `gfp:page` で**必ず 1 回**返す（失敗も `error` 付きで返す）。
     RenderPage {
         project_id: String,
         #[serde(default)]
         request_id: Option<String>,
         file: String,
         page: usize,
-        /// 省略時は cad-pdf の既定（150）。
         #[serde(default)]
         dpi: Option<u32>,
     },
-    /// 図面文書を画面のコマンドで直す（design 39 単位 3c）。プレビューは書かない。`document` は `GFP/<名前>.gfp`。
     PlanPreview {
         project_id: String,
         request_id: String,
         document: String,
         command: cad_plan::edit::Command,
     },
-    /// プレビューしたコマンドを書く。文書が `base_version`（プレビューを作ったときの版）のままのときだけ。
     PlanAdopt {
         project_id: String,
         request_id: String,
@@ -190,21 +164,18 @@ pub enum PaneCommand {
         base_version: String,
         command: cad_plan::edit::Command,
     },
-    /// 一つ前の版へ戻す。文書が `expected_version`（画面が見ている版）のままのときだけ。
     PlanUndo {
         project_id: String,
         request_id: String,
         document: String,
         expected_version: String,
     },
-    /// 一つ先の版へ進める（取り消した版をやり直す）。
     PlanRedo {
         project_id: String,
         request_id: String,
         document: String,
         expected_version: String,
     },
-    /// 手書き図面・実測メモ（画像または PDF）を案件フォルダへ連番等で保存し、資料台帳を再スキャンする。
     ImportSketch {
         project_id: String,
         request_id: String,
@@ -215,7 +186,6 @@ pub enum PaneCommand {
 
 #[cfg(test)]
 mod estimate_workspace_contract_tests {
-    // 設計記録: 案を明示した読取と、閲覧位置の保存契約。
     use super::*;
     #[test]
     fn estimate_document_requires_complete_view_identity() {
@@ -286,7 +256,6 @@ mod estimate_workspace_contract_tests {
         assert_eq!(serde_json::to_value(pane).unwrap(), raw);
     }
 
-    /// design 39: CAD の閲覧中 STEP も案件別の画面設定として往復する（成果の完了状態ではない）。
     #[test]
     fn pane_round_trip_preserves_cad_step() {
         let raw = serde_json::json!({"last_screen":"cad", "companion_open":true,
@@ -296,11 +265,6 @@ mod estimate_workspace_contract_tests {
     }
 }
 
-/// Echoes コマンド種別（ChatWindow → engine）。
-///
-/// Project 軸（`docs/ECHOES-PROJECTS.md`）で主キーは **project_id（uuid）**。cwd（path）は
-/// identity から降り、app support dir の `projects/<uuid>/` に置く（GUI は知らない）。
-/// L2 で `<案件フォルダ>/GFP/` へ移る（`docs/PROJECT-LAYOUT.md` §4.1）。
 #[derive(Debug, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum EchoesCommand {
@@ -325,12 +289,9 @@ pub enum EchoesCommand {
         key: Option<String>,
         request_id: String,
     },
-    /// 既存プロジェクトに attach（過去会話 replay）。engine spawn はせず disk read のみ（lazy 維持）。
-    /// engine はプロジェクトの不変属性なので attach では指定しない（create 時に確定済み）。
     Attach {
         project_id: String,
     },
-    /// プロンプト投入（1 ターン開始）。初回は engine を lazy spawn する。
     Submit {
         text: String,
         #[serde(default)]
@@ -338,68 +299,33 @@ pub enum EchoesCommand {
         #[serde(default)]
         images: Vec<serde_json::Value>,
     },
-    /// プロジェクト一覧を要求（sidebar）。現在の active_project_id と store から
-    /// sessions event を発火させるだけ。
     List,
-    /// プロジェクトを store（+ pool）から削除する。pool 常駐 host があれば stop で撤収し、
-    /// `projects/<uuid>/` ごと消す。**削除後にどこへ attach するかは native は関知しない**
-    /// （GUI が判断して attach を送る。SPEC §4.2 の責務分離）。
     Remove {
         project_id: String,
     },
-    /// プロジェクトの表示名を変更する（cad-core Project.name。identity は不変）。
     Rename {
         project_id: String,
         name: String,
     },
-    /// 案件フォルダを紐付ける（`docs/PROJECT-LAYOUT.md` §4.2）。フォルダ選択ダイアログを開き、
-    /// 選んだパスを `case_dir` に据える。**旧 `AddDataDir` の後継** — `--add-dir` への投影では
-    /// なく、案件そのものの錨である（1 プロジェクトに 1 つ）。picker は main thread 必須
-    /// （macOS NSOpenPanel）なので main event loop へ委譲する（`UserEvent::PickFolder`）。
     SetCaseDir {
         project_id: String,
     },
-    /// **プロジェクト作成前**に案件フォルダを選ぶ。選んだパスとフォルダ名を
-    /// `gfp:case-dir-picked` で GUI に返す。picker は main thread 必須なので委譲する。
     PickCaseDir,
-    /// 資料台帳を今すぐ作り直す（`docs/PROJECT-SOURCES.md` §3.2、R2）。
-    ///
-    /// スキャンは attach 時に**自動**で走るので、これは「今見に行って」の手動トリガに過ぎない
-    /// （これを叩かないと資料が入らない、という設計にはしない = §2.0）。結果は差分の有無に
-    /// かかわらず `gfp:sources` で返す。
     Rescan {
         project_id: String,
     },
-    /// 受領スナップショットの受領日 / 発行元 / 表示名を**人が確定する**（R3、
-    /// `docs/PROJECT-SOURCES.md` §3.2 / §5-5）。GFP は mtime から推定して `assumed` で置き、
-    /// 人が触ると `confirmed` になる。patch のキーが無ければ触らない、空文字は消す
-    /// （[`crate::sources::Snapshot::apply_patch`]）。結果は `gfp:sources` で返す。
     UpdateSnapshot {
         project_id: String,
         snapshot_id: String,
         #[serde(default)]
         patch: crate::sources::SnapshotPatch,
     },
-    /// active な会話の使用モデルを変更する（D5c）。`model` は CLI alias（`opus` /
-    /// `fable` / `sonnet` / `haiku`）。**`model = None` は明示選択のクリア**（= default に
-    /// 戻す）。適用は**次メッセージから** — 実行中ターンは殺さない。永続もするので
-    /// 再起動後に復元される（`ProjectStore::set_model`）。
     SetModel {
         #[serde(default)]
         model: Option<String>,
     },
-    /// ローカル MCP バイナリの解決状態を問い合わせる（`gfp:echoes-mcp-auth` で返る）。
     McpStatus,
-    /// 実務利用に関する免責確認をアプリサポート領域に永続化する（macOS null origin 対応）。
     AcceptDisclaimer,
-    /// 承認カードの判断を engine へ返す（C3）。
-    ///
-    /// `decision` の形（`behavior` tag）:
-    /// - `{"behavior":"allow"}` — 1 回だけ許可
-    /// - `{"behavior":"allow","updated_permissions":[…]}` — 以後も許可（提案をそのまま渡す）
-    /// - `{"behavior":"deny","message":"…"}` — 拒否（message は Agent への説明）
-    ///
-    /// ⚠️ engine はこの応答まで turn を止めている。GUI はカードを必ず終端させること。
     RespondPermission {
         request_id: String,
         decision: PermissionDecision,
@@ -409,8 +335,6 @@ pub enum EchoesCommand {
         request_id: String,
         response: crate::echoes::codex_interactions::Response,
     },
-    /// 承認モードを変更する（C3、claude 専用）。**実行中の engine に即反映**
-    /// （プロセス再起動なし）し、プロジェクトへ永続する。model 切替（host 差し替え）とは違う経路。
     SetPermissionMode {
         mode: String,
     },
@@ -438,13 +362,11 @@ pub enum EchoesCommand {
         conversation_key: String,
         mode: crate::echoes::codex_permissions::CodexPermission,
     },
-    /// Gemini (`agy`) の設定面（モデル・思考の深さ・進め方）を問い合わせる（design 44）。
     AgyConfig {
         project_id: String,
         #[serde(default)]
         request_id: Option<String>,
     },
-    /// Gemini (`agy`) の設定項目 1 軸を切り替える（design 44）。
     SetAgyConfig {
         project_id: String,
         config_id: String,
@@ -452,7 +374,6 @@ pub enum EchoesCommand {
         #[serde(default)]
         request_id: Option<String>,
     },
-    /// Gemini (`agy`) の実行中ターンを中断する（design 44）。
     StopTurn {
         project_id: String,
         #[serde(default)]
@@ -461,7 +382,6 @@ pub enum EchoesCommand {
 }
 
 impl IpcMessage {
-    /// IPC 文字列を envelope としてパースする。旧来の非 JSON 文字列は `None`。
     pub fn parse(raw: &str) -> Option<Self> {
         serde_json::from_str(raw).ok()
     }
@@ -511,7 +431,6 @@ mod tests {
         assert!(IpcMessage::parse(r#"{"kind":"echoes","cmd":{"type":"set_theme","theme":"mint","request_id":"theme-1"}}"#).is_some());
     }
 
-    // 設計記録: 外観は案件・Agent の設定と独立した保存入口を持つ。
     #[test]
     fn parses_appearance_load_and_save() {
         for cmd in [
@@ -568,7 +487,6 @@ mod tests {
         ));
         assert!(IpcMessage::parse(&valid.replace("\"project_id\":\"p\",", "")).is_none());
         assert!(IpcMessage::parse(&valid.replace("\"answer\"", "\"always_allow\"")).is_none());
-        // 「この会話では許可」（MCP ツール承認の session 記憶）は受け付ける
         let session = r#"{"kind":"echoes","cmd":{"type":"respond_codex","project_id":"p","request_id":"host:1","response":{"behavior":"allow_session"}}}"#;
         assert!(matches!(
             IpcMessage::parse(session),
@@ -581,7 +499,6 @@ mod tests {
         ));
     }
 
-    // 設計記録: ツールの操作は案件と要求に紐づく。
     #[test]
     fn parses_project_workflow_request() {
         let request = r#"{"kind":"pane","cmd":{"type":"workflow","project_id":"p1","request_id":"r1","action":{"type":"load"}}}"#;
@@ -606,13 +523,8 @@ mod tests {
         }
     }
 
-    /// C3: 承認コマンドが GUI の送信形（apps/desktop/ui の `send()`）から解ける。
-    ///
-    /// ここが食い違うと承認応答が native に届かず、engine は応答待ちで止まったまま
-    /// 会話が無言で固まる — 最も壊れやすく、壊れたときに最も分かりにくい接合部。
     #[test]
     fn parses_permission_commands() {
-        // 1 回だけ許可。
         let once = IpcMessage::parse(
             r#"{"kind":"echoes","cmd":{"type":"respond_permission","request_id":"rid-1","decision":{"behavior":"allow"}}}"#,
         )
@@ -636,7 +548,6 @@ mod tests {
             _ => panic!("expected respond_permission"),
         }
 
-        // 「この会話では許可」— GUI が destination を session に寄せた提案を運ぶ。
         let always = IpcMessage::parse(
             r#"{"kind":"echoes","cmd":{"type":"respond_permission","request_id":"rid-2","decision":{"behavior":"allow","updated_permissions":[{"type":"addRules","destination":"session"}]}}}"#,
         )
@@ -656,7 +567,6 @@ mod tests {
             _ => panic!("expected respond_permission"),
         }
 
-        // 拒否 — message は Agent への説明としてそのまま運ばれる。
         let deny = IpcMessage::parse(
             r#"{"kind":"echoes","cmd":{"type":"respond_permission","request_id":"rid-3","decision":{"behavior":"deny","message":"やめて"}}}"#,
         )
@@ -671,7 +581,6 @@ mod tests {
             _ => panic!("expected respond_permission"),
         }
 
-        // モード切替（値は CC の内部値そのまま）。
         let mode = IpcMessage::parse(
             r#"{"kind":"echoes","cmd":{"type":"set_permission_mode","mode":"default"}}"#,
         )
@@ -696,7 +605,6 @@ mod tests {
             _ => panic!("expected echoes submit"),
         }
 
-        // attach は project_id を必須で運ぶ（engine は指定しない — create 時に確定済み）。
         let attach = IpcMessage::parse(
             r#"{"kind":"echoes","cmd":{"type":"attach","project_id":"0198f3a2-7c41"}}"#,
         )
@@ -711,7 +619,6 @@ mod tests {
 
     #[test]
     fn parses_echoes_list() {
-        // list は sessions event を要求するだけ（引数なし）。
         let list = IpcMessage::parse(r#"{"kind":"echoes","cmd":{"type":"list"}}"#)
             .expect("should parse list");
         match list {
@@ -724,7 +631,6 @@ mod tests {
 
     #[test]
     fn parses_echoes_remove() {
-        // remove は削除対象 project_id を必須で運ぶ。
         let remove = IpcMessage::parse(
             r#"{"kind":"echoes","cmd":{"type":"remove","project_id":"0198f3a2-7c41"}}"#,
         )
@@ -764,7 +670,6 @@ mod tests {
             _ => panic!("expected echoes set_case_dir"),
         }
 
-        // pick_case_dir（project_id を取らない = 作成前に呼ぶ）。
         let pick = IpcMessage::parse(r#"{"kind":"echoes","cmd":{"type":"pick_case_dir"}}"#)
             .expect("should parse pick_case_dir");
         assert!(matches!(
@@ -777,7 +682,6 @@ mod tests {
 
     #[test]
     fn parses_echoes_rescan() {
-        // R2: 資料台帳の手動再スキャン（project_id 必須）。
         let rescan =
             IpcMessage::parse(r#"{"kind":"echoes","cmd":{"type":"rescan","project_id":"0198"}}"#)
                 .expect("should parse rescan");
@@ -789,7 +693,6 @@ mod tests {
         }
     }
 
-    /// S2: `{kind:"pane"}` の screen_changed。companion_side 省略は right。
     #[test]
     fn parses_pane_screen_changed() {
         let m = IpcMessage::parse(
@@ -823,7 +726,6 @@ mod tests {
             }
             other => panic!("{other:?}"),
         }
-        // 追従中は screen が null で来る（チャットの開閉だけ記録。pin にはならない）
         let m = IpcMessage::parse(
             r#"{"kind":"pane","cmd":{"type":"screen_changed","project_id":"0198","screen":null,"companion_open":false,"companion_side":"right"}}"#,
         )
@@ -836,7 +738,6 @@ mod tests {
         }
     }
 
-    /// design 39 単位 3c: 図面文書を画面のコマンドで直す 4 つの依頼。コマンドは cad-plan の JSON の形のまま通す。
     #[test]
     fn parses_pane_plan_edit_commands() {
         let m = IpcMessage::parse(
@@ -900,14 +801,12 @@ mod tests {
                 other => panic!("expected pane {kind}: {other:?}"),
             }
         }
-        // 版や文書の無い依頼は受けない（どの版に当てるかを黙って決めない）。
         assert!(
             IpcMessage::parse(r#"{"kind":"pane","cmd":{"type":"plan_adopt","project_id":"0198","request_id":"r2","document":"GFP/plan.gfp","command":{"op":"move_point","floor":"1F","name":"P1","x":1,"y":2}}}"#)
                 .is_none()
         );
     }
 
-    /// S3: `{kind:"pane"}` の render_page。dpi は省略可。
     #[test]
     fn parses_pane_render_page() {
         let m = IpcMessage::parse(
@@ -946,7 +845,6 @@ mod tests {
 
     #[test]
     fn parses_echoes_update_snapshot() {
-        // R3: 受領日 / 発行元の確定。patch は部分（無いキーは触らない）。
         let msg = IpcMessage::parse(
             r#"{"kind":"echoes","cmd":{"type":"update_snapshot","project_id":"0198","snapshot_id":"snp","patch":{"received_at":"2026-07-15","issuer":"○○設計事務所"}}}"#,
         )
@@ -969,7 +867,6 @@ mod tests {
             }
             _ => panic!("expected echoes update_snapshot"),
         }
-        // patch 省略も通る（何も触らない）
         assert!(
             IpcMessage::parse(
                 r#"{"kind":"echoes","cmd":{"type":"update_snapshot","project_id":"0198","snapshot_id":"snp"}}"#
@@ -980,7 +877,6 @@ mod tests {
 
     #[test]
     fn parses_echoes_set_model() {
-        // model 明示: alias 文字列を運ぶ。
         let set =
             IpcMessage::parse(r#"{"kind":"echoes","cmd":{"type":"set_model","model":"fable"}}"#)
                 .expect("should parse set_model");
@@ -991,7 +887,6 @@ mod tests {
             _ => panic!("expected echoes set_model"),
         }
 
-        // model 省略 = 明示選択のクリア（None）。
         let clear = IpcMessage::parse(r#"{"kind":"echoes","cmd":{"type":"set_model"}}"#)
             .expect("should parse set_model clear");
         match clear {
@@ -1001,7 +896,6 @@ mod tests {
             _ => panic!("expected echoes set_model clear"),
         }
 
-        // model:null も同じく None として扱う。
         let null =
             IpcMessage::parse(r#"{"kind":"echoes","cmd":{"type":"set_model","model":null}}"#)
                 .expect("should parse set_model null");

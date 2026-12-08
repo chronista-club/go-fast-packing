@@ -1,11 +1,3 @@
-/**
- * CadWorkspace — CAD パッケージの作業場（design 39）。中央に STEP の成果、右に継続チャット（AppShell の Companion）。
- *
- * 図面文書を書くのは Agent（`gfp-plan`）と、利用者がプレビューを見て採用した画面のコマンド（単位 3c）。どちらも同じ保存と版の履歴を通る。
- * ここは STEP ごとに図と検証結果を見せ、対象を添えた頼み方を渡し、選んだ要素の値を直し、図面タスクを残す。
- * STEP は閲覧位置で、図面文書の確定・完了状態ではない。図の上でのドラッグ（単位 3d の一切れ目）は、数値を入れてプレビューを頼むのと同じ道を通る。
- * 要素が増減する編集は後続単位（spec 39）。
- */
 import { createEffect, createMemo, createSignal, For, onCleanup, onSettled, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { CUButton } from "@chronista-club/creo-ui/controls";
@@ -24,38 +16,24 @@ import type { SourcesEvent } from "../../../workspace/sources";
 import { CAD_STEPS, cadDocumentSummary, cadMessage, cadQuickAction, formatM2, stepEmptyText, stepPrompt, viewForStep, type CadStep } from "../workspace";
 
 type Props = {
-  /** 図面タスクの台帳（ProjectWorkflow の折りたたみ）。保存・下書きは台帳側が持つ */
   workTasks?: JSX.Element;
   projectId: string;
   projectName: string;
   plan: PlanView;
-  /** 案件の資料台帳。下図にする PDF を選ぶのに使う（読むだけ） */
   sources: SourcesEvent | null;
-  /** 描画済みの原図・PDF ページキャッシュ */
   pages?: Map<string, PageEvent | null>;
-  /** 原図（画像または PDF 1頁目）のプレビュー描画を要求する */
   onRenderPage?: (file: string, page: number) => void;
-  /** 原図プレビューの描画を再試行する */
   onRetryPage?: (file: string, page: number) => void;
   step: CadStep;
   onStep: (step: CadStep) => void;
-  /** 相談文を入力欄へ入れる。入力中の文章があれば置き換えず false を返す */
   onAsk: (text: string) => boolean;
-  /**
-   * 選んだ部材の参照を入力欄へ足す（単位 3b）。入力中の文章は置き換えず次の行に足し、空なら閲覧対象を添えた `standalone` を入れる。
-   * `line(elsewhere)` は参照の 1 行（足す先の閲覧対象と違う文書の部材なら elsewhere）。同じ行がすでにあれば足さず false を返す
-   */
   onMention: (line: (elsewhere: boolean) => string, document: string | null, standalone: string) => boolean;
-  /** 案件フォルダの資料台帳を再スキャンする（撮り直し写真を追加した直後に使う） */
   onRescanSources?: () => void;
-  /** 積算パッケージの「数量拾い」STEP を開く */
   onOpenEstimateQuantities?: () => void;
-  /** 共通パッケージの「成果品・納品」画面を開く */
   onOpenDelivery?: () => void;
 };
 
 const ACTOR_LABEL = { gui: "画面", agent: "Agent", external: "外部" } as const;
-/** 壁の端の点に吸着させる半径（図の px）。 */
 const WALL_SNAP_PX = 12;
 /** native からの応答を待つ上限。過ぎたら、書けたか分からないと伝える（書けていれば図面文書の配り直しで分かる） */
 const EDIT_TIMEOUT_MS = 15_000;
@@ -63,39 +41,26 @@ const EDIT_TIMEOUT_MS = 15_000;
 export default function CadWorkspace(props: Props) {
   const step = () => CAD_STEPS.find(s => s.id === props.step)!;
   const stepIndex = () => CAD_STEPS.findIndex(s => s.id === props.step);
-  // 単位 3c: プレビュー（コマンドを当てた後の、まだ書いていない形）。当てた view を図・立体・検証結果の表示に使う。
-  // 選んだ要素の「今の値」と入力欄は、文書の値（props.plan）のまま。
-  // 依頼と応答・プレビュー・知らせは、純関数の状態遷移（`edit-session.ts`）で持つ。ここは IPC と timer と選択の書き換えだけ。
   const [session, setSession] = createSignal<EditSession>(IDLE);
-  // 見せているプレビューが変わったときだけ先へ伝える（待つ印や知らせが変わるたびに図を作り直さない）。
   const preview = createMemo(() => session().preview);
   const setPreview = (next: null) => setSession(s => ({ ...s, preview: next }));
   const shownPlan = createMemo((): PlanView => applyPreview(props.plan, preview()));
   const document = () => currentDocument(shownPlan());
   const parseError = () => document()?.parse_error ?? null;
-  // STEP の図だけを持つ view（PlanPane は view 単位で描く）。文書の一覧・更新時刻・読取エラーは保つ。立体は文書の形も見せる。
   const stepView = createMemo((): PlanView => viewForStep(shownPlan(), props.step));
   const [askStatus, setAskStatus] = createSignal("");
   const ask = (prompt: string, documentPath: string | null = document()?.path ?? null) => {
     const inserted = props.onAsk(cadMessage(prompt, props.projectId, documentPath, props.step));
     setAskStatus(inserted ? "相談文をチャットの入力欄に入れました。内容を確認して送信してください。" : "入力中の文章を残しています。送信または整理してから、もう一度相談文を入れられます。");
   };
-  // 案件と STEP のキー。props.step は shell の memo 越しの getter なので、on() に直接渡すと shell の他の項目（チャットの開閉等）が
-  // 変わるたびに発火してしまう。値で重複排除した memo を依存にする。
   const stepKey = createMemo(() => `${props.projectId}\u0000${props.step}`);
   createEffect(stepKey, (_, prev) => { if (prev !== undefined) { setAskStatus(""); setEditStatus(null); } });
 
-  // 単位 3a / 3b: 選んだ要素（図面文書と階で識別。同じ階名の写しと取り違えない）と、新しい値の下書き。
-  // 平面と立体は同じ選択を見る（平面で選んだ壁が立体で色づき、立体で選んだ壁の値が札に出る）。
-  // 選択は案件が変わったとき、選べない STEP へ移ったときに外す。選ぶだけでは文書を書かない（書くのは、プレビューして採用したとき）。
   const [selected, setSelected] = createSignal<SelectedElement | null>(null);
   const selectable = () => props.step === "plan" || props.step === "axo";
-  // props は shell の memo 越しの getter。値で重複排除した memo を依存にする（stepKey と同じ理由）。
   const projectKey = createMemo(() => props.projectId);
   createEffect(projectKey, (_, prev) => { if (prev !== undefined) setSelected(null); });
   createEffect(createMemo(selectable), (ok, prev) => { if (prev !== undefined && !ok) setSelected(null); });
-  // 今の値は、選んだ要素の文書・階の幾何から。native が文書から導いた階ごとの値（図の有無・鮮度に依らない）を先に見て、
-  // 無ければその階の平面図に付いた幾何。どちらも無い（読めない文書など）なら null（値を作らない）。
   const geometryFor = (s: SelectedElement | null) => {
     if (!s) return null;
     const d = props.plan.documents.find(d => d.path === s.document);
@@ -110,9 +75,6 @@ export default function CadWorkspace(props: Props) {
     setEditSignal(resolved);
     return resolved;
   };
-  // 入力欄に出す値。選び直したとき、または選んだ要素の今の値が変わったとき（Agent の編集、画面の採用・取り消し・やり直しなど）だけ書き換える。
-  // 下書き `edit` に結ぶと打つたびに欄へ書き戻され、"1100.50" が "1100.5" に、打ちかけの "12." や "-" が消える。
-  // 同じ値の再配信（毎 turn 届く）では触らない。
   const [initial, setInitial] = createSignal<EditChange>({});
   const valuesFor = (s: SelectedElement | null, g = geometryFor(s)): EditChange | null => {
     if (!s || !g) return null;
@@ -125,7 +87,7 @@ export default function CadWorkspace(props: Props) {
     }
   };
   const currentValues = (): EditChange | null => valuesFor(selected(), selectedGeometry());
-  let applied = ""; // 最後に入力欄へ写した「どの要素の、どの値」
+  let applied = "";
   createEffect(
     () => ({ s: selected(), now: currentValues() }),
     ({ s, now }) => {
@@ -139,29 +101,22 @@ export default function CadWorkspace(props: Props) {
       setEdit(now);
     },
   );
-  // 消すプレビューの途中で値を直したら、消すのはやめて、値を直す方にする（数値の欄も、壁の種別も）。
   const stopRemoving = () => { const k = draft()?.kind; if (k === "remove" || k === "remove-wall") setDraft(null); };
-  // 空欄・数でない入力は undefined（0 にしない。0 は座標として正しい値になってしまう）
   const number = (key: keyof EditChange) => (e: InputEvent & { currentTarget: HTMLInputElement }) => {
     stopRemoving();
     const v = e.currentTarget.value.trim();
     const n = v === "" ? undefined : Number(v);
     setEdit(c => ({ ...c, [key]: n != null && Number.isFinite(n) ? n : undefined }));
   };
-  // 頼める相談文（変えた項目があり、要素が図面文書にあるとき）。無ければ null で札を無効にする
   const proposal = () => { const s = selected(); const g = selectedGeometry(); return s && g ? editPrompt(s.floor, g, s.sel, edit()) : null; };
   const askEdit = () => { const s = selected(); const text = proposal(); if (!s || !text) return; ask(text, s.document); };
-  // 単位 3c: 画面のコマンドで直す。値からコマンドを作り、プレビューを native に頼み、採用で初めて文書に書く。
-  // 取り消し・やり直しは文書の版の履歴を動かす（画面のコマンドも Agent の編集も同じ並び）。応答は依頼と照合する。
   const attempt = () => session().attempt;
   const editStatus = () => session().status;
   const setEditStatus = (status: EditStatus | null) => setSession(s => ({ ...s, status }));
   const selectedDocument = () => { const s = selected(); return s ? props.plan.documents.find(d => d.path === s.document) ?? null : null; };
-  // 単位 3d: 開口・壁の新設と削除の作りかけ。あれば、選択の値よりこちらのコマンドを先に使う。
   const [draft, setDraft] = createSignal<OpeningDraft | WallDraft | SplitDraft | null>(null);
   const draftCommand = (d: OpeningDraft | WallDraft | SplitDraft) =>
     d.kind === "split-room" ? splitCommand(d) : d.kind === "add-wall" || d.kind === "remove-wall" ? wallCommand(d) : openingCommand(d);
-  // 置いている間（「扉を足す」「窓を足す」を押してから壁を押すまで。「壁を足す」「この部屋を分ける」を押してから終わりの点を押すまで）。
   const [placing, setPlacingSignal] = createSignal<OpeningKind | "wall" | "split" | null>(null);
   let activePlacing: OpeningKind | "wall" | "split" | null = null;
   const setPlacing = (next: OpeningKind | "wall" | "split" | null | ((prev: OpeningKind | "wall" | "split" | null) => OpeningKind | "wall" | "split" | null)) => {
@@ -170,9 +125,7 @@ export default function CadWorkspace(props: Props) {
     setPlacingSignal(resolved);
     return resolved;
   };
-  // 壁を足す・部屋を分ける間に選んだ始まりの点（押した図の文書・階と一緒に）。置くのをやめる・切り替えると忘れる。
   const [wallStart, setWallStart] = createSignal<{ document: string | null; floor: string; point: SnapPoint } | null>(null);
-  // 分ける部屋（「この部屋を分ける」を押したときに選んでいた部屋）。分けるのをやめると忘れる。
   const [splitTarget, setSplitTarget] = createSignal<{ document: string | null; floor: string; room: string } | null>(null);
   createEffect(placing, (p, prev) => { if (prev !== undefined) { setWallStart(null); if (p !== "split") setSplitTarget(null); } });
   const pickingPoints = () => placing() === "wall" || placing() === "split";
@@ -184,11 +137,9 @@ export default function CadWorkspace(props: Props) {
     const s = selected(); const g = selectedGeometry();
     return s && g ? commandFor(s.floor, g, s.sel, edit()) : null;
   };
-  // 直せるのは、本文の版が届いている文書（読める文書）だけ。
   const canPreview = () => !!command() && !!targetDocument()?.version && !attempt() && !!window.ipc;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const begin = (next: Attempt, cmd: Record<string, unknown>) => {
-    // 依頼を始めたら、開口を置くのはやめる（応答を待つ間に置いても、プレビューを頼めない）。
     setPlacing(null);
     setSession(s => beginSession(s, next));
     clearTimeout(timer);
@@ -206,17 +157,10 @@ export default function CadWorkspace(props: Props) {
   const adopt = () => {
     const p = preview();
     if (!p || p.report.errors.length || attempt()) return;
-    // 足した開口の名前は、この採用の依頼に持たせる（遅れて届いた結果でも、その採用が足した開口を選ぶ）。
     begin({ kind: "adopt", request_id: requestId(), project_id: props.projectId, document: p.document, command: p.command, added: p.added ?? null }, { type: "plan_adopt", base_version: p.base_version, command: p.command });
   };
-  // 単位 3d: 図の上でドラッグして離した。掴んだ要素を選び、離した所の値を欄に入れて、プレビューを頼む
-  // （数値を入れて「プレビュー」を押したのと同じ。図面文書に書くのは、採用したときだけ）。
-  // 掴めるのは平面の STEP だけ。下図の STEP にも同じ平面図（同じパス）が出て、図の切り替えではドラッグをやめないので、ここで STEP を見る。
-  // 応答を待っている間も掴めない（PlanPane に受け口を渡さない）。
   const draggable = () => props.step === "plan" && !attempt() && !placing();
-  // 単位 3d: 開口を置く。壁を押した点から位置を決め、既定の寸法で作りかけを作って、プレビューを頼む。
   const canAdd = () => props.step === "plan" && !attempt() && !!currentDocument(props.plan)?.version && !!window.ipc;
-  // 置き始めたら、ほかのプレビューは外す（見えている形と、位置を決める図面文書の形を揃える）。
   const togglePlacing = (kind: OpeningKind | "wall" | "split") => {
     setEditStatus(null);
     setPreview(null);
@@ -232,7 +176,6 @@ export default function CadWorkspace(props: Props) {
     const spot = g ? placeOnWall(g, target.wall, target.point, size.width) : null;
     const label = kind === "door" ? "扉" : "窓";
     if (!spot) {
-      // 芯に長さがある壁なら、置けないのは短いから。芯が無い・長さ 0 の壁は、形が読めていない。
       const text = g?.walls.some(w => w.name === target.wall && w.axis && Math.hypot(w.axis[1][0] - w.axis[0][0], w.axis[1][1] - w.axis[0][1]) > 0)
         ? `壁 ${target.wall} は${label}の幅（${size.width} mm）より短いので置けません。別の壁を押すか、Escape でやめてください。`
         : `壁 ${target.wall} の形が図面文書から読めないので置けません。図面文書を確かめてください。`;
@@ -245,14 +188,11 @@ export default function CadWorkspace(props: Props) {
     setDraft(nextDraft);
     askPreview(draftCommand(nextDraft), props.plan.documents.find(x => x.path === target.document) ?? null);
   };
-  // 作りかけの寸法を直す。空欄・数でない値は NaN（コマンドを作らない）。
   const draftNumber = (key: "at" | "width" | "height" | "sill") => (e: InputEvent & { currentTarget: HTMLInputElement }) => {
     const v = e.currentTarget.value.trim();
     const n = v === "" ? Number.NaN : Number(v);
     setDraft(d => (d?.kind === "add" ? { ...d, [key]: n } : d));
   };
-  // 単位 3d の三切れ目・残り: 壁の端の点を選ぶ。押した所に一番近い既存の点（図で 12 px の中）→ 壁の芯の上（10 mm 刻み）→ 自由な位置（10 mm 刻み）。2 つ目の点で作りかけを作り、プレビューを頼む。
-  // 単位 3d の四切れ目・残り: 部屋を分けるときは、その部屋の輪郭の上の点（既存の点か、辺の上の 10 mm 刻みの新しい点）にだけ吸着させる（別の図を押しても使わない）。
   const placePoint = (target: { document: string | null; floor: string; point: [number, number]; mmPerPx: number }) => {
     const mode = placing();
     if (mode !== "wall" && mode !== "split") return;
@@ -277,7 +217,6 @@ export default function CadWorkspace(props: Props) {
     const p = g ? pickWallPoint(g, target.point, radius) : null;
     if (!p) { setEditStatus({ text: "近くに点がありません。通り芯の交点か点の近くを押してください（Escape でやめる）。", error: true }); return; }
     const start = wallStart();
-    // 始まりの点が無い、または別の図（文書・階）を押したなら、そこを始まりにする。
     if (!start || start.document !== target.document || start.floor !== target.floor) {
       setWallStart({ document: target.document, floor: target.floor, point: p });
       setEditStatus(null);
@@ -296,7 +235,6 @@ export default function CadWorkspace(props: Props) {
     const n = v === "" ? Number.NaN : Number(v);
     setDraft(d => (d?.kind === "add-wall" ? { ...d, thickness: n } : d));
   };
-  // 選んだ部屋を分け始める。輪郭の上の点を 2 つ押すと、作りかけを作ってプレビューを頼む。もう一度押すとやめる。
   const beginSplit = () => {
     const s = selected();
     if (!s || s.sel.kind !== "room" || attempt()) return;
@@ -320,14 +258,12 @@ export default function CadWorkspace(props: Props) {
     setDraft(nextDraft);
     askPreview(draftCommand(nextDraft), props.plan.documents.find(x => x.path === s.document) ?? null);
   };
-  // 図の上で選んだ。足している途中なら、足すのをやめる。消すのは、選んだ開口のものだけ残す。
   const select = (picked: SelectedElement | null) => {
     const d = draft();
     const keeps = (kind: "opening" | "wall", name: string) => !!picked && picked.sel.kind === kind && picked.sel.name === name;
     if (d && !(d.kind === "remove" && keeps("opening", d.name)) && !(d.kind === "remove-wall" && keeps("wall", d.name))) setDraft(null);
     setSelected(picked);
   };
-  // 置いている間の Escape は、置くのをやめる（ほかの部品に渡さない）。
   const escape = (e: KeyboardEvent) => {
     if (e.key !== "Escape" || !activePlacing) return;
     e.preventDefault();
@@ -336,9 +272,6 @@ export default function CadWorkspace(props: Props) {
     setEditStatus(null);
   };
   const applyDrag = (target: SelectedElement, change: EditChange) => {
-    // 選び直すと、上の effect が欄と下書きを今の値に揃える（前の要素に打ちかけた値を持ち越さない）。
-    // 同じ要素のままなら揃え直さないので、ほかの欄に打った値は残る。その下書きに、離した所の値を重ねる。
-    // 足す・消す作りかけはやめる（数値を入れたのと同じく、この要素の値を直す方にする）。
     const prev = selected();
     const sameTarget = !!prev && prev.document === target.document && prev.floor === target.floor && prev.sel.kind === target.sel.kind && prev.sel.name === target.sel.name;
     const g = geometryFor(target);
@@ -348,8 +281,6 @@ export default function CadWorkspace(props: Props) {
     const next = { ...base, ...change };
     setDraft(null);
     setSelected(target);
-    // 欄にも下書きの値を書き直す（欄は `initial` が変わるたびに書き直されるので、文書の値のままだと、打った値が見た目だけ消える）。
-    // 毎回新しい参照に加えてドラッグ回数で欄の value も確実に書き直す。
     setInitial({ ...next });
     setEdit(next);
     for (const [k, label] of [["x_mm", "x (mm)"], ["y_mm", "y (mm)"], ["thickness_mm", "厚さ (mm)"], ["at_mm", "位置 (mm)"], ["width_mm", "幅 (mm)"], ["grid_mm", "通り芯の位置 (mm)"]] as const) {
@@ -363,7 +294,6 @@ export default function CadWorkspace(props: Props) {
     const doc = props.plan.documents.find(d => d.path === target.document) ?? null;
     askPreview(cmd, doc);
   };
-  // 履歴を見せる文書: 選んだ要素の文書、選んでいなければ今の図面文書。
   const historyDocument = () => selectedDocument() ?? currentDocument(props.plan);
   const moveHistory = (kind: "undo" | "redo") => {
     const d = historyDocument();
@@ -381,14 +311,12 @@ export default function CadWorkspace(props: Props) {
   const receiveEdit = (event: Event) => {
     const { session: next, done } = editReply(session(), (event as CustomEvent<PlanEditEvent>).detail);
     if (!done) return;
-    // 待っていた依頼の結果なら timer を止める（遅れて届いた結果なら、今の依頼の timer はそのまま）。
     if (session().attempt && !next.attempt) clearTimeout(timer);
     setSession(next);
     if (!done.ok) return;
     const a = done.attempt;
     if (a.kind !== "adopt" || !a.command) return;
     const c = a.command;
-    // 作りかけは、この採用と同じコマンドのときだけ片付ける（時間切れの後に作り直していたら残す）。
     const d = draft();
     const dc = d ? draftCommand(d) : null;
     if (d && dc && d.document === a.document && sameCommand(dc, c)) {
@@ -402,7 +330,6 @@ export default function CadWorkspace(props: Props) {
       if (c.op === "split_room" && a.added) setSelected({ document: a.document, floor: c.floor, sel: { kind: "room", name: a.added } });
     }
     if (c.op === "remove_wall") setSelected(s => (s?.document === a.document && s.floor === c.floor && s.sel.kind === "wall" && s.sel.name === c.name ? null : s));
-    // 消した開口を選んでいたら外す（名前は階ごとなので、階も比べる）。
     if (c.op === "remove_opening") setSelected(s => (s?.document === a.document && s.floor === c.floor && s.sel.kind === "opening" && s.sel.name === c.name ? null : s));
   };
   onSettled(() => {
@@ -416,7 +343,6 @@ export default function CadWorkspace(props: Props) {
     window.removeEventListener("gfp:plan-preview", receivePreview);
     window.removeEventListener("gfp:plan-edit", receiveEdit);
   });
-  // プレビューは「この文書の、この版に、このコマンドを当てた形」。選び直した・値を変えた・文書が書き換わったら、古い形を見せない。
   createEffect(
     () => ({
       p: preview(),
@@ -429,17 +355,13 @@ export default function CadWorkspace(props: Props) {
       if (target === undefined || target !== p.document || !c || !sameCommand(c, p.command)) { setPreview(null); return; }
       const d = docs.find(x => x.path === p.document);
       if (d?.version === p.base_version) return;
-      // 採用の結果を待っている間に版が変わるのは、その採用が書いたから（知らせない）。
       setSession(documentChanged);
     },
   );
-  // 別の案件へ移ったら、依頼・プレビュー・結果の表示を持ち越さない。
   createEffect(projectKey, (_, prev) => { if (prev !== undefined) { clearTimeout(timer); setSession(IDLE); setDraft(null); setPlacing(null); } });
-  // 平面の STEP を離れたら、置くのも作りかけもやめる。
   createEffect(createMemo(() => props.step), (step, prev) => { if (prev !== undefined && step !== "plan") { setPlacing(null); setDraft(null); } });
   const changes = () => { const p = preview(); return p ? areaChanges(props.plan.documents.find(d => d.path === p.document)?.report, p.report) : []; };
 
-  // 単位 3b: 値を変えなくても、選んだ部材の参照をチャットに入れる。頼みごとは利用者が続けて書く。図面文書に無い名前は入れない（null）
   const reference = () => { const s = selected(); return s ? mentionPrompt(s.document, s.floor, selectedGeometry(), s.sel) : null; };
   const mention = () => {
     const s = selected();
@@ -451,7 +373,6 @@ export default function CadWorkspace(props: Props) {
   };
 
 
-  // プレビュー（単位 3c）: コマンドを当てた後の形を、文書に書く前に確かめる。違反があれば採用できない。選択の札と、新しい開口の札で使う。
   const previewBlock = () => <>
         <Show when={preview()}>{p => (
           <div class="cad-preview" role="group" aria-label="プレビュー">

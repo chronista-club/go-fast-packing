@@ -1,4 +1,3 @@
-/** 同じ案件の資料・図面タスク・積算タスクをつなぐ作業場。 */
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { requestId } from "../../integrations/agent-chat/ai-settings";
@@ -13,13 +12,10 @@ import { cadMessage, cadQuickAction } from "../../apps/cad/workspace";
 
 interface Props {
   renderEstimate: (workTasks: JSX.Element) => JSX.Element;
-  /** CAD の作業場（design 39）。渡されたら図面タスクを折りたたみとして作業場の中へ置く。無ければ従来の図面タスク画面 */
   renderCad?: (workTasks: JSX.Element) => JSX.Element;
   projectId: string | null; projectName: string | null; screen: ScreenKind;
   sources: SourcesEvent | null; pages: Map<string, PageEvent | null>;
-  /** 図面文書の描画（design 16、`gfp:plan`） */
   plan: PlanView;
-  /** 案件全体の事実（資料・積算案・納品台帳） */
   facts?: PhaseFacts;
   onNavigate: (screen: ScreenKind) => void;
   onOpenEstimateSession?: (sessionId: string) => void;
@@ -61,7 +57,6 @@ export default function ProjectWorkflow(props: Props) {
   const select = (task: WorkTask) => {
     if (editor().dirty || editors()[`${props.projectId}:${task.tool}`]?.dirty || state().pending) return;
     setEditors(all => ({...all,[`${props.projectId}:${task.tool}`]:{id:task.id,dirty:false,draft:{tool:task.tool,title:task.title,instructions:task.instructions,status:task.status,source:task.source,origin_task_id:task.origin_task_id}}}));
-    // 作業場の中の折りたたみに入るタスクは、選んだときに欄を開く（積算v2、CAD の作業場）。
     if (task.tool === "estimate" || (task.tool === "cad" && props.renderCad)) setTaskPanelOpen(true);
     props.onNavigate(task.tool === "cad" ? "cad" : "estimate-v2");
   };
@@ -124,7 +119,6 @@ export default function ProjectWorkflow(props: Props) {
     request({type:"save",expected_revision:current.ledger.revision,id:editor().id,task:editor().draft},true);
   };
 
-  // 作業場（積算v2 / CAD）の中の折りたたみとして描くとき。見出しと図面パネルは作業場が持つ。
   const embedded = () => props.screen === "estimate-v2" || (props.screen === "cad" && !!props.renderCad);
   const flow = createMemo(() => projectFlowOverview(props.sources, props.plan, props.facts, tasks()));
   const taskContent = () => <section class="project-workflow" aria-label="プロジェクトの作業">
@@ -231,7 +225,6 @@ export default function ProjectWorkflow(props: Props) {
     </>}</Show>
   </section>;
 
-  // 一つの台帳・下書き管理をホーム/CAD/積算で共有し、画面往復でも破棄しない。
   return <>
     <Show when={!embedded()}>{taskContent()}</Show>
     <Show when={props.screen === "cad" && props.renderCad}>{props.renderCad!(

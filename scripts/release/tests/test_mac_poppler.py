@@ -75,7 +75,6 @@ class ClosureTests(unittest.TestCase):
             runner = FakeRunner(root)
             libs = module.closure([prefix / 'bin' / t for t in module.POPPLER_TOOLS], runner)
             self.assertEqual(sorted(libs), ['libfreetype.6.dylib', 'libpoppler.165.dylib'])
-            # 参照された名前で写し、実体は symlink の先
             self.assertEqual(libs['libpoppler.165.dylib'],
                              (root / 'Cellar/poppler/26.10.0/lib/libpoppler.165.0.0.dylib').resolve())
             self.assertEqual(libs['libfreetype.6.dylib'],
@@ -112,20 +111,16 @@ class StageTests(unittest.TestCase):
             runner = FakeRunner(root)
             dest = root / 'out/poppler'
             info = module.stage_poppler_mac(prefix, dest, runner)
-            # cad-pdf::process が探す Resources/poppler/bin/
             self.assertEqual(sorted(p.name for p in (dest / 'bin').iterdir()), ['pdfinfo', 'pdftoppm', 'pdftotext'])
             self.assertTrue(os.access(dest / 'bin/pdftoppm', os.X_OK))
             self.assertEqual((dest / 'lib/libpoppler.165.dylib').read_bytes(), b'poppler')
             self.assertFalse((dest / 'lib/libpoppler.165.dylib').is_symlink(), '実体を写す')
             self.assertEqual((dest / 'lib/libfreetype.6.dylib').read_bytes(), b'freetype')
-            # poppler-data は写さない（libpoppler が Homebrew の場所を焼き込んでいて、同梱しても読まれない）
             self.assertFalse((dest / 'share').exists())
-            # fontconfig の設定は Homebrew のものを写さず、システムのフォントだけを書く
             conf = (dest / 'etc/fonts/fonts.conf').read_text(encoding='utf-8')
             self.assertIn('<dir>/System/Library/Fonts</dir>', conf)
             self.assertIn('<cachedir prefix="xdg">fontconfig</cachedir>', conf)
             self.assertNotIn('/opt/homebrew', conf)
-            # ライセンス
             self.assertEqual((dest / 'licenses/poppler-26.10.0/COPYING').read_text(), 'GPL-2.0-or-later')
             self.assertEqual((dest / 'licenses/freetype-2.15.0/LICENSE.TXT').read_text(), 'FTL')
             notices = (dest / 'THIRD-PARTY-NOTICES.txt').read_text(encoding='utf-8')
@@ -145,19 +140,15 @@ class StageTests(unittest.TestCase):
             module.stage_poppler_mac(prefix, dest, runner)
             rewrites = [c for c in runner.calls if c[0] == 'install_name_tool']
             freetype = f'{root}/opt/freetype/lib/libfreetype.6.dylib'
-            # 実行ファイル: 参照を @executable_path/../lib/ に（@rpath も絶対パスも）
             self.assertIn(['install_name_tool', '-change', '@rpath/libpoppler.165.dylib',
                            '@executable_path/../lib/libpoppler.165.dylib', str(dest / 'bin/pdftoppm')], rewrites)
             self.assertIn(['install_name_tool', '-change', freetype,
                            '@executable_path/../lib/libfreetype.6.dylib', str(dest / 'bin/pdftoppm')], rewrites)
-            # dylib: 自分の id と、隣の dylib への参照を @loader_path/ に
             self.assertIn(['install_name_tool', '-id', '@loader_path/libpoppler.165.dylib',
                            str(dest / 'lib/libpoppler.165.dylib')], rewrites)
             self.assertIn(['install_name_tool', '-change', freetype,
                            '@loader_path/libfreetype.6.dylib', str(dest / 'lib/libpoppler.165.dylib')], rewrites)
-            # システムのライブラリは触らない
             self.assertFalse(any('/usr/lib/' in ' '.join(c) or '/System/' in ' '.join(c) for c in rewrites))
-            # 署名する Mach-O の並び: dylib → 実行ファイル
             files = module.mach_o_files(dest)
             self.assertEqual([p.name for p in files],
                              ['libfreetype.6.dylib', 'libpoppler.165.dylib', 'pdfinfo', 'pdftoppm', 'pdftotext'])
@@ -227,7 +218,6 @@ class StageTests(unittest.TestCase):
             self.assertIn('https://mozilla.org/MPL/2.0/', nss_notice)
             self.assertIn('NSS_3_134_RTM/src/nss-3.134.tar.gz', nss_notice)
 
-            # GPL 等で本文同梱が必須な keg にライセンス本文が無い場合は SBOM があっても拒否する
             (nss / 'sbom.spdx.json').write_text(json.dumps({
                 'packages': [{
                     'SPDXID': 'SPDXRef-Archive-nss-src',

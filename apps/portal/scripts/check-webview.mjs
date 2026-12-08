@@ -1,15 +1,3 @@
-/**
- * 公開サイトを実 WKWebView で開き、トップの 3D モデルが実際に描かれることと、使い方のリンクが生きていることを確かめる。
- * macOS 専用・手動（CI では回さない）。Three.js は CDN から読むのでネットワークが要る。
- *
- *   node apps/portal/scripts/check-webview.mjs [baseURL] [snapshotDir] [sizes]
- *
- * baseURL を省く（空文字）と public/ をこの script が配る。配備前後の確認には image を動かした URL や https://gfp.works を渡す。
- * sizes はトップを開く画面の大きさ（既定 "1280x900,390x844"）。構図を変えたときは他の大きさでも画像を見る。
- * この Mac の画面より大きい窓は正しく撮れない（3D だけ小さく淡く写る）。画面に収まる大きさを渡す。
- * 2026-11-11 の障害（モデルが別コンテナのパスを指していて 502）は、ページは 200 を返すので HTTP の確認では見えなかった。
- * ここでは WebGL の canvas に描かれた画素（= モデルの線）があるかまで見る。
- */
 import { createServer } from 'node:http';
 import { mkdtempSync, readFileSync, writeFileSync, rmSync, existsSync, statSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -41,7 +29,6 @@ if (!base) {
 base = base.replace(/\/$/, '');
 
 const directory = mkdtempSync(join(tmpdir(), 'gfp-portal-'));
-// ページに差し込む検査。結果は messageHandlers.result へ 1 回だけ返す。
 const probe = `
 (async () => {
   const errors = [];
@@ -136,7 +123,6 @@ app.run()
 const probeFile = join(directory, 'probe.js');
 writeFileSync(probeFile, probe);
 
-// 非同期で待つ（同期の spawn は event loop を止め、この script 自身が配る public/ に応答できなくなる）
 function open(path, size, name) {
   const shot = snapshotDir ? join(snapshotDir, `${name}-${size}.png`) : '';
   return new Promise((done, fail) => {
@@ -166,7 +152,6 @@ try {
     expect(top.modelStatus === 200, `トップ ${size}: モデルの応答が ${top.modelStatus}`);
     expect(top.hintVisible, `トップ ${size}: 読み込み失敗の扱い（hint が消えている）`);
     expect(top.drawn > 0.003, `トップ ${size}: 3D モデルが描かれていない（描かれた画素の割合 ${top.drawn}）`);
-    // 線画であること。面を塗ると画面の大半が埋まり、上に載る文字が読めなくなる（塗りのときは 0.5 を超えていた）
     expect(top.drawn < 0.2, `トップ ${size}: 3D モデルの面が塗られている（描かれた画素の割合 ${top.drawn}）`);
     expect(top.drawnZoomedOut > 0.001, `トップ ${size}: 引くと 3D モデルの線が見えなくなる（見える画素の割合 ${top.drawnZoomedOut}）`);
     expect((top.errors ?? []).length === 0, `トップ ${size}: script error ${JSON.stringify(top.errors)}`);

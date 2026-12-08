@@ -24,7 +24,6 @@ type Props = {
   onScreenChange: (screen: ScreenKind) => void;
 };
 
-/** 共通機能と専門パッケージの入口（spec 38）。選択は画面状態から導き、メニューは開閉だけを持つ。 */
 export default function ScreenPicker(props: Props) {
   const id = createUniqueId();
   const [open, setOpen] = createSignal(false);
@@ -57,7 +56,6 @@ export default function ScreenPicker(props: Props) {
     setOpen(true);
     queueMicrotask(() => {
       if (!open()) return;
-      // 表示順（区分ごとのグループ）で数える。定義配列の添字に依存しない。
       const entries = items();
       focusItem(edge === "first" ? 0 : edge === "last" ? entries.length - 1
         : entries.findIndex(entry => entry.dataset.screen === selected().screen));
@@ -73,7 +71,6 @@ export default function ScreenPicker(props: Props) {
       case "Home": event.preventDefault(); focusItem(0); break;
       case "End": event.preventDefault(); focusItem(entries.length - 1); break;
       case "Escape": event.preventDefault(); event.stopPropagation(); close(true); break;
-      // triggerを基点に通常のTab順へ戻す。メニュー内へフォーカスを閉じ込めない。
       case "Tab": close(true); break;
     }
   };

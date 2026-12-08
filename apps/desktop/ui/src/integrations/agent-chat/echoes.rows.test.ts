@@ -1,9 +1,3 @@
-/**
- * computeRows — sidebar 行の正規化（docs/PROJECT-LAYOUT.md §4.2 の「見つからない」を含む）。
- *
- * available は native が L2 で載せ始めた項目。旧 native からの event では欠けるため、
- * 欠けたら「読めている」扱いに倒す（欠けたら消える、では L1 以前のレコードが全部消える）。
- */
 import { describe, expect, test } from "bun:test";
 import {
   agyChoiceLabel,

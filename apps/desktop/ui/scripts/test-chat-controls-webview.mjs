@@ -1,9 +1,3 @@
-/**
- * memory: 設計記録
- * macOS の実 WKWebView で、Codex の入力設定と Claude の保存モデル表示を検証する。
- * host が codex_config を出すときは共有の設定一式 + GFP の 4 段階、出さないときは従来の表示。
- * 引数に出力先を渡すと、検証終了時の画面を PNG で保存する（見た目の確認用）。
- */
 import { build } from 'esbuild';
 import { solidPlugin } from './solid-plugin.mjs';
 import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';

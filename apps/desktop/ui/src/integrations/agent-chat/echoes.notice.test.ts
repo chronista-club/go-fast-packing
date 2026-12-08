@@ -1,4 +1,3 @@
-// 設計記録: Codexの診断通知はToolUseでもturn終了でもない。
 import { expect, test } from "bun:test";
 import { emptyChatState, foldInto } from "./echoes";
 

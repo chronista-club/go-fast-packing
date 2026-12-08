@@ -1,4 +1,3 @@
-//! Box Drive の案件ルートを直接参照する。資料の複製やクラウド API は使わない。
 use crate::{box_case::Prepared, box_folders::Folder};
 use gfp_case_store::{codec::Kind, store::CaseFile};
 use std::path::{Component, Path, PathBuf};
@@ -57,7 +56,6 @@ impl Drive {
             return Err("案件ルートの外は参照できません。".into());
         }
         let mut target = self.root.clone();
-        // リンクは内部向けも辿らない。案件の同一性と書き込み先を固定する。
         for part in path.components() {
             target.push(part);
             if target
@@ -92,7 +90,6 @@ impl Drive {
                 continue;
             }
             let metadata = entry.metadata().map_err(|e| e.to_string())?;
-            // 項目IDはOSのpath区切りと独立。WindowsでもUI/resolveと同じ「/」を使う。
             let relative = id.strip_prefix(ROOT_ID).unwrap().trim_end_matches('/');
             let relative = if relative.is_empty() {
                 name.clone()

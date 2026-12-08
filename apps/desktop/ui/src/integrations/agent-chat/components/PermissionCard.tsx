@@ -1,13 +1,3 @@
-/**
- * Echoes 承認カード（C3）— 「この操作を許しますか？」を人に問う面。
- *
- * engine（claude）は `can_use_tool` control_request を投げた後、**応答が届くまで当該 tool を
- * 実行せず turn を止めている**（実測 2026-08-28）。したがってこのカードは
- * 「出したら必ず終端させる」責務を負う — 押さずに閉じる経路は作らない。
- *
- * Axis B（人の承認）の最小単位。拒否は行き止まりではなく、message で理由が Agent に伝わり
- * 代替案に切り替わる（= 拒否も対話の一手）。
- */
 import { Show } from "solid-js";
 import {
   denyMessage,
@@ -19,13 +9,11 @@ import {
 
 interface PermissionCardProps {
   req: PermissionRequest;
-  /** 判断を native へ送る（呼び元がカードを閉じる）。 */
   onDecide: (decision: PermissionDecision) => void;
 }
 
 export default function PermissionCard(props: PermissionCardProps) {
   const label = () => props.req.display_name ?? props.req.tool_name;
-  // 「この会話では許可」は提案が来た要求だけ（提案の無い tool は 1 回許可 / 拒否の 2 択）。
   const always = () => sessionScopedSuggestions(props.req);
 
   return (

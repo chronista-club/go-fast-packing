@@ -1,4 +1,3 @@
-/** テーマ（creo-ui の 4 系統）の選択と data-theme への変換。既定は OldSchool（dev 2026-10-04「Mint がきつい」）。 */
 import { describe, expect, test } from "bun:test";
 import { DEFAULT_THEME, THEMES, themeAttribute } from "./theme";
 

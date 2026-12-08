@@ -1,4 +1,3 @@
-//! GFPが管理するCreo接続のstdio adapter。argv/env/平文ファイルにはtokenを載せない。
 use super::{
     connection::{SERVER_NAME, Service},
     *,
@@ -61,7 +60,6 @@ pub(super) async fn serve(
             }
         };
         if message["method"] == "initialize" {
-            // このadapterはsampling/elicitation/rootsを提供しない。
             message["params"]["capabilities"] = json!({});
         }
         let result = async {

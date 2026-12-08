@@ -1,10 +1,3 @@
-/**
- * renameIntent — サイドバーの名前編集を確定するかの判定。
- *
- * 削除して同じ案件フォルダを追加し直すと、`<案件>/GFP/project.json` の名前が採用される
- * （移動した案件を開き直すための仕様）。付け間違えた名前を直す手段が無かったので、
- * 一覧から編集できるようにした。空・無変更は送らない（native の rename も空は無視する）。
- */
 import { describe, expect, test } from "bun:test";
 import { renameIntent } from "./echoes";
 

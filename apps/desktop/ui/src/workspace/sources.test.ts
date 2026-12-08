@@ -1,9 +1,3 @@
-/**
- * 資料台帳の純関数（R2、docs/PROJECT-SOURCES.md §2.2）。
- *
- * 見出しは業務語彙「◯月◯日受領図」。推定なら「（推定）」を添え、受領日が無くても壊れない
- * （入力を必須にしない）。
- */
 import { describe, expect, test } from "bun:test";
 import {
   confidenceLabel,
@@ -116,7 +110,6 @@ describe("snapshotPatchFrom（受領セットの確定、R3）", () => {
     expect(confirmPatch(base, snapshotFormOf(base))).toEqual({ confidence: "confirmed" });
     const done = snap({ ...base, confidence: "confirmed" });
     expect(confirmPatch(done, snapshotFormOf(done))).toBeNull();
-    // 変更があれば変わったキー + confirmed
     expect(confirmPatch(done, { ...snapshotFormOf(done), issuer: "△△建設" })).toEqual({
       issuer: "△△建設",
       confidence: "confirmed",
@@ -154,9 +147,6 @@ describe("mergeSourcesEvent（失敗イベントで台帳表示を消さない�
   });
 });
 
-// ---------------------------------------------------------------------------
-// R4: スナップショット差分と図番重複（docs/PROJECT-SOURCES.md §2.6）
-// ---------------------------------------------------------------------------
 
 const ref = (file: string, page: number, no: string | null = null): SheetRef => ({
   file,
@@ -260,7 +250,6 @@ describe("mergeSourcesEvent × diff（R4）", () => {
     expect(merged.snapshot).toBe(shown.snapshot);
     expect(merged.diff).toBe(shown.diff);
     expect(merged.error).toBe("案件フォルダが見つかりません");
-    // 通常イベントはそのまま置き換える（diff が null でも prev を引きずらない）
     const next = { project_id: "p", snapshot: snap({ id: "02" }), diff: null, scanning: false };
     expect(mergeSourcesEvent(shown, next).diff).toBeNull();
   });

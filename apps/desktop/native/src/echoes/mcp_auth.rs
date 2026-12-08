@@ -1,22 +1,11 @@
-//! ローカル MCP（`gfp-estimate` / `gfp-plan` / `gfp-law`）の解決と注入（`docs/LOCAL-FIRST.md`）。
-//!
-//! デスクトップ `gfp-app` は手元の同梱（または隣接ビルド）バイナリを stdio MCP として
-//! Agent（Claude / Codex / Gemini）に注入する。外部 API キーやクラウドログインは要らない。
-
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-/// エンジンへ渡す MCP 注入材料。Claude は JSON を使い、Codex は TOML へ、Gemini は ACP 配列へ変換する。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct McpInject {
-    /// `--mcp-config` 等に渡す inline JSON。
     pub mcp_config_json: String,
 }
 
-/// ローカル MCP バイナリの解決・版照合・注入を担う状態保持。
-///
-/// 3 本（`gfp-estimate` / `gfp-plan` / `gfp-law`）を独立して解決し、起動時点で未ビルドだった
-/// バイナリも後続の `refresh` / `inject_for` 呼び出し時に再探索して拾う。
 pub struct McpAuth {
     local_bin: Mutex<Option<PathBuf>>,
     local_version: Mutex<Option<String>>,
@@ -26,7 +15,6 @@ pub struct McpAuth {
 }
 
 impl McpAuth {
-    /// ローカル MCP 解決器を初期化し、起動時点で利用可能なバイナリを探索する。
     pub fn local(support_root: PathBuf) -> Self {
         let me = Self {
             local_bin: Mutex::new(None),
@@ -39,7 +27,6 @@ impl McpAuth {
         me
     }
 
-    /// 未解決（または消えた）ローカル MCP バイナリを独立に再探索してキャッシュを更新する。
     pub fn refresh(&self) {
         let current_est = self
             .local_bin
@@ -122,7 +109,6 @@ impl McpAuth {
     }
 
     pub fn inject_for(&self, case_dir: Option<&Path>) -> Option<McpInject> {
-        // 起動時に未ビルドだった MCP も注入のたびに独立して再探索する（build 後に再起動を強いない）。
         self.refresh();
         let bin = self.local_binary();
         let plan = self.local_plan_binary();
@@ -169,7 +155,6 @@ mod tests {
         let case_dir = temp.path().join("case");
         std::fs::create_dir_all(&case_dir).unwrap();
 
-        // 起動時点で bin/ が空の状態から開始し、後から gfp-plan を配置しても refresh で拾えること
         let plan_path = bin_dir.join(super::super::mcp_local::PLAN_BIN_NAME);
         std::fs::write(&plan_path, b"stub").unwrap();
         #[cfg(unix)]

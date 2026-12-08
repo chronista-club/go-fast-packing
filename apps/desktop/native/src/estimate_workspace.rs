@@ -1,4 +1,3 @@
-//! 積算v2の読取。案の選択と閲覧は積算正本を書き換えない。
 use crate::estimate::SessionView;
 use serde::Serialize;
 use std::path::Path;
@@ -148,7 +147,6 @@ fn gather_result(
             revision.is_none() && compare_revision.is_none(),
             "この積算案の履歴はまだ保存されていません"
         );
-        // 履歴導入前だけ、現行の導出flagを投影する。保存版は当時の値を保持する。
         let mut selected = selected.clone();
         if let Ok(mut session) =
             serde_json::from_value::<gfp_estimate_core::session::EstimateSession>(selected.clone())
@@ -176,7 +174,6 @@ fn gather_result(
     Ok(result)
 }
 
-// 前提の表示と影響は同じ保存版から導出する。原本のbytes一致を意味しない。
 fn project_session(value: serde_json::Value) -> anyhow::Result<SessionView> {
     let mut view: SessionView = serde_json::from_value(value.clone())?;
     if let Some(items) = value["items"].as_array() {
@@ -204,7 +201,6 @@ fn project_session(value: serde_json::Value) -> anyhow::Result<SessionView> {
     Ok(crate::estimate::with_amounts(view))
 }
 
-/// 描画要求では選択対象だけを検証し、全資料の再コピーは行わない。
 pub(crate) fn document_view(
     case_dir: &Path,
     session_id: &str,
@@ -222,7 +218,6 @@ pub(crate) fn document_view(
     }
 }
 
-/// 原本の開き方だけをnativeが所有し、保存判定と履歴公開はMCPと共用する。
 pub fn record_confirmation(
     case_dir: &Path,
     request: &gfp_estimate_core::update::UpdateRequest,
@@ -353,7 +348,6 @@ fn confirmation_original(
     {
         return Ok(file);
     }
-    // 台帳は移動した原本の候補。壊れた候補を採用せず、bytesのhashで一致を確認する。
     if let Ok(ledger) = crate::sources::SourcesLedger::load(case_dir) {
         for source in ledger
             .snapshots
@@ -660,7 +654,6 @@ mod tests {
         let saved = root.join(format!("GFP/estimate/source-versions/{sha}.pdf"));
         std::fs::write(&saved, b"%PDF tampered").unwrap();
         assert!(prepare_pdf(root, &request).is_err());
-        // 既に検証したprivate copyは共有ファイルの変更に影響されない。
         assert_eq!(std::fs::read(pdf.path()).unwrap(), b"%PDF adopted fixture");
         std::fs::remove_file(saved).unwrap();
         assert!(prepare_pdf(root, &request).is_err());

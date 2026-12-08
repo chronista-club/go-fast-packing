@@ -1,4 +1,3 @@
-//! Codexのプロセス限定設定。個人config.tomlには書かない。
 use super::mcp_auth::McpInject;
 
 pub fn config_overrides(mcp: &McpInject, rules: &str) -> anyhow::Result<Vec<String>> {
@@ -14,15 +13,12 @@ pub fn config_overrides(mcp: &McpInject, rules: &str) -> anyhow::Result<Vec<Stri
         args: Vec<String>,
         env: std::collections::BTreeMap<String, String>,
     }
-    // Per-process only. Codex otherwise unions personal writable_roots into
-    // runtimeWorkspaceRoots and implicitly permits $TMPDIR and /tmp.
     let mut out = vec![
         "sandbox_workspace_write.writable_roots=[]".into(),
         "sandbox_workspace_write.network_access=false".into(),
         "sandbox_workspace_write.exclude_slash_tmp=true".into(),
         "sandbox_workspace_write.exclude_tmpdir_env_var=true".into(),
     ];
-    // GFP 自身が注入するサーバーだけを渡す（積算 MCP・図面 MCP・法令 MCP・Creo MCP、design 16/45）。個人設定の MCP は触らない。
     for (name, config) in servers {
         anyhow::ensure!(
             (name == super::mcp_local::SERVER_NAME
@@ -150,7 +146,6 @@ mod tests {
         assert!(config_overrides(&injection, "rules").is_err());
     }
 
-    /// design 16: 図面 MCP が一緒に注入されていれば、Codex にも 2 サーバとも渡す。
     #[test]
     fn codex_receives_the_plan_server_too() {
         let case = Path::new("/資料/青葉邸");

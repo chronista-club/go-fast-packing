@@ -1,8 +1,3 @@
-/**
- * CadStepCards — CAD の作業場（design 39）の、STEP ごとの札。下図の階と資料の選び方、平面の検証結果と部屋の表、展開図の要確認、
- * 数量の記入状況、清書物の一覧。どれも表示と、Agent への頼み方を入れるだけで、図面文書は書かない（書くのは CadWorkspace の編集の道）。
- * 値はプレビューを当てた後の図面文書（`document`）から読む。
- */
 import { createEffect, createMemo, createSignal, For, onCleanup, onSettled, Show } from "solid-js";
 import { CUButton } from "@chronista-club/creo-ui/controls";
 import { pageKey, type PageEvent } from "../../estimate/estimate";
@@ -19,25 +14,15 @@ import {
 type Props = {
   projectId?: string;
   step: CadStep;
-  /** 見せる図面文書（プレビュー中は、当てた後の形）。無ければ null */
   document: PlanDocument | null;
-  /** 案件の資料台帳。下図にする PDF や手書き図面の写真を選ぶのに使う（読むだけ） */
   sources: SourcesEvent | null;
-  /** 描画済みの原図・PDF ページキャッシュ */
   pages?: Map<string, PageEvent | null>;
-  /** 原図（画像または PDF 1頁目）のプレビュー描画を要求する */
   onRenderPage?: (file: string, page: number) => void;
-  /** 原図プレビューの描画を再試行する */
   onRetryPage?: (file: string, page: number) => void;
-  /** 頼み方をチャットの入力欄へ入れる */
   onAsk: (prompt: string) => void;
-  /** 案件フォルダの資料台帳を再スキャンする（撮り直し写真を追加した直後に使う） */
   onRescanSources?: () => void;
-  /** 平面 STEP を開く（手書き図面から起こした後の確認・直接編集へ進む） */
   onOpenPlanStep?: () => void;
-  /** 積算パッケージの「数量拾い」STEP を開く */
   onOpenEstimateQuantities?: () => void;
-  /** 共通パッケージの「成果品・納品」画面を開く */
   onOpenDelivery?: () => void;
 };
 
@@ -66,17 +51,14 @@ export default function CadStepCards(props: Props) {
   const floorNames = createMemo(() => floors().map(f => f.name));
   const exports = () => props.document?.exports ?? [];
 
-  // 下図: 資料の PDF と頁、敷く階を選んで頼む（選ぶだけ。文書は Agent が書く）。
   const pdfs = () => props.sources?.snapshot?.files.filter(f => f.kind === "pdf").map(f => f.path) ?? [];
   const [tracePdf, setTracePdf] = createSignal("");
   const [tracePage, setTracePage] = createSignal(1);
   const [traceFloor, setTraceFloor] = createSignal("");
-  // 選んだ値は今ある選択肢と照合する（毎 turn の gfp:plan で選択肢が作り直され、無くなった値を送らない）。
   const tracePdfChosen = () => pdfs().includes(tracePdf()) ? tracePdf() : "";
   const traceTarget = () => floorNames().includes(traceFloor()) ? traceFloor() : (floorNames()[0] ?? "");
   const traceReady = () => !!tracePdfChosen() && !!traceTarget() && Number.isInteger(tracePage()) && tracePage() >= 1;
 
-  // 手書き図面・実測メモの撮り直し（画像・PDF を更新時刻の新しい順に並べ、既定で一番新しい 1 枚を選ぶ）。
   const sketches = createMemo(() => sketchFiles(props.sources?.snapshot?.files));
   const sketchPaths = createMemo(() => sketches().map(f => f.path));
   const [retakeFile, setRetakeFile] = createSignal("");
@@ -147,7 +129,6 @@ export default function CadStepCards(props: Props) {
   onSettled(() => window.addEventListener("gfp:sketch-imported", onSketchImported));
   onCleanup(() => window.removeEventListener("gfp:sketch-imported", onSketchImported));
 
-  // 展開図 STEP: 手書き実測メモ写真から展開図を起こす・更新する
   const [elevSketchFile, setElevSketchFile] = createSignal("");
   const [elevSketchFloor, setElevSketchFloor] = createSignal("");
   const [elevSketchRoom, setElevSketchRoom] = createSignal("");
@@ -156,7 +137,6 @@ export default function CadStepCards(props: Props) {
   const elevFloorRooms = () => floors().find(f => f.name === elevFloorChosen())?.rooms.map(r => r.name) ?? [];
   const elevRoomChosen = () => elevFloorRooms().includes(elevSketchRoom()) ? elevSketchRoom() : "";
 
-  // 別の案件へ移ったら、取り込み中・完了表示・手入力の階や頁を持ち越さない。
   const projectKey = createMemo(() => props.projectId ?? props.sources?.project_id ?? "");
   createEffect(projectKey, (_, prev) => {
     if (prev === undefined) return;
@@ -292,7 +272,7 @@ export default function CadStepCards(props: Props) {
       </Show>
       <For each={r().floors}>{f => <section class="cad-workspace-card" aria-label={`${f.name} の部屋`}>
         <p class="workflow-eyebrow">{f.name}</p>
-        <p>Σ部屋 {formatM2(f.rooms_area_m2)} · 外壁の輪 {f.floor_area_m2 == null ? "閉じていない" : formatM2(f.floor_area_m2)}<Show when={areaGap(f) != null}> · 差 {formatM2(Math.abs(areaGap(f)!))}{/* 2 桁に丸めて負のときだけ（浮動小数の誤差で注記しない） */ areaGap(f)! <= -0.005 ? "（Σ部屋が輪より大きい）" : ""}</Show></p>
+        <p>Σ部屋 {formatM2(f.rooms_area_m2)} · 外壁の輪 {f.floor_area_m2 == null ? "閉じていない" : formatM2(f.floor_area_m2)}<Show when={areaGap(f) != null}> · 差 {formatM2(Math.abs(areaGap(f)!))}{  areaGap(f)! <= -0.005 ? "（Σ部屋が輪より大きい）" : ""}</Show></p>
         <div class="cad-workspace-table"><table><thead><tr><th>部屋</th><th>用途</th><th>芯面積</th><th>床面積</th></tr></thead>
           <tbody><For each={f.rooms}>{room => <tr><td>{room.name}</td><td>{room.use ?? "—"}</td><td>{formatM2(room.area_m2)}</td><td>{room.floor_area ? "入る" : "床面積に入らない"}</td></tr>}</For></tbody></table></div>
         <Show when={f.spans_x.length || f.spans_y.length}>

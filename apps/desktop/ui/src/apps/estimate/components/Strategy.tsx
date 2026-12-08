@@ -61,7 +61,6 @@ export default function Strategy(props:Props) {
   const content=()=>{
     const current=input(),previous=saved()?.draft.content;
     const result=toContent(current);
-    // MCPの有効な保存値（項目内改行や空白）を、未編集の画面表示で組み替えない。
     if(previous&&current.workOrder===fromContent(previous).workOrder)result.work_order=[...previous.work_order];
     return result;
   };

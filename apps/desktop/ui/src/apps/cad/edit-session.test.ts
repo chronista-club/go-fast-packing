@@ -1,4 +1,3 @@
-// design 39: 画面のコマンドの依頼と応答。照合・時間切れ・遅れて届いた結果・プレビューの寿命を、DOM 無しで確かめる。
 import { describe, expect, test } from "bun:test";
 import type { EditCommand, PlanPreview } from "./edit";
 import { begin, documentChanged, DOCUMENT_CHANGED, editReply, IDLE, previewReply, timedOut, type Attempt, type EditSession } from "./edit-session";
@@ -103,14 +102,12 @@ describe("採用・取り消し・やり直しの結果", () => {
 
   test("時間切れの後に届いた結果も受け取る。今の依頼の印には触らない", () => {
     let s = timedOut(begin(showing, ask("adopt", "r1")), "r1");
-    // その後、別のプレビューを頼んでいる。
     s = begin(s, ask("preview", "r2"));
     const { session, done } = editReply(s, { project_id: "p1", request_id: "r1", error: null });
     expect(done?.ok).toBe(true);
     expect(session.attempt?.request_id).toBe("r2");
     expect(session.late).toBeNull();
     expect(session.status?.text).toContain("採用しました");
-    // 別の案件の遅れた結果は使わない。
     const other = timedOut(begin(IDLE, ask("adopt", "r1", "p1")), "r1");
     expect(editReply(other, { project_id: "p2", request_id: "r1", error: null }).done).toBeNull();
   });
@@ -144,7 +141,6 @@ describe("図面文書の版が変わったとき", () => {
     const after = documentChanged(late);
     expect(after.preview).toBeNull();
     expect(after.status).toBe(late.status);
-    // 取り消しを待っている間は知らせる（プレビューを出したまま取り消すことは無いが、決まりとして）。
     expect(documentChanged(begin(showing, ask("undo"))).status?.text).toBe(DOCUMENT_CHANGED);
   });
 

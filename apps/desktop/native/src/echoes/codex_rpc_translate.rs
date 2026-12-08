@@ -1,6 +1,3 @@
-//! app-server の通知を Echoes 表示へ変換する。item 層（本文の delta と全文置換・tool・MCP 状態）は
-//! 共有 `agent-chat-host` の翻訳器（design 11 / VP design 74）。thread / turn の lifecycle だけを
-//! ここで持つ（process host を共有化するまで）。
 use super::event::EchoesEvent;
 use agent_chat_host::codex_rpc_translate::CodexRpcTranslator;
 use serde_json::Value;
@@ -13,7 +10,6 @@ pub struct RpcTranslator {
 impl RpcTranslator {
     pub fn init(&mut self, thread: &str) -> Vec<EchoesEvent> {
         self.thread = thread.into();
-        // app-server の thread は model / cwd 等を運ばない → None / 空で埋める。
         vec![EchoesEvent::SessionInit {
             session_id: thread.into(),
             model: None,
@@ -33,7 +29,6 @@ impl RpcTranslator {
                     .unwrap_or("codex turn failed")
                     .into(),
             }],
-            // codex の usage は context window 総量を運ばない → ゲージ・cost は出さない。
             "turn/completed" => vec![EchoesEvent::TurnCompleted {
                 session_id: self.thread.clone(),
                 cost_usd: None,
@@ -56,8 +51,6 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    /// 積算 MCP の変更系判定は tool 名（`mcp__<server>__<tool>`）に依存する。業務エラーは失敗。
-    /// 常駐 app-server は turn 完了後も MCP を保持するので disconnected を出さない。
     #[test]
     fn rpc_mcp_retains_mutation_and_failure_semantics() {
         let mut t = RpcTranslator::default();
@@ -77,7 +70,6 @@ mod tests {
         );
     }
 
-    /// 本文は item 単位の delta で流れ、completed の全文で同じ item を置き換える。
     #[test]
     fn agent_message_streams_by_item_and_completes_by_replacement() {
         let mut t = RpcTranslator::default();

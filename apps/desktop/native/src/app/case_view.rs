@@ -1,4 +1,3 @@
-//! 案件表示のnative adapter。資料・工程・図面のI/OとUI通知をまとめる。
 use super::UserEvent;
 use crate::appearance_window::event_js;
 use crate::auth::PaneCommand;
@@ -10,7 +9,6 @@ use tao::event_loop::EventLoopProxy;
 
 const RENDER_CONCURRENCY: usize = 2;
 
-/// pane IPCの実行環境。保存は受付順に処理し、描画は別の同時実行枠で処理する。
 pub(super) struct ViewHost {
     handle: tokio::runtime::Handle,
     store: Arc<std::sync::Mutex<ProjectStore>>,
@@ -54,9 +52,6 @@ impl ViewHost {
         }
     }
 
-    /// 図面文書を書く依頼（採用・取り消し・やり直し、design 39 単位 3c）。図面文書の事実を配り直してから、結果を返す
-    /// （書けたときは新しい版と履歴、版の違いで書かなかったときは今の版を GUI に見せる）。
-    /// 結果を先に返すと、配り直しが届くまでの間、GUI は古い形と古い版を見せ、続けて押した取り消しが古い版を前提にしてしまう。
     fn plan_write(
         &self,
         project_id: String,
@@ -83,6 +78,7 @@ impl ViewHost {
                     conflict: false,
                 })
             });
+            // 結果通知を先に返すと GUI が古い版を前提に次の取り消し等を開始してしまうため、事実・履歴更新を先に配信する。
             echoes_emit_facts(&project_id, &store, &proxy).await;
             let _ = proxy.send_event(UserEvent::Eval(crate::plan_edit::edit_to_js(
                 &project_id,
@@ -110,7 +106,6 @@ impl ViewHost {
                                 .view(&selected.project_id)
                                 .and_then(|v| v.case_dir)
                                 .ok_or_else(|| anyhow::anyhow!("案件フォルダがありません"))?;
-                            // 同じ案件リンクを保ったまま、対象照合とprivate copyまで完了する。
                             let pdf = crate::estimate_documents::prepare_pdf(&root, &selected)?;
                             drop(store);
                             crate::estimate_documents::render_prepared(&pdf, selected.page)
@@ -147,7 +142,7 @@ impl ViewHost {
                     let session_id = request.target.session_id.clone();
                     let operation_id = request.operation_id;
                     let outcome = tokio::task::spawn_blocking(move || {
-                        // 保存完了まで再リンクを防ぎ、要求と異なる案件へ書かない。
+                        // 保存完了まで再リンクを防ぎ要求と異なる案件へ書かないよう store guard を保持する（以下の保存系も同じ）。
                         let store = store.lock().map_err(|_| anyhow::anyhow!("案件情報を読めません"))?;
                         let root = store.view(&id).and_then(|v| v.case_dir).ok_or_else(|| anyhow::anyhow!("案件フォルダがありません"))?;
                         crate::estimate_workspace::record_confirmation(&root, &request)
@@ -168,7 +163,7 @@ impl ViewHost {
                     let session_id = request.target.session_id.clone();
                     let operation_id = request.operation_id;
                     let outcome = tokio::task::spawn_blocking(move || {
-                        // 保存完了まで再リンクを防ぎ、要求と異なる案件へ書かない。
+                        // 保存完了まで再リンクを防ぐため store guard を保持する。
                         let store = store.lock().map_err(|_| anyhow::anyhow!("案件情報を読めません"))?;
                         let root = store.view(&id).and_then(|v| v.case_dir).ok_or_else(|| anyhow::anyhow!("案件フォルダがありません"))?;
                         crate::estimate_workspace::record_premise(&root, &request)
@@ -189,7 +184,7 @@ impl ViewHost {
                     let session_id = request.target.session_id.clone();
                     let operation_id = request.operation_id;
                     let outcome = tokio::task::spawn_blocking(move || {
-                        // 保存完了まで再リンクを防ぎ、要求と異なる案件へ書かない。
+                        // 保存完了まで再リンクを防ぐため store guard を保持する。
                         let store = store.lock().map_err(|_| anyhow::anyhow!("案件情報を読めません"))?;
                         let root = store.view(&id).and_then(|v| v.case_dir).ok_or_else(|| anyhow::anyhow!("案件フォルダがありません"))?;
                         crate::estimate_workspace::record_strategy(&root, &request)
@@ -227,6 +222,7 @@ impl ViewHost {
                 self.handle.spawn(async move {
                     let id=project_id.clone();let session_id=request.target.session_id.clone();let operation_id=request.operation_id;
                     let outcome=tokio::task::spawn_blocking(move||{
+                        // 保存完了まで再リンクを防ぐため store guard を保持する。
                         let store=store.lock().map_err(|_|anyhow::anyhow!("案件情報を読めません"))?;
                         let root=store.view(&id).and_then(|v|v.case_dir).ok_or_else(||anyhow::anyhow!("案件フォルダがありません"))?;
                         crate::estimate_workspace::record_review(&root,&request)
@@ -266,7 +262,7 @@ impl ViewHost {
                     let session_id = request.target.session_id.clone();
                     let operation_id = request.operation_id;
                     let outcome = tokio::task::spawn_blocking(move || {
-                        // 保存完了まで再リンクを防ぎ、要求と異なる案件へ書かない。
+                        // 保存完了まで再リンクを防ぐため store guard を保持する。
                         let store = store.lock().map_err(|_| anyhow::anyhow!("案件情報を読めません"))?;
                         let root = store.view(&id).and_then(|v| v.case_dir).ok_or_else(|| anyhow::anyhow!("案件フォルダがありません"))?;
                         crate::estimate_workspace::record_costing(&root, &request)
@@ -306,7 +302,7 @@ impl ViewHost {
                     let session_id = request.target.session_id.clone();
                     let operation_id = request.operation_id;
                     let outcome = tokio::task::spawn_blocking(move || {
-                        // 保存完了まで再リンクを防ぎ、要求と異なる案件へ書かない。
+                        // 保存完了まで再リンクを防ぐため store guard を保持する。
                         let store = store.lock().map_err(|_| anyhow::anyhow!("案件情報を読めません"))?;
                         let root = store.view(&id).and_then(|v| v.case_dir).ok_or_else(|| anyhow::anyhow!("案件フォルダがありません"))?;
                         crate::estimate_workspace::record_quantity_calculation(&root, &request)
@@ -514,8 +510,6 @@ fn echoes_sources_to_js(
     echoes_sources_event_js(project_id, ledger, scanning, None)
 }
 
-/// [`echoes_sources_to_js`] + `error`（R3 `update_snapshot` の失敗。**保存されていない**ことを UI に
-/// 返す — 無反応にしない。レビュー指摘）。
 fn echoes_sources_event_js(
     project_id: &str,
     ledger: Option<&SourcesLedger>,
@@ -532,8 +526,6 @@ fn echoes_sources_event_js(
     event_js("gfp:sources", &detail)
 }
 
-/// 画面 state を GUI へ返す JS（S2、`docs/PANE-MECHANISM.md` §4）。attach 時の復元だけに使う
-/// （`screen_changed` の echo back はしない）。`pane` が null = 未記録（GUI は工程の現在地を出す）。
 pub(super) fn pane_state_to_js(
     project_id: &str,
     pane: Option<&crate::echoes::store::PaneState>,
@@ -544,7 +536,6 @@ pub(super) fn pane_state_to_js(
     )
 }
 
-/// 工程の事実を GUI へ配る JS（S2、§6）。判定（現在地・完了）は GUI の純関数。
 fn phases_to_js(project_id: &str, facts: &phases::PhaseFacts, seq: u64) -> String {
     event_js(
         "gfp:phases",
@@ -552,7 +543,6 @@ fn phases_to_js(project_id: &str, facts: &phases::PhaseFacts, seq: u64) -> Strin
     )
 }
 
-/// 積算正本の変更通知を GUI へ配る JS（`EstimateWorkspace` / `DeliveryScreen` の再読込きっかけ）。
 fn estimate_to_js(project_id: &str, seq: u64) -> String {
     event_js(
         "gfp:estimate",
@@ -560,13 +550,10 @@ fn estimate_to_js(project_id: &str, seq: u64) -> String {
     )
 }
 
-/// 図面文書の事実（design 16、[`crate::plan_view::gather`]）を GUI へ配る JS。CadTool の図面パネルが描く。
 fn plan_to_js(project_id: &str, view: &crate::plan_view::PlanView, seq: u64) -> String {
     crate::plan_view::to_js(project_id, view, seq)
 }
 
-/// 案件フォルダの事実（工程 [`phases::gather`] + 積算変更通知 + 図面文書）を集めて配る:
-/// attach / スキャン完了 / 受領セットの確定 / turn 完了 / 積算 MCP の変更系 tool の結果。
 pub(super) async fn echoes_emit_facts(
     project_id: &str,
     store: &Arc<std::sync::Mutex<ProjectStore>>,
@@ -596,7 +583,6 @@ pub(super) async fn echoes_emit_facts(
         ),
     };
     let facts = facts_result(facts);
-    // 3 つの配信に同じ番号を付ける（同じ集めで読んだもの）。画面は種類ごとに、この番号より古い配信を捨てる。
     let _ = proxy.send_event(UserEvent::Eval(phases_to_js(project_id, &facts, seq)));
     let _ = proxy.send_event(UserEvent::Eval(estimate_to_js(project_id, seq)));
     let _ = proxy.send_event(UserEvent::Eval(plan_to_js(project_id, &plan, seq)));
@@ -609,15 +595,12 @@ fn facts_result(result: Result<phases::PhaseFacts, String>) -> phases::PhaseFact
     })
 }
 
-/// 描いた図面ページ（S3）。
 #[derive(Debug)]
 struct RenderedPage {
     png: Vec<u8>,
     mime: &'static str,
-    /// PDF の総ページ数（pdfinfo）。取れなければ None（GUI は台帳の枚数で代用）
     pages: Option<usize>,
     dpi: u32,
-    /// ディスクキャッシュの hit だったか（Q6、観測用）
     cached: bool,
 }
 
@@ -643,8 +626,6 @@ fn is_heif_ext(ext: &str) -> bool {
     matches!(ext, "heic" | "heif")
 }
 
-/// ISO BMFF `ftyp` ボックスを見て HEIC / HEIF コンテナかを判定する。
-/// UI が推奨連番パスで `.jpg` に正規化した状態で生 HEIC バイト列を送ってきた場合や、拡張子と中身が食い違う場合も捕捉する。
 fn is_heif_bytes(bytes: &[u8]) -> bool {
     if bytes.len() < 12 || &bytes[4..8] != b"ftyp" {
         return false;
@@ -738,9 +719,6 @@ fn tiff_to_png(bytes: &[u8]) -> Result<Vec<u8>, String> {
     Ok(png)
 }
 
-/// 手書き図面・実測メモ（画像または PDF）を案件フォルダ内へ新規保存する。
-/// 絶対パス・`..`・`GFP/` 配下・ドット隠しファイル・未知拡張子・既存ファイルの上書きをすべて拒否する。
-/// HEIC / HEIF 画像は純 Rust で JPEG へ自動変換し、拡張子 `.jpg` として保存する。
 fn save_sketch_file(
     case_dir: &std::path::Path,
     target_path: &str,
@@ -842,12 +820,6 @@ fn save_sketch_file(
     Ok(parts.join("/"))
 }
 
-/// 図面ページを描く（S3、`docs/PANE-MECHANISM.md` §4 `render_page`）。案件フォルダに閉じ込めて解き
-/// （[`sources::resolve::resolve_in_case`]: 絶対パス / `..` / symlink / placeholder を拒否）、pdftoppm で
-/// そのページの全面（領域指定なし）を描く。画像ファイル（`.jpg` / `.png` / `.webp` / `.gif` / `.bmp` はそのまま、
-/// `.heic` / `.heif` / `.tif` / `.tiff` は純 Rust で変換して）返す。
-/// 子プロセスを 2 回呼ぶ（pdftoppm + pdfinfo）ので blocking pool から
-/// 呼ぶこと。同時実行は [`RENDER_CONCURRENCY`] で絞る（IPC 側の semaphore）。
 fn render_page(
     case_dir: Option<&std::path::Path>,
     file: &str,
@@ -917,8 +889,6 @@ fn render_page(
             "プレビューに対応していないファイル形式です（画像または PDF を選んでください）".into(),
         );
     }
-    // Q6: キーはファイルの sha256（同じパスの差替図面を古い画像で出さない）。sha は stamp でメモ化。
-    // sha が取れない（読めない）ときはキャッシュを使わず描く（描ければ描く）
     let sha = pages::file_sha256(&path).ok();
     if let Some(sha) = &sha
         && let Some(png) = cache.get(sha, page, dpi)
@@ -940,7 +910,6 @@ fn render_page(
     if let Some(sha) = &sha
         && let Err(e) = cache.put(sha, page, dpi, &png)
     {
-        // キャッシュに書けなくても描画結果は返す（派生物の故障で図面を止めない）
         tracing::warn!(target: "pane", "page cache 書き込み失敗 ({file} p{page}@{dpi}): {e}");
     }
     Ok(RenderedPage {
@@ -952,8 +921,6 @@ fn render_page(
     })
 }
 
-/// 図面ページを GUI へ返す JS（S3）。`png` は data URL（`<img src>` にそのまま入る）。失敗は
-/// `png: null` + `error`（GUI は図面側にその文を出す）。
 fn page_to_js(
     project_id: &str,
     file: &str,
@@ -1022,8 +989,6 @@ pub(super) async fn echoes_scan_sources(
         return;
     };
     let root = case_dir.clone();
-    // 手元の台帳から目次キャッシュを組む。中身の変わっていない PDF は poppler を
-    // 呼び直さない（88 ページの案件で毎起動 88 プロセス起きていた。2026-09-06）。
     let cache = cached.sheet_cache();
     let scanned = tokio::task::spawn_blocking(move || {
         let _scan = scan;
@@ -1033,7 +998,6 @@ pub(super) async fn echoes_scan_sources(
     .await
     .map_err(|error| format!("資料スキャンの処理に失敗: {error}"))
     .and_then(|result| result.map_err(|error| format!("資料台帳を更新できませんでした: {error}")));
-    // 付替/削除後の旧rootの結果を現在の表示へ返さない。
     if case_dir_of(&project_id, store).ok().flatten().as_ref() != Some(&case_dir) {
         return;
     }
@@ -1113,7 +1077,6 @@ mod sources_event_tests {
     use super::*;
     use crate::sources::{Confidence, FileKind, FileStatus, SheetEntry, Snapshot, SourceFile};
 
-    /// `window.dispatchEvent(new CustomEvent("gfp:sources",{detail:…}));` から detail を取り出す。
     fn detail_of(js: &str) -> serde_json::Value {
         let start = js.find("{detail:").unwrap() + "{detail:".len();
         let end = js.rfind("}));").unwrap();
@@ -1153,7 +1116,6 @@ mod sources_event_tests {
         }
     }
 
-    /// R4: detail に最新スナップショットと差分（prev / new_sheets / duplicates）が載る。台帳無しは両方 null。
     #[test]
     fn sources_event_carries_snapshot_and_diff() {
         let mut ledger = SourcesLedger::default();
@@ -1179,7 +1141,6 @@ mod sources_event_tests {
         ));
         assert_eq!(d["error"], "保存できません");
 
-        // 保存失敗経路（`echoes_update_snapshot`）: 台帳（snapshot + diff）と error が**同時**に載る
         let d = detail_of(&echoes_sources_event_js(
             "p1",
             Some(&ledger),
@@ -1197,7 +1158,6 @@ mod sources_event_tests {
 mod pane_event_tests {
     use super::*;
 
-    // 設計記録: workerの失敗を正常な空案件に変換しない。
     #[test]
     fn facts_task_failure_is_visible() {
         let facts = facts_result(Err("worker failed".into()));
@@ -1210,7 +1170,6 @@ mod pane_event_tests {
         serde_json::from_str(&js[start..end]).unwrap()
     }
 
-    /// S2: 復元イベントは `{project_id, pane|null}`。IPC の `screen` alias は書き戻しでは `last_screen`。
     #[test]
     fn pane_state_event_carries_pane_or_null() {
         let d = detail_of(&pane_state_to_js("p1", None));
@@ -1230,12 +1189,10 @@ mod pane_event_tests {
         assert_eq!(d["pane"]["companion_side"], "left");
     }
 
-    /// S2: 工程の事実は `{project_id, facts, seq}`（空の案件は sources null / 配列空）。
     #[test]
     fn phases_event_carries_facts() {
         let d = detail_of(&phases_to_js("p1", &phases::PhaseFacts::default(), 7));
         assert_eq!(d["project_id"], "p1");
-        // 図面文書と同じ、集め始めた順の番号（古い配信を画面が捨てる）。
         assert_eq!(d["seq"], 7);
         assert!(d["facts"]["sources"].is_null());
         assert_eq!(d["facts"]["sessions"], serde_json::json!([]));
@@ -1243,15 +1200,12 @@ mod pane_event_tests {
         assert!(d["facts"].get("store_error").is_none());
     }
 
-    /// 積算変更通知は軽量な `{project_id, seq}`。
     #[test]
     fn estimate_event_carries_project_and_seq() {
         let d = detail_of(&estimate_to_js("p1", 7));
         assert_eq!(d, serde_json::json!({ "project_id": "p1", "seq": 7 }));
     }
 
-    /// S3: 図面ページは `{project_id, file, page, pages, dpi, png: data URL | null, error}`。
-    /// 成功は data URL（`<img src>` にそのまま入る）、失敗は png null + error の文。
     #[test]
     fn page_event_carries_data_url_or_error() {
         let ok = Ok(RenderedPage {
@@ -1280,7 +1234,6 @@ mod pane_event_tests {
         assert_eq!(d["error"], "未ダウンロードの図面です");
     }
 
-    /// 手書き図面の取り込みと画像ファイルの直接描画（poppler 不要）。
     #[test]
     fn save_sketch_and_render_image_page() {
         use base64::Engine as _;
@@ -1288,7 +1241,6 @@ mod pane_event_tests {
         let cache = pages::PageCache::new(tmp.path().join("cache"), pages::DEFAULT_CAP_BYTES);
         let b64 = base64::engine::general_purpose::STANDARD.encode(b"\xff\xd8\xff\xe0jpeg");
 
-        // 正常保存とサブフォルダ作成
         let saved = save_sketch_file(
             tmp.path(),
             "手書き/sketch-1F-001.jpg",
@@ -1301,7 +1253,6 @@ mod pane_event_tests {
             b"\xff\xd8\xff\xe0jpeg"
         );
 
-        // 同名ファイルの上書き・GFP 管理フォルダ・親パス・隠しファイル・非対応拡張子は拒否
         assert!(
             save_sketch_file(tmp.path(), "手書き/sketch-1F-001.jpg", &b64)
                 .unwrap_err()
@@ -1316,7 +1267,6 @@ mod pane_event_tests {
         assert!(save_sketch_file(tmp.path(), ".hidden.jpg", &b64).is_err());
         assert!(save_sketch_file(tmp.path(), "script.exe", &b64).is_err());
 
-        // 画像ファイルは render_page でそのまま data:image/jpeg として返る
         let rendered = render_page(
             Some(tmp.path()),
             "手書き/sketch-1F-001.jpg",
@@ -1342,17 +1292,14 @@ mod pane_event_tests {
         );
     }
 
-    /// iPhone 既定の HEIC/HEIF 写真は取り込み時に .jpg へ自動変換保存され、直置きの .heic も回転補正付き JPEG でプレビューできる。
     #[test]
     fn save_and_render_heic_converts_to_jpeg_with_orientation() {
         use base64::Engine as _;
-        // macOS sips で生成した 16x8 RGB の最小有効 HEIC (532B、irot box 付き)
         const SAMPLE_HEIC_B64: &str = "AAAAJGZ0eXBoZWljAAAAAG1pZjFNaVBybWlhZk1pSEJoZWljAAABhm1ldGEAAAAAAAAAIWhkbHIAAAAAAAAAAHBpY3QAAAAAAAAAAAAAAAAAAAAAJGRpbmYAAAAcZHJlZgAAAAAAAAABAAAADHVybCAAAAABAAAADnBpdG0AAAAAAAEAAAAjaWluZgAAAAAAAQAAABVpbmZlAgAAAAABAABodmMxAAAAAOZpcHJwAAAAxWlwY28AAAATY29scm5jbHgAAgACAAaAAAAADGNsbGkAywBAAAAAFGlzcGUAAAAAAAAAEAAAAAgAAAAJaXJvdAAAAAAQcGl4aQAAAAADCAgIAAAAcWh2Y0MBA3AAAACwAAAAAAAe8AD8/fj4AAALA6AAAQAXQAEMAf//A3AAAAMAsAAAAwAAAwAecCShAAEAI0IBAQNwAAADALAAAAMAAAMAHqAUIEHAkw7iHuRZVNwICBgCogABAAlEAcBhcshAUyQAAAAZaXBtYQAAAAAAAAABAAEGgQIDBYaEAAAAHmlsb2MAAAAARAAAAQABAAAAAQAAAboAAABaAAAAAW1kYXQAAAAAAAAAagAAAFYoAa+jeRpjHbSo+kCTJpfdOUtgI7tSt3fK/BSRdtJFRtMsN/JzI78pf5y+HxyoZ6xSlfV6J8BpH/vwo1+HpHgNcYga47p/9Qpf+zhE+7wPp5rW1FIEfw==";
 
         let tmp = tempfile::tempdir().unwrap();
         let cache = pages::PageCache::new(tmp.path().join("cache"), pages::DEFAULT_CAP_BYTES);
 
-        // 1. UI 側で拡張子が .jpg に正規化された target_path に生 HEIC バイト列を渡しても JPEG に変換して保存する
         let saved_jpg =
             save_sketch_file(tmp.path(), "手書き/sketch-1F-001.jpg", SAMPLE_HEIC_B64).unwrap();
         assert_eq!(saved_jpg, "手書き/sketch-1F-001.jpg");
@@ -1362,7 +1309,6 @@ mod pane_event_tests {
             image::load_from_memory_with_format(&jpg_bytes, image::ImageFormat::Jpeg).unwrap();
         assert_eq!((decoded.width(), decoded.height()), (16, 8));
 
-        // 2. .HEIC / .heif や実体が HEIC の別拡張子（.png 等）が渡された場合も .jpg へ書き換えて保存する
         let saved_from_heic =
             save_sketch_file(tmp.path(), "手書き/sketch-1F-002.HEIC", SAMPLE_HEIC_B64).unwrap();
         assert_eq!(saved_from_heic, "手書き/sketch-1F-002.jpg");
@@ -1375,7 +1321,6 @@ mod pane_event_tests {
         assert!(tmp.path().join("手書き/sketch-1F-003.jpg").exists());
         assert!(!tmp.path().join("手書き/sketch-1F-003.png").exists());
 
-        // 3. 案件フォルダへ直置きされた .HEIC（irot=1: 90度反時計回り回転 → 8x16）も render_page で JPEG として描画できる
         let mut rotated_heic = base64::engine::general_purpose::STANDARD
             .decode(SAMPLE_HEIC_B64)
             .unwrap();
@@ -1390,13 +1335,11 @@ mod pane_event_tests {
         let rendered_img =
             image::load_from_memory_with_format(&rendered.png, image::ImageFormat::Jpeg).unwrap();
         assert_eq!((rendered_img.width(), rendered_img.height()), (8, 16));
-        // render_page は読み取り専用なので元ファイルはそのまま残る
         assert_eq!(
             std::fs::read(tmp.path().join("手書き/IMG_9001.HEIC")).unwrap(),
             rotated_heic
         );
 
-        // 4. 壊れた HEIC は保存・プレビューともに明確なエラーで拒否する
         let bad_b64 = base64::engine::general_purpose::STANDARD.encode(b"not-a-valid-heic");
         assert!(
             save_sketch_file(tmp.path(), "手書き/bad.heic", &bad_b64)
@@ -1411,7 +1354,6 @@ mod pane_event_tests {
         );
     }
 
-    /// S3: 案件フォルダ無し / 案件外 / 無いファイルは pdftoppm を呼ばずに理由を返す（poppler 不要）。
     #[test]
     fn render_page_refuses_before_rendering() {
         let tmp = tempfile::tempdir().unwrap();
@@ -1432,7 +1374,6 @@ mod pane_event_tests {
                 .contains("見つかりません")
         );
     }
-    /// S3: 実 PDF（fixture）を描くと PNG（署名 `\x89PNG`）とページ数が返る。pdftoppm / pdfinfo が無い環境は skip。
     #[test]
     fn render_page_renders_fixture_pdf() {
         if std::process::Command::new("pdftoppm")
@@ -1458,9 +1399,7 @@ mod pane_event_tests {
         assert_eq!(&r.png[..4], b"\x89PNG");
         assert_eq!(r.dpi, 72);
         assert!(r.pages.is_some_and(|n| n >= 1));
-        // 範囲外のページは Err（GUI が「再試行」を出せる文）
         assert!(render_page(Some(tmp.path()), "資料/guide.pdf", 9999, Some(72), &cache).is_err());
-        // Q6: 2 回目はディスクキャッシュ hit（同じ bytes、pages も返る）。dpi が違えば miss
         let again = render_page(Some(tmp.path()), "資料/guide.pdf", 1, Some(72), &cache).unwrap();
         assert!(again.cached, "2 回目は hit");
         assert_eq!(again.png, r.png);
@@ -1479,7 +1418,6 @@ mod pane_event_tests {
                 .unwrap()
                 .cached
         );
-        // キーは内容の sha256 なので、別の案件フォルダに同じ PDF があれば 1 回目から hit（案件をまたいで共有）
         let other = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(other.path().join("図面")).unwrap();
         std::fs::copy(&fixture, other.path().join("図面/同じ図面集.pdf")).unwrap();

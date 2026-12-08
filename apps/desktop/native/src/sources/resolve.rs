@@ -1,25 +1,13 @@
-//! 台帳 / セッション由来の相対パスを**案件フォルダに閉じ込めて**解く（S3、図面ページの描画）。
-//!
-//! gfp-estimate `CaseSources::resolve_in_case` と同じ規律（`docs/LOCAL-FIRST.md` §4）: 絶対パス /
-//! `..` / 外向き symlink を拒否する。`sources.json` も `sessions.json` も Box 共有の相手が書ける
-//! 可視ファイルで、GUI が `render_page` で渡す `file` はそこから来る — native はそれを信用しない。
-//! クラウド同期の placeholder（dataless）は**読まない**（`open()` した瞬間に暗黙ダウンロードが走る。
-//! 「Finder でダウンロードして」と案内する方が対話として正しい、LOCAL-FIRST §4）。
-
 use std::path::{Component, Path, PathBuf};
 
 use super::scan::is_dataless;
 
-/// 解決できなかった理由。GUI にそのまま出せる文（[`std::fmt::Display`]）を持つ。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ResolveError {
     /// 案件フォルダの外を指す（絶対パス / `..` / symlink）
     Escapes(String),
-    /// 無い / ファイルではない
     NotFound(String),
-    /// クラウド同期の placeholder（未ダウンロード）
     CloudPlaceholder(String),
-    /// 読み取りエラー（権限 / I/O）
     Io(String),
 }
 
@@ -37,8 +25,6 @@ impl std::fmt::Display for ResolveError {
     }
 }
 
-/// `<案件>/<rel>` を解く。`rel` は `/` 区切りの相対パス（台帳の `files[].path` / セッションの
-/// `documents[].source_path`）。返るのは通常ファイルの絶対パス。
 pub fn resolve_in_case(case_dir: &Path, rel: &str) -> Result<PathBuf, ResolveError> {
     if rel.is_empty() {
         return Err(ResolveError::Escapes(rel.to_string()));
@@ -46,14 +32,12 @@ pub fn resolve_in_case(case_dir: &Path, rel: &str) -> Result<PathBuf, ResolveErr
     let mut cur = case_dir.to_path_buf();
     for c in Path::new(rel).components() {
         let Component::Normal(seg) = c else {
-            // RootDir（絶対パス）/ Prefix / ParentDir（`..`）/ CurDir（`.`）は全部拒否 — 台帳はどれも書かない
             return Err(ResolveError::Escapes(rel.to_string()));
         };
         cur.push(seg);
         // 途中の段も含めて symlink を辿らない（案件フォルダの外へ出ない。scan と同じ警戒）
         let md = match std::fs::symlink_metadata(&cur) {
             Ok(md) => md,
-            // 途中の段がファイルだと ENOTDIR（NotADirectory）。「無い」と同じ案内でよい（台帳が書く形ではない）
             Err(e)
                 if matches!(
                     e.kind(),
@@ -68,7 +52,6 @@ pub fn resolve_in_case(case_dir: &Path, rel: &str) -> Result<PathBuf, ResolveErr
             return Err(ResolveError::Escapes(rel.to_string()));
         }
         if cur != case_dir.join(rel) {
-            // まだ途中の段: ディレクトリでなければ先が無い
             continue;
         }
         if !md.is_file() {
@@ -99,7 +82,6 @@ mod tests {
         assert_eq!(p, tmp.path().join("01_意匠図/A-01 配置図.pdf"));
     }
 
-    /// 絶対パス / `..` / `.` / 空は案件フォルダの外（または不定）として拒否。
     #[test]
     fn rejects_absolute_parent_and_empty() {
         let tmp = case();
@@ -121,7 +103,6 @@ mod tests {
         }
     }
 
-    /// 無い / ディレクトリは NotFound（Escapes ではない = 「移動された」と案内できる）。
     #[test]
     fn missing_or_directory_is_not_found() {
         let tmp = case();
@@ -137,7 +118,6 @@ mod tests {
             resolve_in_case(tmp.path(), "無いフォルダ/x.pdf"),
             Err(ResolveError::NotFound(_))
         ));
-        // 途中の段がファイル（ENOTDIR）も NotFound（Io ではなく人向けの案内になる）
         assert!(matches!(
             resolve_in_case(tmp.path(), "01_意匠図/A-01 配置図.pdf/x.pdf"),
             Err(ResolveError::NotFound(_))
