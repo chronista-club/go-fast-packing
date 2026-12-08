@@ -1,4 +1,3 @@
-//! アプリ設定と過去会話の閲覧。liveのイベント経路へ履歴を流さない。
 use super::{EchoesRuntime, UserEvent};
 use crate::echoes::{EchoesEvent, EngineKind, ProjectStore, replay_log, transcript};
 use std::sync::{Arc, Mutex};
@@ -126,7 +125,6 @@ pub(super) async fn history(
                     replay_log::load_conversation(&project, session.key.as_deref())?
                 }
             };
-            // 過去の承認要求・実行状態はUIへ運ばない。
             let events: Vec<_> = events
                 .into_iter()
                 .filter(|ev| {
@@ -170,7 +168,6 @@ pub(super) fn emit_busy(project_id: &str, busy: bool, proxy: &EventLoopProxy<Use
     );
 }
 
-/// 保存が成功してから旧hostを退役させる。submitと同じruntime lockで直列化する。
 pub(super) async fn new_conversation(
     project_id: String,
     key: String,

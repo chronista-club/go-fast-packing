@@ -84,12 +84,9 @@ class WindowsEncodingTests(unittest.TestCase):
             manifest = json.loads(artifact.with_suffix('.json').read_text(encoding='utf-8'))
             self.assertEqual(manifest['version'], '0.4.0')
             self.assertEqual(manifest['revision'], 'a' * 40)
-            # Poppler を並べたディレクトリを Inno Setup に渡す
-            # desktop.py は --output を resolve する（macOS の /var → /private/var、Windows の 8.3 短縮名）
             self.assertIn(f'/DPopplerDir={out.resolve() / "poppler"}', calls[0])
             self.assertTrue((out / 'poppler/bin/pdftotext.exe').is_file())
             self.assertEqual(manifest['poppler'], {'version': module.POPPLER_VERSION, 'sha256': digest})
-            # WebView2 の Evergreen Bootstrapper を決まった名前で置き、Inno Setup に渡す
             staged = out.resolve() / module.WEBVIEW2_BOOTSTRAPPER_NAME
             self.assertIn(f'/DWebView2Bootstrapper={staged}', calls[0])
             self.assertEqual(staged.read_bytes(), b'wv2')
@@ -141,8 +138,8 @@ def poppler_zip(path):
     with zipfile.ZipFile(path, 'w') as z:
         z.writestr(f'{top}/Library/bin/pdftotext.exe', b'exe')
         z.writestr(f'{top}/Library/bin/poppler.dll', b'dll')
-        z.writestr(f'{top}/Library/bin/Lerc.dll', b'lerc')  # 実物も大文字混じり
-        z.writestr(f'{top}/Library/bin/glib-2.0-0.dll', b'unused')  # 3 本が読み込まない DLL
+        z.writestr(f'{top}/Library/bin/Lerc.dll', b'lerc')
+        z.writestr(f'{top}/Library/bin/glib-2.0-0.dll', b'unused')
         z.writestr(f'{top}/Library/include/poppler/x.h', b'header')
         z.writestr(f'{top}/Library/lib/poppler.lib', b'lib')
         z.writestr(f'{top}/share/poppler/cMap/Adobe-Japan1/UniJIS-UTF16-H', b'cmap')
@@ -150,7 +147,6 @@ def poppler_zip(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-#: テスト用 zip の中で「必要な一式」とみなすもの（本物の一覧は desktop.POPPLER_BIN_FILES）
 TEST_BIN_FILES = ('pdftotext.exe', 'poppler.dll', 'lerc.dll')
 
 
@@ -174,7 +170,6 @@ class PopplerBundleTests(unittest.TestCase):
             digest = poppler_zip(archive)
             dest = module.stage_poppler(archive, root / 'out' / 'poppler', digest)
             names = sorted(p.name for p in (dest / 'bin').iterdir())
-            # 大文字小文字を無視して照合し、元の名前で置く
             self.assertEqual(names, ['Lerc.dll', 'pdftotext.exe', 'poppler.dll'])
 
     def test_stage_fails_when_required_binary_is_missing(self):
@@ -204,14 +199,11 @@ class PopplerBundleTests(unittest.TestCase):
             archive = root / 'rel.zip'
             digest = poppler_zip(archive)
             dest = module.stage_poppler(archive, root / 'out' / 'poppler', digest)
-            # cad-pdf::process が探す <exe隣>/poppler/bin/
             self.assertEqual((dest / 'bin/pdftotext.exe').read_bytes(), b'exe')
             self.assertEqual((dest / 'bin/poppler.dll').read_bytes(), b'dll')
-            # Poppler は DLL の場所から ../share/poppler を引く（日本語の CMap）
             self.assertEqual(
                 (dest / 'share/poppler/cMap/Adobe-Japan1/UniJIS-UTF16-H').read_bytes(), b'cmap')
             self.assertTrue((dest / 'share/poppler/COPYING').is_file())
-            # 開発用の header / import library は配らない
             self.assertFalse((dest / 'include').exists())
             self.assertFalse((dest / 'lib').exists())
             note = (dest / 'THIRD-PARTY-NOTICES.txt').read_text(encoding='utf-8')
@@ -233,9 +225,7 @@ class PopplerBundleTests(unittest.TestCase):
                 self.assertIn(c['source'], note)
                 self.assertTrue(any((dest / 'licenses' / module.license_dir(c)).rglob('*')),
                                 f"{c['name']} のライセンス文書を同梱する")
-            # 版を DLL から読めなかったものは推定と明記する
             self.assertIn('推定', note)
-            # IJG ライセンス（libjpeg-turbo）が求める謝辞
             self.assertIn('Independent JPEG Group', note)
             self.assertTrue((dest / 'licenses/poppler-26.07.0/COPYING').is_file())
 
@@ -249,7 +239,6 @@ class PopplerLicenseTableTests(unittest.TestCase):
         spec.loader.exec_module(self.module)
 
     def test_api_set_forwarders_are_not_bundled(self):
-        # Windows 10 以降は OS が api-ms-win-* を自前で解決する（GFP の対象は Windows 10 以降）
         self.assertFalse([n for n in self.module.POPPLER_BIN_FILES if n.startswith('api-ms-win-')])
 
     def test_every_bundled_file_belongs_to_exactly_one_component(self):

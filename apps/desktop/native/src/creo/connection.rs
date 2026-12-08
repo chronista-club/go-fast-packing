@@ -1,4 +1,3 @@
-//! HTTPと資格情報の境界。GUIへtokenもOAuth応答本文も返さない。
 use super::*;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -7,7 +6,6 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 pub const ENDPOINT: &str = "https://mcp.creo-memories.in";
 pub const SERVER_NAME: &str = "gfp-creo";
 
-// Debugを導出しない。秘密はKeychainとnativeのメモリにのみ保持する。
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Credential {
     connection_id: String,
@@ -66,7 +64,7 @@ impl Service {
             lock_path,
         }
     }
-    // GUIとstdio子プロセスによるrefresh rotationを直列化する。秘密はlock fileに書かない。
+    // GUI と stdio 子プロセスの refresh token rotation 競合を直列化する（秘密は lock file に書かない）。
     fn lock(&self) -> Result<gfp_case_store::store::FileLock> {
         if let Some(parent) = self.lock_path.parent() {
             std::fs::create_dir_all(parent)?;
@@ -433,7 +431,6 @@ impl Remote {
 
 #[cfg(test)]
 mod tests {
-    // 設計記録: HTTP fixtureは本物のloopback socketを使う。
     use super::*;
     use std::sync::Mutex;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -456,7 +453,6 @@ mod tests {
             Ok(())
         }
     }
-    // method/path/bodyを記録し、JSONとSSE・202を返す最小HTTPサーバ。
     async fn fixture() -> (String, Arc<Mutex<Vec<String>>>, tokio::task::JoinHandle<()>) {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());

@@ -1,4 +1,3 @@
-//! hostの世代と実行中turnを管理する。古いhostの終端で新しいturnを解放しない。
 use std::collections::HashMap;
 #[derive(Default)]
 pub struct TurnTracking {
@@ -51,7 +50,6 @@ mod tests {
         let mut state = TurnTracking::default();
         let old = state.replace_host("p");
         state.retire_host("p");
-        // 次のhostのspawnが失敗しても旧hostの通知を採用しない。
         assert!(!state.is_current("p", old));
         assert!(!state.begin("p"));
     }

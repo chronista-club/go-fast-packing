@@ -1,5 +1,3 @@
-//! app-server の逆方向要求。台帳（受理・許可可否・応答の形）は共有 `agent-chat-host`、
-//! ここは GFP の表示への射影と、GFP 固有の会話設定（フルアクセスの自動許可）だけを持つ。
 use serde_json::{Map, Value, json};
 
 use agent_chat_host::codex_interactions::{
@@ -10,9 +8,7 @@ use super::codex_permissions::CodexPermission;
 
 pub use agent_chat_protocol::codex_requests::{Question, QuestionOption, Request, Response};
 
-/// GFP 自身が注入する積算 MCP（`mcp_local::inject` のサーバー名）。
 const GFP_MCP_SERVER: &str = "gfp-estimate";
-/// GFP 自身が注入する図面 MCP（`mcp_local::PLAN_SERVER_NAME`、design 16）。
 const GFP_PLAN_MCP_SERVER: &str = super::mcp_local::PLAN_SERVER_NAME;
 /// 回答 1 件の上限（入力欄の maxlength と同じ）。
 const MAX_ANSWER_BYTES: usize = 16384;
@@ -43,11 +39,6 @@ impl Interactions {
             .map_err(anyhow::Error::msg)
     }
 
-    /// フルアクセスの turn なら、GFP 自身の積算 MCP のツール承認をカードを出さずに許可する応答を返す。
-    ///
-    /// Codex は `approvalPolicy=never` でも MCP ツールの承認を別に求める（2026-09-17 の記録で確認）。
-    /// 会話の権限表示と実際の挙動を揃えるため、ここで人の代わりに許可する。個人設定の MCP サーバー・
-    /// 未対応フォーム・それ以外の要求は対象外（カードで人に聞く）。
     pub fn auto_accept(&self, id: &str, mode: CodexPermission) -> Option<Value> {
         (mode == CodexPermission::FullAccess)
             .then(|| {
@@ -57,7 +48,6 @@ impl Interactions {
             .flatten()
     }
 
-    /// actor が書き込み→finish まで直列化する。検証エラーでは要求を消さない。
     pub fn response(&self, id: &str, response: &Response) -> anyhow::Result<Value> {
         let view = self
             .0
@@ -81,7 +71,6 @@ impl Interactions {
                     answers: Some(Value::Object(out)),
                 }
             }
-            // GFP の UI は一般の MCP フォームを描けないので、許可は受けない（拒否・中断だけ）。
             Response::Allow | Response::AllowSession
                 if view.kind == InteractionKind::McpElicitation =>
             {
@@ -100,15 +89,12 @@ impl Interactions {
     pub fn finish(&mut self, id: &str) {
         self.0.finish_response(id);
     }
-    /// command/file の cancel は Codex 自身が turn を中断する。
     pub fn needs_interrupt(&self, id: &str) -> bool {
         self.0.needs_interrupt(id)
     }
 }
 
-/// 共有台帳の要求を GFP のカード（`codex_requests` の語彙）へ写す。
 fn project(view: &Interaction) -> Request {
-    // 一般の MCP フォームは GFP では未対応のツール承認カードとして見せる。
     let (kind, title) = match view.kind {
         InteractionKind::Question => ("question", "Codex からの質問"),
         InteractionKind::Command | InteractionKind::Network => ("command", "コマンド実行の確認"),
@@ -196,8 +182,6 @@ mod tests {
             "_meta":{"codex_approval_kind":"mcp_tool_call","persist":persist,"tool_params":{"session_id":"s"}}})
     }
 
-    /// Codex が「この会話中は記憶」を選べると示した要求だけ、会話中の許可を返せる（2026-09-29）。
-    /// 「always」は個人の Codex 設定へ書かれうるので使わない（08-codex-permissions の方針）。
     #[test]
     fn mcp_approval_can_be_remembered_for_the_session() {
         let mut i = Interactions::default();
@@ -218,7 +202,6 @@ mod tests {
             json!({"id":42,"result":{"action":"accept","_meta":{"persist":"session"}}})
         );
 
-        // Codex が session を示さない要求では記憶できない
         let mut j = Interactions::default();
         let id = j
             .receive(
@@ -233,8 +216,6 @@ mod tests {
         assert!(j.response(&id, &Response::AllowSession).is_err());
     }
 
-    /// フルアクセスの turn では、GFP 自身の積算 MCP のツール承認だけを自動で許可する。
-    /// 個人設定の MCP サーバー・標準の turn・未対応フォームは従来どおりカードで人に聞く。
     #[test]
     fn full_access_auto_accepts_only_gfp_estimate_tool_calls() {
         let accept = json!({"id":1,"result":{"action":"accept"}});

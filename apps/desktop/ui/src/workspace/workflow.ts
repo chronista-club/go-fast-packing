@@ -1,4 +1,3 @@
-/** 案件ごとのタスクと IPC 応答。永続化の正本は GFP/tasks.kdl。 */
 import { currentDocument, type PlanView } from "../apps/cad/plan";
 import type { PhaseFacts } from "../apps/estimate/phases";
 import type { SourcesEvent } from "./sources";
@@ -46,7 +45,6 @@ export interface ProjectFlowOverview {
   delivery: { cadExportCount: number; deliveryCount: number };
 }
 
-/** 案件ホームの4段階（資料 → CAD → 積算 → 成果品・納品）ダッシュボード集計。 */
 export function projectFlowOverview(
   sources: SourcesEvent | null,
   plan: PlanView,
@@ -90,7 +88,6 @@ export function projectFlowOverview(
   };
 }
 
-/** 案件ホームから資料の構成確認を頼む初手プロンプト。 */
 export function sourcesQuickPrompt(projectName: string | null, fileCount: number, sheetCount: number): string {
   return `案件「${projectName || "現在の案件"}」の受領資料（ファイル ${fileCount} 件・図面シート ${sheetCount} 枚）を確認し、図面と見積資料の一覧・不足・次に進める作業を整理してください。`;
 }

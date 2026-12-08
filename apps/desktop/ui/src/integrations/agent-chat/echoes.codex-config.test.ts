@@ -1,8 +1,3 @@
-/**
- * codex_config — Codex の入力設定（model / effort / モード / 実効権限）の snapshot と保存結果（design 11）。
- * VP と同じ規律: 設定結果は会話の終了イベントではない。保存結果は要求 ID が一致したときだけ反映し、
- * 遅れた成功 ACK が新しい host snapshot を巻き戻さない。
- */
 import { describe, expect, test } from "bun:test";
 import { emptyChatState, foldInto } from "./echoes";
 

@@ -1,19 +1,10 @@
-/**
- * PlanViewer — 平面図を大きく開く表示域（docs/design/42-plan-gpu-viewer.md）。
- *
- * 図は native の GPU の描画面（WebView の下に敷いてある）が描く。ここは、作業場の中央を覆う枠と操作だけを持つ。
- * 開いている間は、中央の中身を隠して body を透明にする。下の描画面は、図の外側をページの背景色で塗るので、
- * 表示域の外の見た目は変わらない。ドラッグで移動、ホイールで拡大縮小。図の上で選ぶ操作は、まだ持たない。
- */
 import { createEffect, createSignal, onCleanup, onSettled, untrack } from "solid-js";
 import { Portal } from "@solidjs/web";
 import { CUButton } from "@chronista-club/creo-ui/controls";
 import { closesOnEscape, fitCamera, hideCommand, panCamera, postPlanGpu, rebaseCamera, resolveColor, showCommand, zoomCamera, type DrawingOrigin, type ViewerCamera } from "../viewer";
 
 type Props = {
-  /** native の図の鍵。図面文書が変わると変わる（カメラは保つ） */
   sceneKey: string;
-  /** 図の大きさ（mm） */
   size: readonly [number, number];
   /** 図の原点が、図面文書のどこに当たるか。図面文書が変わって原点が動いたら、同じ場所を見続けるようにカメラを直す */
   origin: DrawingOrigin;
@@ -24,7 +15,6 @@ type Props = {
 type Slot = { x: number; y: number; width: number; height: number };
 
 export default function PlanViewer(props: Props) {
-  // 器の直下に入れる。器の grid で、中央の領域と同じ場所を占める（サイドバーやチャットパネルの開閉にそのまま追従する）。
   const shell = document.querySelector<HTMLElement>(".app-shell");
   let canvas: HTMLDivElement | undefined;
   let probe: HTMLSpanElement | undefined;
@@ -41,22 +31,17 @@ export default function PlanViewer(props: Props) {
   const fit = () => { const s = slot(); if (usable(s)) setCam(fitCamera(props.size, s)); };
   // 全体を収めた大きさの 1/4 までしか縮めない（図を見失わないように）。
   const minZoom = () => { const s = slot(); return usable(s) ? fitCamera(props.size, s).zoom / 4 : 0.001; };
-  // 図の外側の色 = ページの背景色。body は透明にしてあるので、同じ色を持つ見えない要素から読む。
-  // トークンの色は oklch で届くので、文字列からは読めない。1 画素に塗らせて sRGB に解く。
   const background = () => resolveColor(probe ? getComputedStyle(probe).backgroundColor : "");
 
   // 送り直しのきっかけ。テーマや表示の倍率のように、値そのものは送るときに読むもののために使う。
   const [nudge, setNudge] = createSignal(0);
   const resend = () => setNudge(n => n + 1);
 
-  // 図・場所・カメラが変わったら native へ伝える。1 フレームに 1 回にまとめ、送るときの最新の値を使う。
   let queued = false;
   let frame = 0;
   const stateKey = (k: string, n: number, s: Slot | null, c: ViewerCamera | null) =>
     s && c ? `${k}|${n}|${s.x},${s.y},${s.width},${s.height}|${c.cx},${c.cy},${c.zoom}` : "";
   const send = () => {
-    // 送る直前にも測る。大きさを変えずに場所だけが動くことがある（チャットパネルを左右に入れ替えたときなど）。
-    // 予約の印を戻す前に測る。ここで場所が変わっても、同じ指示をもう 1 回は予約しない。
     const r = canvas?.getBoundingClientRect();
     const s = r ? { x: r.left, y: r.top, width: r.width, height: r.height } : slot();
     measure();
@@ -73,7 +58,6 @@ export default function PlanViewer(props: Props) {
       frame = requestAnimationFrame(send);
     },
   );
-  // 大きさが分かったら、最初に全体を収める。
   createEffect(() => !cam() && usable(slot()), ok => { if (ok) fit(); });
   // 図面文書が変わって図の原点が動いたら、同じ場所を見続けるようにカメラを直す。
   let origin = props.origin;
@@ -109,12 +93,9 @@ export default function PlanViewer(props: Props) {
     const later = () => requestAnimationFrame(measure);
     const resized = typeof ResizeObserver !== "undefined" ? new ResizeObserver(later) : undefined;
     if (canvas) resized?.observe(canvas);
-    // 器の属性（サイドバーの開閉、チャットパネルの左右）が変わると、表示域は大きさを変えずに動くことがある。
-    // ページの属性（テーマ）が変わると、図の外側の色が変わる。どちらも、測り直して送り直す。
     const changed = typeof MutationObserver !== "undefined" ? new MutationObserver(() => { later(); resend(); }) : undefined;
     if (shell) changed?.observe(shell, { attributes: true });
     changed?.observe(document.documentElement, { attributes: true });
-    // 表示の倍率が違うディスプレイへ窓を移したとき。問い合わせは「今の倍率か」なので、変わるたびに、新しい倍率で作り直す。
     let unwatchScale = () => {};
     const watchScale = () => {
       if (typeof matchMedia !== "function") return;
@@ -127,11 +108,9 @@ export default function PlanViewer(props: Props) {
     const key = (e: KeyboardEvent) => { if (closesOnEscape(e, document)) props.onClose(); };
     window.addEventListener("resize", measure);
     window.addEventListener("keydown", key);
-    // ホイールでページを動かさない（preventDefault するので passive にしない）。
     canvas?.addEventListener("wheel", wheel, { passive: false });
     measure();
     onCleanup(() => {
-      // 予約した送信を取り消す。閉じたあとに描く指示が届くと、native が描き続ける。
       cancelAnimationFrame(frame);
       resized?.disconnect();
       changed?.disconnect();

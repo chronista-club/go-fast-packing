@@ -1,17 +1,3 @@
-/**
- * SourcesScreen — 資料 Screen（R2 / R3、docs/PROJECT-SOURCES.md §2.2 / PANE-MECHANISM §7 S2）。
- *
- * 案件フォルダを GFP が見に行って作った台帳を、業務語彙で見せる:「◯月◯日受領図」の下に
- * 図面（図番・図面名・分野）が並ぶ。「スナップショット」という語はユーザーに見せない（§7）。
- *
- * R3: 受領日 / 発行元 / 表示名は GFP が推定し、**人が確定する**（§5-5: 確定すると「（推定）」が
- * 消える）。入力は任意 — 空のままで積算できる（§2.0）。
- *
- * R4: 前回の受領図からの差分（新しい図面 / 差し替え / 消えた図面）と図番重複を、見出しの 1 行と
- * 行のバッジ（新 / 差替 / 重複）で見せる（§2.6）。差分は Rust が台帳から導いて `diff` で届く。
- *
- * 表示 + フォーム状態だけの component。IPC（rescan / update_snapshot）は container（App.tsx）が持つ。
- */
 import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
 import {
   confidenceLabel,
@@ -31,11 +17,8 @@ import {
 } from "../sources";
 
 type SourcesScreenProps = {
-  /** active プロジェクトの台帳（未受信なら null）。 */
   sources: SourcesEvent | null;
-  /** 「今すぐ見に行く」。通常は attach 時に自動で走るので、これは補助。 */
   onRescan: () => void;
-  /** 受領日 / 発行元 / 表示名の確定（R3）。patch は変わったキーだけ。 */
   onUpdateSnapshot: (snapshotId: string, patch: SnapshotPatch) => void;
 };
 
@@ -55,19 +38,10 @@ export default function SourcesScreen(props: SourcesScreenProps) {
     return s ? otherFiles(s) : [];
   };
 
-  // R3: 確定フォーム。表示中のスナップショットが変わったら（別案件 / 再スキャンで新セット）
-  // 現在値で作り直す。同じスナップショットの再受信（scanning の切替）では編集中の値を保つ —
-  // `on()` は依存を明示するだけで等値比較をしないので、id を createMemo で挟む（memo は値が
-  // 同じなら下流を起こさない。レビュー指摘: 素の `on(() => snap()?.id)` は受信のたびに走り入力が消える）。
   const [form, setForm] = createSignal<SnapshotForm>(snapshotFormOf(snap()));
   const snapId = createMemo(() => snap()?.id);
   createEffect(snapId, () => { setForm(snapshotFormOf(snap())); });
-  // 確定が失敗した（保存されていない）ときは、入力を保存値へ戻してメッセージを出す。
-  // error は一過性の通知なのでローカル signal に落とす（`sourcesByProject` には残るが、画面を
-  // 離れて戻ったときに蘇らせない = `defer` で mount 時の初回は無視。レビュー指摘）。
-  // 依存は**イベントの参照**（毎回新しいオブジェクト）— error 文字列を memo にすると、同じ文言の
-  // 失敗が 2 回目から通知されず「押せるのに無反応」に戻る（レビュー指摘）。error 無しのイベント
-  // （再スキャン / 確定成功）で自然に消え、入力を触るか確定を押しても消す。
+  // 同文言の連続失敗も毎回通知するため、error 文字列ではなくイベント参照を購読する。
   const sourcesEvent = createMemo(() => props.sources);
   const [shownError, setShownError] = createSignal<string | null>(null);
   createEffect(
@@ -78,7 +52,6 @@ export default function SourcesScreen(props: SourcesScreenProps) {
     },
     { defer: true },
   );
-  // 何も変えずに押す = 「推定で合っている」の確定。確定済みで変化が無いときだけ押せない。
   const patch = () => {
     const s = snap();
     return s ? confirmPatch(s, form()) : null;

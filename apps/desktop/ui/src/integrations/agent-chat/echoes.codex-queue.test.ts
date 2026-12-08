@@ -1,7 +1,3 @@
-/**
- * codex_queue — Codex 本体の送信待ちの列と、列への操作（codex_input）の結果（design 12）。
- * VP と同じ規律: 列の中身は host の snapshot だけが変える。操作の結果は要求 ID が一致したときだけ反映する。
- */
 import { describe, expect, test } from "bun:test";
 import { emptyChatState, foldInto } from "./echoes";
 

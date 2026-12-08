@@ -30,7 +30,6 @@ beforeAll(async () => {
   bundle = result.outputFiles![0].text;
 });
 
-// 設計記録 / 設計記録（spec 38: 共通4機能・専門6パッケージ）
 test("名前と説明のある10枚のカードを共通と専門パッケージに分けて選び、現在の選択を示す", async () => {
   const { win, doc, messages } = mount();
   const picker = doc.querySelector<HTMLButtonElement>('button[aria-label="画面を切り替え"]');
@@ -209,14 +208,12 @@ test("左 Edge の Rail 列（cases / drive / settings）で peek の slim 折�
   const input = peek.querySelector("input")!;
   input.value = "slim中も保持";
 
-  // 選択中の cases Rail をクリックすると peek が畳まれる（slim 48px 列のみ）が DOM は残る
   railButtons[0].click(); (win as any).flush();
   expect(peek.getAttribute("data-expanded")).toBe("false");
   expect(peek.hidden).toBe(true);
   expect(peek.querySelector("input")).toBe(input);
   expect(input.value).toBe("slim中も保持");
 
-  // もう一度クリックすると peek が開く
   railButtons[0].click(); (win as any).flush();
   expect(peek.getAttribute("data-expanded")).toBe("true");
   expect(peek.hidden).toBe(false);

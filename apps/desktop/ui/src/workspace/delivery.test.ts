@@ -18,7 +18,6 @@ test("相談文に成果品・納品の閲覧対象を添え、既に見出し�
   expect(msg).toContain("積算案ID: older");
   expect(msg).toContain("検収済み・承認済みを意味しません");
   expect(msg.endsWith("清書とCSVを確認したい")).toBe(true);
-  // 既に他画面または自画面の見出しがある文は包み直さない
   expect(deliveryMessage(msg, "case-a")).toBe(msg);
   const cadDraft = "[CADの閲覧対象]\n案件ID: case-a\n図面文書: GFP/plan.gfp\nSTEP: 清書\n\nPDFを出して";
   expect(deliveryMessage(cadDraft, "case-a")).toBe(cadDraft);
@@ -128,14 +127,12 @@ test("成果品・納品画面でCAD清書物と清書依頼を扱い、CADの�
   expect(composer.value).toContain('plan_export format="dxf"');
   expect(m.latest("submit")).toBeUndefined();
 
-  // 入力中の文章は上書きしない
   composer.value = "手元の下書き";
   composer.dispatchEvent(new m.win.Event("input", { bubbles: true }));
   m.click("GLB（3D）を書き出す");
   expect(composer.value).toBe("手元の下書き");
   expect(ws.querySelector('[role="status"]')!.textContent).toContain("入力中の文章を残しています");
 
-  // CAD の清書 STEP へ直接移動できる
   m.click("CADの清書STEPを開く");
   expect(m.latest("screen_changed")).toMatchObject({ screen: "cad", cad_step: "export" });
 });
@@ -153,7 +150,6 @@ test("成果品・納品画面で積算の確認版CSV出力と納品台帳を�
     },
   });
 
-  // 初期選択案（older）の確認版一覧を自動で読む
   const readReq = m.latest("review_read")!;
   expect(readReq).toMatchObject({ project_id: "case-a", session_id: "older", query: { kind: "current" } });
 
@@ -179,34 +175,28 @@ test("成果品・納品画面で積算の確認版CSV出力と納品台帳を�
   expect(estCard.textContent).toContain("佐藤");
   expect(estCard.textContent).toContain("1,280,000 円");
 
-  // 確認版 CSV を直接出力（native IPC）
   m.click("この確認版をCSVへ出力");
   const expReq = m.latest("review_export")!;
   expect(expReq).toMatchObject({ project_id: "case-a", session_id: "older", version_id: version.id });
 
-  // 別案の遅延応答は無視する
   m.emit("gfp:review-exported", { ...expReq, session_id: "newer", receipt: { target, version_id: version.id, source: version.source, path: "GFP/wrong.csv" }, error: null });
   expect(estCard.textContent).not.toContain("GFP/wrong.csv");
 
-  // 正しい応答で出力先パスを表示する
   m.emit("gfp:review-exported", { ...expReq, receipt: { target, version_id: version.id, source: version.source, path: "GFP/確認版_社内1次確認.csv" }, error: null });
   expect(estCard.textContent).toContain("確認版のCSVを出力しました: GFP/確認版_社内1次確認.csv");
 
-  // 納品台帳の表示（保存版が進んでいる注記を含む）
   const ledger = ws.querySelector('[aria-label="納品台帳"]')!;
   expect(ledger.textContent).toContain("GFP/見積_20261120.csv");
   expect(ledger.textContent).toContain("採用案");
   expect(ledger.textContent).toContain("版2");
   expect(ledger.textContent).toContain("現在の保存版は 版3");
 
-  // 現在の積算案の CSV 出力をチャットで頼む
   m.click("現在の積算案のCSV出力をチャットで頼む");
   const composer = m.doc.querySelector<HTMLTextAreaElement>(".chat-input textarea")!;
   expect(composer.value).toContain("[成果品・納品の閲覧対象]");
   expect(composer.value).toContain("積算案ID: older");
   expect(composer.value).toContain("採用案");
 
-  // 出力する積算案を切り替えると pane state と確認版読取が切り替わる
   const select = ws.querySelector<HTMLSelectElement>('select[aria-label="出力する積算案"]')!;
   select.value = "newer";
   select.dispatchEvent(new m.win.Event("change", { bubbles: true }));
@@ -215,11 +205,9 @@ test("成果品・納品画面で積算の確認版CSV出力と納品台帳を�
   expect(newerRead).toMatchObject({ project_id: "case-a", session_id: "newer", query: { kind: "current" } });
   m.emit("gfp:review-read", { ...newerRead, state: { target: { project_id: "case-a", session_id: "newer" }, current: { revision: 5, head: null }, summary: version.summary, versions: [], history: [] }, error: null });
 
-  // gfp:estimate の通知で選択中の案の確認版一覧を再読込する
   m.emit("gfp:estimate", { project_id: "case-a", view: {} });
   expect(m.latest("review_read")!.request_id).not.toBe(newerRead.request_id);
 
-  // 積算の見積確認 STEP へ移動する
   m.click("積算の見積確認STEPを開く");
   expect(m.latest("screen_changed")).toMatchObject({ screen: "estimate-v2", estimate_session_id: "newer", estimate_step: "review" });
 });

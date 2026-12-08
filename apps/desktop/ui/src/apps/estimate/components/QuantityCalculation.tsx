@@ -91,7 +91,6 @@ export default function QuantityCalculation(props:Props) {
     const submitted=attempt.request.intent.data.input;
     const matches=submitted&&old.form&&sameCalculation(calculationInput(old.form),submitted);
     change({form:matches?null:old.form,attempt:null,busy:false,error:"",message:submitted?"試算入力を保存しました。採用状態は下の欄で確認できます。":"試算結果を保存しました。採用状態は下の欄で確認できます。"},target);
-    // 同じ案の別対象を表示中でも保存snapshotを更新する。対象別の未保存入力はmapで保持する。
     if(props.projectId===attempt.project_id&&props.sessionId===attempt.session_id&&!props.historical)props.onReload();
   };
   window.addEventListener("gfp:quantity-calculation-saved",receive);

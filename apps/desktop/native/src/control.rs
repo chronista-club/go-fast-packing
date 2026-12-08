@@ -1,10 +1,3 @@
-//! Unison `"control"` チャネル（`gfp-app-control.kdl`、spec/design 46）。
-//!
-//! 起動中の `gfp-app` がローカルループバック（既定 `[::1]:0`）で `unison::ProtocolServer` を立ち上げ、
-//! KDL プロトコルスキーマ `gfp-app-control.kdl` に基づく `"control"` チャネルを公開する。
-//! バインドしたアドレスは `<app_support>/unison-control.addr` に書き出され、
-//! `gfp-app --control <Method> [<json_payload>]`（`unison::ProtocolClient`）から呼び出せる。
-
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -15,16 +8,11 @@ use unison::{ProtocolClient, ProtocolServer, UnisonChannel};
 
 use crate::echoes::workspace;
 
-/// バインド先を上書きする環境変数（既定 `[::1]:0`）。
 pub const ENV_CONTROL_LISTEN: &str = "GFP_CONTROL_LISTEN";
-/// クライアント接続先を上書きする環境変数。
 pub const ENV_CONTROL_ADDR: &str = "GFP_CONTROL_ADDR";
-/// `<app_support>/unison-control.addr` のファイル名。
 pub const ADDR_FILE_NAME: &str = "unison-control.addr";
-/// Unison チャネル名。
 pub const CHANNEL_NAME: &str = "control";
 
-/// `"control"` チャネルが受けるリクエストを `app.rs` 側へ渡すメッセージ。
 pub struct ControlCall {
     pub method: String,
     pub payload: Value,
@@ -33,12 +21,10 @@ pub struct ControlCall {
 
 pub type ControlSender = mpsc::UnboundedSender<ControlCall>;
 
-/// `<app_support>/unison-control.addr` のパス。
 pub fn addr_file_path(support_root: &Path) -> PathBuf {
     support_root.join(ADDR_FILE_NAME)
 }
 
-/// ループバックアドレスかを検査する（純関数）。外部公開（`0.0.0.0` や `[::]` 等）は拒否する。
 pub fn is_loopback_listen_addr(addr: &str) -> bool {
     let trimmed = addr.trim();
     trimmed.starts_with("[::1]:")
@@ -46,7 +32,6 @@ pub fn is_loopback_listen_addr(addr: &str) -> bool {
         || trimmed.starts_with("localhost:")
 }
 
-/// Unison `"control"` サーバーを起動し、バインドしたアドレスを `<support_root>/unison-control.addr` に記録する。
 pub async fn spawn_server(
     support_root: &Path,
     tx: ControlSender,
@@ -127,7 +112,6 @@ pub async fn spawn_server(
     Ok(handle)
 }
 
-/// Unison `"control"` クライアントで 1 リクエストを送受信する。
 pub async fn call_remote(addr: &str, method: &str, payload: &Value) -> anyhow::Result<Value> {
     let client = ProtocolClient::insecure_localhost()
         .map_err(|e| anyhow!("Unison クライアントの初期化に失敗: {e}"))?;
@@ -146,7 +130,6 @@ pub async fn call_remote(addr: &str, method: &str, payload: &Value) -> anyhow::R
     Ok(resp)
 }
 
-/// `gfp-app --control <Method> [<json_payload>]` の CLI エントリポイント。
 pub fn run_cli(args: &[String]) -> anyhow::Result<()> {
     let Some(method) = args.first().map(String::as_str) else {
         bail!(

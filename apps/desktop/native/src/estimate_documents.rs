@@ -1,4 +1,3 @@
-//! U5: 読取専用の資料状態とPDF閲覧。保存版の参照だけを許可する。
 use crate::estimate::{DocumentView, SessionView};
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -39,7 +38,6 @@ fn valid_hash(hash: &str) -> bool {
             .bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
-/// 同じFDからprivate tempへ写し、検証したbytesだけをPopplerへ渡す。
 fn copy_pdf(root: &Path, relative: &str) -> Result<(tempfile::NamedTempFile, String, u64)> {
     copy_pdf_checked(root, relative, crate::sources::scan::is_dataless)
 }
@@ -250,7 +248,6 @@ mod tests {
     fn placeholder_is_rejected_before_open_and_when_fd_metadata_changes() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("source.pdf"), b"%PDF local stand-in").unwrap();
-        // OSのdataless判定だけを置換。実際のファイル・境界open・一時copyは製品コード。
         let calls = std::cell::Cell::new(0);
         let result = copy_pdf_checked(dir.path(), "source.pdf", |_| {
             calls.set(calls.get() + 1);

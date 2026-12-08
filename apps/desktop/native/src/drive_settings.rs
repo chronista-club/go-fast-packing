@@ -1,4 +1,3 @@
-//! このPCのBox Drive起点。案件データとは別に保存する。
 use gfp_case_store::{codec::Kind, store::CaseFile};
 use std::path::{Path, PathBuf};
 #[derive(serde::Serialize, serde::Deserialize)]

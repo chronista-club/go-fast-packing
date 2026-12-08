@@ -1,8 +1,3 @@
-//! Mac の窓に、GPU の描画面を WebView の下へ差し込み、専用の thread で描く（design 42）。
-//!
-//! WebView は透明にしてあり、画面側が表示域の所だけ何も塗らずに穴にする。その穴からこの面が見える。
-//! 図の指示が無い間は何も描かない（静止中の負荷を持たない）。
-
 use std::collections::{HashMap, VecDeque};
 use std::ffi::c_void;
 use std::sync::mpsc;
@@ -17,7 +12,6 @@ use objc2_quartz_core::CAMetalLayer;
 
 use super::{Show, frame, scenes};
 
-/// GPU に送り済みの図を、いくつまで持っておくか。
 const UPLOADED: usize = 8;
 
 enum Message {
@@ -26,7 +20,6 @@ enum Message {
     Resize(u32, u32),
 }
 
-/// 差し込んだ描画面。落とすと、描画の thread は次の指示を待つ所で終わる（終わるのを待ちはしない）。
 pub struct Host {
     tx: mpsc::Sender<Message>,
     // view は窓の階層が、layer は view と GPU の面（wgpu が retain する）が持つ。倍率を変えるために、ここでも持っておく。
@@ -50,7 +43,7 @@ impl Host {
         let view = NSView::initWithFrame(NSView::alloc(mtm), parent.bounds());
         let layer = CAMetalLayer::new();
         layer.setContentsScale(window.backingScaleFactor());
-        // 先に layer を渡してから wantsLayer を立てる（layer-hosting view）。
+        // AppKit の layer-hosting view として構成するため setLayer を setWantsLayer より先に行う。
         view.setLayer(Some(&layer));
         view.setWantsLayer(true);
         view.setAutoresizingMask(
@@ -64,7 +57,6 @@ impl Host {
         let (target, renderer) =
             unsafe { SurfaceTarget::from_core_animation_layer(layer_ptr, width, height) }
                 .ok_or("GPU の描画面を作れない")?;
-        // GPU の準備と描画の thread の両方ができてから、窓に差し込む（失敗したときに空の view を残さない）。
         let (tx, rx) = mpsc::channel();
         std::thread::Builder::new()
             .name("plan-gpu".into())
@@ -78,7 +70,6 @@ impl Host {
         })
     }
 
-    /// 窓の表示の倍率が変わった（倍率の違うディスプレイへ移した）。main thread から呼ぶ。
     pub fn set_scale(&self, scale: f64) {
         if scale.is_finite() && scale > 0.0 {
             self.layer.setContentsScale(scale);
@@ -93,13 +84,11 @@ impl Host {
         let _ = self.tx.send(Message::Hide);
     }
 
-    /// 窓の大きさ（物理 px）が変わった。
     pub fn resize(&self, width: u32, height: u32) {
         let _ = self.tx.send(Message::Resize(width, height));
     }
 }
 
-/// 描画の thread。指示が届いたときだけ描く。溜まった指示はまとめて反映し、描くのは 1 回にする。
 fn run(mut target: SurfaceTarget, mut renderer: Renderer, rx: mpsc::Receiver<Message>) {
     // OS のフォントの一覧を読むので時間がかかる。main thread を待たせないよう、ここで探す。
     match Font::system() {
@@ -112,7 +101,6 @@ fn run(mut target: SurfaceTarget, mut renderer: Renderer, rx: mpsc::Receiver<Mes
     let mut uploaded: HashMap<String, Uploaded> = HashMap::new();
     let mut order: VecDeque<String> = VecDeque::new();
     let mut current: Option<Show> = None;
-    // 置き場に無かった鍵。同じ鍵で記録を繰り返さない（ドラッグのたびに指示が届く）。
     let mut missing: Option<String> = None;
     while let Ok(first) = rx.recv() {
         for message in std::iter::once(first).chain(rx.try_iter()) {
@@ -123,7 +111,6 @@ fn run(mut target: SurfaceTarget, mut renderer: Renderer, rx: mpsc::Receiver<Mes
             }
         }
         let Some(show) = &current else {
-            // 表示域が閉じている間は、WebView が全面を覆っている。描く必要が無い。
             continue;
         };
         let background = show.background.map(|c| f64::from(c) / 255.0);
@@ -133,7 +120,6 @@ fn run(mut target: SurfaceTarget, mut renderer: Renderer, rx: mpsc::Receiver<Mes
                     tracing::warn!(target: "plan_gpu", "図が置き場に無い: {}", show.key);
                     missing = Some(show.key.clone());
                 }
-                // 前に描いた別の図を残さない。背景の色だけにする。
                 target.frame(background, |_| {});
                 continue;
             };

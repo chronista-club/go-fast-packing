@@ -6,12 +6,10 @@ import { SCREENS, screenEntry } from "./packages";
 
 const screensOf = (tier: string) => SCREENS.filter(entry => entry.tier === tier).map(entry => entry.screen);
 
-// 設計記録 / spec 38: 提供区分は一か所で定義し、保存済みの画面IDは変えない。
 test("共通4機能と専門6パッケージを一か所で区分し、画面IDを保つ", () => {
   expect(screensOf("common")).toEqual(["project", "sources", "drawing-review", "delivery"]);
   expect(screensOf("specialized")).toEqual(["estimate-v2", "cad", "bim-cim", "model", "survey", "site"]);
   expect(SCREENS).toHaveLength(10);
-  // 分類を変えただけで未実装の画面を利用可能にしない。
   expect(SCREENS.filter(entry => !entry.ready).map(entry => entry.screen))
     .toEqual(["drawing-review", "bim-cim", "model", "survey", "site"]);
 });

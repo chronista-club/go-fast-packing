@@ -1,8 +1,3 @@
-//! Cargo build script — apps/desktop/ui/dist/index.html の存在検査と更新監視。
-//!
-//! `bun run build` (apps/desktop/ui/) または `mise run build-ui` で dist が更新されると、
-//! 次回 cargo build で自動的に gfp-app が rebuild される。
-
 use std::path::Path;
 
 fn main() {

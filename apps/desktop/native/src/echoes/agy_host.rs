@@ -1,9 +1,3 @@
-//! Gemini (`agy` CLI) の常駐 ACP v1 host（`docs/design/44-gemini-agent.md`）。
-//!
-//! 共有 `agent-chat-acp`（[`agent_chat_acp::AcpClientHost`]）を包み、GFP の案件スコープ MCP
-//! （`gfp-estimate`・`gfp-plan`・`gfp-creo`）と共通積算ルール（`estimate.md`）を
-//! 個人の `~/.gemini` 設定を書き換えずに ACP セッションへ注入する。
-
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::process::Stdio;
@@ -30,7 +24,6 @@ use super::mcp_auth::McpInject;
 const KNOWN_PATHS: &[&str] = &["/opt/homebrew/bin/agy", "/usr/local/bin/agy"];
 const STDERR_TAIL_BYTES: usize = 4096;
 
-/// `agy` CLI の実行ファイルを解決する。
 pub fn resolve_cli(override_path: Option<&str>) -> anyhow::Result<PathBuf> {
     if let Some(p) = override_path.map(str::trim).filter(|s| !s.is_empty()) {
         return Ok(PathBuf::from(p));
@@ -42,12 +35,10 @@ pub fn resolve_cli(override_path: Option<&str>) -> anyhow::Result<PathBuf> {
         })
 }
 
-/// `agy` CLI がインストールされているか。
 pub fn is_installed() -> bool {
     resolve_cli(None).is_ok()
 }
 
-/// WebView の画像配列（`[{media_type, data}]`）を検証して [`PromptImage`] に変換する（純関数）。
 pub fn parse_prompt_images(images: &[Value]) -> anyhow::Result<Vec<PromptImage>> {
     const LIMIT: usize = 5 * 1024 * 1024;
     let mut out = Vec::with_capacity(images.len());
@@ -88,10 +79,6 @@ pub fn parse_prompt_images(images: &[Value]) -> anyhow::Result<Vec<PromptImage>>
     Ok(out)
 }
 
-/// [`McpInject`] から ACP `session/new` / `session/load` の `mcpServers` 配列を組み立てる（純関数）。
-///
-/// 個人の `~/.gemini/config/mcp_config.json` は一切変更せず、GFP が所有する stdio サーバ
-/// （`gfp-estimate`・`gfp-plan`・`gfp-creo`）だけをセッション単位で注入する。
 pub fn mcp_servers_from_inject(mcp: Option<&McpInject>) -> anyhow::Result<Vec<Value>> {
     let Some(mcp) = mcp else {
         return Ok(Vec::new());
@@ -142,8 +129,6 @@ pub fn mcp_servers_from_inject(mcp: Option<&McpInject>) -> anyhow::Result<Vec<Va
     Ok(out)
 }
 
-/// ACP JSON-RPC 1 行を検査し、`session/new` または `session/load` なら案件別 `mcpServers` と
-/// `systemPrompt.append`（`estimate.md`）を `params` に注入する（純関数）。
 pub fn enrich_session_rpc_line(
     line: &str,
     mcp_servers: &[Value],
@@ -292,7 +277,6 @@ pub fn default_config_view(intent: &[(String, String)]) -> AcpConfigView {
     }
 }
 
-/// 設定面の `current_value` に意図 `(id, value)` を重ねる（純関数）。
 pub fn apply_intent_to_options(options: &mut [AcpConfigOption], intent: &[(String, String)]) {
     for (id, value) in intent {
         if let Some(opt) = options.iter_mut().find(|o| &o.id == id) {
@@ -301,7 +285,6 @@ pub fn apply_intent_to_options(options: &mut [AcpConfigOption], intent: &[(Strin
     }
 }
 
-/// 意図列 `(id, value)` を更新する（純関数）。同じ `id` があれば上書き、無ければ末尾に足す。
 pub fn upsert_intent(intent: &mut Vec<(String, String)>, id: &str, value: &str) {
     if let Some((_, slot)) = intent.iter_mut().find(|(k, _)| k == id) {
         *slot = value.to_string();
@@ -310,7 +293,6 @@ pub fn upsert_intent(intent: &mut Vec<(String, String)>, id: &str, value: &str) 
     }
 }
 
-/// `agy acp` を起動し、`stdin` の `session/new` / `session/load` に案件別 MCP とルールを差し込む Connector。
 struct AgyConnector {
     launch: LaunchContext,
     mcp_servers: Vec<Value>,
@@ -469,7 +451,6 @@ impl Connector for AgyConnector {
     }
 }
 
-/// [`AgyAgentHost::spawn`] の設定。
 pub struct AgyHostConfig {
     pub cwd: String,
     pub project: String,
@@ -480,7 +461,6 @@ pub struct AgyHostConfig {
     pub recorder: Arc<dyn SessionRecorder>,
 }
 
-/// Gemini (`agy` CLI) の常駐 host。
 pub struct AgyAgentHost {
     inner: AcpClientHost,
     events: broadcast::Sender<EchoesEvent>,

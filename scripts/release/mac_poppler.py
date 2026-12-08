@@ -23,13 +23,11 @@ import shutil
 import subprocess
 
 POPPLER_TOOLS = ('pdfinfo', 'pdftotext', 'pdftoppm')
-# OS が持つライブラリ（同梱しない・参照を書き換えない）
 SYSTEM_PREFIXES = ('/usr/lib/', '/System/')
 LICENSE_GLOBS = (
     'LICENSE*', 'LICENCE*', 'COPYING*', 'COPYRIGHT*',
     'LGPL-*', 'GPL-*', 'AGPL-*', 'MPL-*', 'Apache-*', 'BSD-*',
 )
-# 上流 tarball に単体 LICENSE ファイルが無く、URL 通知で再頒布要件（例: MPL-2.0 §3.2）を満たすライセンスのみ許可
 SBOM_NOTICE_LICENSES = {
     'MPL-2.0': 'https://mozilla.org/MPL/2.0/',
 }
@@ -124,7 +122,7 @@ def closure(tools, runner=subprocess.run):
             if real is None:
                 raise FileNotFoundError(f'{loader} が参照する {reference} が見つかりません')
             if real.resolve() == Path(loader).resolve():
-                continue  # dylib の自分の id
+                continue
             found[name] = real
             queue.append(real)
     return found
@@ -204,7 +202,6 @@ def stage_poppler_mac(prefix, dest, runner=subprocess.run):
             raise FileNotFoundError(f'Poppler の実行ファイルがありません: {t}')
     if dest.exists():
         raise FileExistsError(f'既存の成果物を上書きしません: {dest}')
-    # 先に全部を調べてから書く（閉包が閉じなければ何も置かない）
     libs = closure(tools, runner)
     references = {t: [r for r in mach_o_deps(t, runner) if not is_system(r)] for t in tools}
     for name, real in libs.items():
@@ -228,11 +225,9 @@ def stage_poppler_mac(prefix, dest, runner=subprocess.run):
         for reference in references[real]:
             runner(['install_name_tool', '-change', reference, f'@loader_path/{Path(reference).name}', str(target)], check=True)
 
-    # fontconfig の設定（Homebrew のものは Homebrew の cache の場所を指すので写さず、システムのフォントだけを書く）
     (dest / 'etc/fonts').mkdir(parents=True)
     (dest / 'etc/fonts/fonts.conf').write_text(FONTS_CONF, encoding='utf-8')
 
-    # ライセンス: 配る keg ごとに本文を写し、一覧を書く
     kegs = {}
     for path in [*tools, *libs.values()]:
         keg = keg_of(path.resolve())

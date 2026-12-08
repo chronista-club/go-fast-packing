@@ -40,7 +40,6 @@ describe("3D SVG の形状", () => {
     expect(floor.name).toBe("2F / 洋室");
     const normal = floor.geometry.getAttribute("normal");
     expect(normal.getY(0)).toBeCloseTo(1);
-    // タブを離れるときに GPU の形状と材質を解放する。
     let geometryDisposed = false;
     let materialDisposed = false;
     floor.geometry.addEventListener("dispose", () => { geometryDisposed = true; });
@@ -76,11 +75,7 @@ test("横長・縦長の領域に全体が収まり、視点を戻すとズー�
   }
 });
 
-// ---------------------------------------------------------------------------
-// 単位 3b: 立体の上で部材を選ぶ（壁 = wall、床 = その部屋）。WebGL は要らない（光線と形状だけ）。
-// ---------------------------------------------------------------------------
 
-// cad-plan の壁の箱と同じ頂点順（上面・底面・側面 4 枚、外向き）。足元は反時計回り。
 const box = (x0: number, y0: number, x1: number, y1: number, z0: number, z1: number): [number, number, number][] => {
   const f: [number, number][] = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
   const out: [number, number, number][] = [];
@@ -91,7 +86,6 @@ const box = (x0: number, y0: number, x1: number, y1: number, z0: number, z1: num
   }
   return out;
 };
-// 架空の 1 室: 床（居間）と、北の壁 W-N（開口で 2 つの箱に割れている）、東の壁 W-E。
 const room: OrbitScene = {
   version: 1, units: "mm", building: "試し", top: "1F", from: "se",
   meshes: [
@@ -101,7 +95,6 @@ const room: OrbitScene = {
     { kind: "wall", floor: "1F", name: "W-W", color: [244, 241, 234], vertices: box(-60, 0, 60, 3000, 0, 2400) },
   ],
 };
-// CAD の mm (東, 北, 上) の点を、カメラから見た画面座標（-1..1）へ
 const screen = (camera: OrthographicCamera, [x, y, z]: [number, number, number]) => new Vector3(x / 1000, z / 1000, -y / 1000).project(camera);
 
 describe("立体の上で部材を選ぶ", () => {
@@ -120,21 +113,17 @@ describe("立体の上で部材を選ぶ", () => {
       { floor: "1F", sel: { kind: "wall", name: "W-N" } },
       { floor: "1F", sel: { kind: "wall", name: "W-W" } },
     ]);
-    // 稜線は部材ではない（線に当たっても選ばない）。
     expect(model.children.filter((c) => !(c instanceof Mesh)).every((c) => orbitTarget(c) === null)).toBe(true);
   });
   test("画面の点から、手前に見えている部材を返す。何も無い所は null", () => {
     const { model, camera } = setup();
     const at = (p: [number, number, number]) => { const s = screen(camera, p); return pickOrbit(model, camera, s.x, s.y); };
-    // 南東の上から見ている。北の壁の南面（部屋側）と、床が見える。
     expect(at([800, 2940, 1200])).toEqual({ floor: "1F", sel: { kind: "wall", name: "W-N" } });
     expect(at([3000, 2940, 1200])).toEqual({ floor: "1F", sel: { kind: "wall", name: "W-N" } });
     expect(at([2000, 1000, 2])).toEqual({ floor: "1F", sel: { kind: "room", name: "居間" } });
     expect(at([60, 1500, 1200])).toEqual({ floor: "1F", sel: { kind: "wall", name: "W-W" } });
-    // 開口の位置（壁の箱が無い）からは、向こうに何も無いので選ばない。
     expect(at([1900, 3000, 1200])).toBeNull();
     expect(pickOrbit(model, camera, 0.98, 0.98)).toBeNull();
-    // 回した後も、今のカメラで見えているものを返す（北西から見ると北の壁は外側の面が手前）。
     fitOrbitCamera(camera, new Box3().setFromObject(model), 1.5, "nw");
     expect(at([800, 3060, 1200])).toEqual({ floor: "1F", sel: { kind: "wall", name: "W-N" } });
   });
@@ -143,17 +132,14 @@ describe("立体の上で部材を選ぶ", () => {
     const meshes = model.children.filter((c): c is Mesh => c instanceof Mesh);
     const colors = () => meshes.map((m) => (Array.isArray(m.material) ? "" : (m.material as unknown as { color: { getHexString(): string } }).color.getHexString()));
     const base = colors();
-    // 開口で割れた壁は 2 つの箱とも示す。
     expect(highlightOrbit(model, { floor: "1F", sel: { kind: "wall", name: "W-N" } })).toBe(2);
     const lit = colors();
     expect(lit[1]).not.toBe(base[1]);
     expect(lit[2]).toBe(lit[1]);
     expect([lit[0], lit[3]]).toEqual([base[0], base[3]]);
-    // 選び直すと前の強調は消える。
     expect(highlightOrbit(model, { floor: "1F", sel: { kind: "room", name: "居間" } })).toBe(1);
     expect(colors().slice(1)).toEqual(base.slice(1));
     expect(colors()[0]).not.toBe(base[0]);
-    // 別の階の同じ名前、立体に形の無い要素（点）は示さない。
     expect(highlightOrbit(model, { floor: "2F", sel: { kind: "wall", name: "W-N" } })).toBe(0);
     expect(highlightOrbit(model, { floor: "1F", sel: { kind: "point", name: "A" } })).toBe(0);
     expect(highlightOrbit(model, { floor: "1F", sel: { kind: "wall", name: "W-W" } })).toBe(1);
@@ -165,18 +151,13 @@ describe("立体の上で部材を選ぶ", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// 単位 3b（二切れ目）: 文書から届く立体。階の一覧と、開口の当たり箱を持つ。
-// ---------------------------------------------------------------------------
 
-// 北の壁の開口 D1（幅 800、高さ 2000）。壁の箱は開口の左右と、上の垂れ壁。
 const withDoor: OrbitScene = {
   ...room,
   floors: [{ name: "1F", level: 0, height: 2400 }],
   meshes: [...room.meshes, { kind: "wall", floor: "1F", name: "W-N", color: [244, 241, 234], vertices: box(1500, 2940, 2300, 3060, 2000, 2400) }],
   openings: [{ floor: "1F", name: "D1", wall: "W-N", kind: "door", vertices: box(1500, 2940, 2300, 3060, 0, 2000) }],
 };
-// 2 階建て: 2F に床と壁と窓。
 const twoStory: OrbitScene = {
   ...withDoor, top: "2F",
   floors: [{ name: "1F", level: 0, height: 2400 }, { name: "2F", level: 2400, height: 2400 }],
@@ -189,9 +170,7 @@ const twoStory: OrbitScene = {
 describe("文書から届く立体", () => {
   test("階と開口を持つ形を受け、壊れた階・開口は丸ごと拒否する", () => {
     expect(parseOrbitScene(structuredClone(twoStory))).toEqual(twoStory);
-    // SVG に埋めた形も同じ検査を通る（cad-plan は同じデータを metadata に入れる）。
     expect(readOrbitScene(svg(twoStory))).toEqual(twoStory);
-    // 階・開口の無い古い形もそのまま読める。
     expect(parseOrbitScene(structuredClone(room))).toEqual(room);
     const opening = twoStory.openings![0];
     for (const bad of [
@@ -210,14 +189,12 @@ describe("文書から届く立体", () => {
     const camera = new OrthographicCamera();
     fitOrbitCamera(camera, new Box3().setFromObject(model), 1.5, "se");
     const at = (p: [number, number, number]) => { const s = screen(camera, p); return pickOrbit(model, camera, s.x, s.y); };
-    // 穴の位置は開口、その上の垂れ壁と左右は壁、床は部屋。
     expect(at([1900, 2940, 1000])).toEqual({ floor: "1F", sel: { kind: "opening", name: "D1" } });
     expect(at([1900, 2940, 2200])).toEqual({ floor: "1F", sel: { kind: "wall", name: "W-N" } });
     expect(at([800, 2940, 1200])).toEqual({ floor: "1F", sel: { kind: "wall", name: "W-N" } });
     expect(at([2000, 1000, 2])).toEqual({ floor: "1F", sel: { kind: "room", name: "居間" } });
     const door = model.children.find((c) => orbitTarget(c)?.sel.kind === "opening") as Mesh;
     const opacity = () => (door.material as unknown as { opacity: number; transparent: boolean }).opacity;
-    // 選ぶまでは描かない（穴のまま見える）。稜線も引かない。
     expect((door.material as unknown as { transparent: boolean }).transparent).toBe(true);
     expect(opacity()).toBe(0);
     expect(model.children.filter((c) => !(c instanceof Mesh)).length).toBe(withDoor.meshes.length);
@@ -233,8 +210,7 @@ describe("文書から届く立体", () => {
     expect(lower.meshes.every((m) => m.floor === "1F")).toBe(true);
     expect(lower.meshes.length).toBe(withDoor.meshes.length);
     expect(lower.openings!.map((o) => o.name)).toEqual(["D1"]);
-    expect(lower.floors).toEqual(twoStory.floors); // 階の一覧は選択肢として残す
-    // 一番上の階まで・知らない階・階の一覧が無い形は、そのまま（同じもの）を返す。
+    expect(lower.floors).toEqual(twoStory.floors);
     expect(sceneUpTo(twoStory, "2F")).toBe(twoStory);
     expect(sceneUpTo(twoStory, "3F")).toBe(twoStory);
     expect(sceneUpTo(room, "1F")).toBe(room);

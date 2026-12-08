@@ -1,21 +1,6 @@
-//! 起動時の前提確認と、致命的なエラーの見せ方 — GUI アプリは失敗を黙って終わらせない。
-//!
-//! ## なぜ要るか（2026-10-21、配布準備）
-//!
-//! gfp-app は Windows ではコンソールを持たない GUI アプリ（`windows_subsystem = "windows"`）。
-//! `main` が `Err` を返しても誰にも見えず、ウィンドウが出ないまま終わる。特に **WebView2 Runtime**
-//! が無い PC（Windows 10 の一部、LTSC 等）では WebView の生成で必ず失敗する。そこで:
-//!
-//! - 起動直後に WebView2 Runtime の有無を確かめ、無ければ理由と入手先をダイアログで案内する
-//! - それ以外の起動失敗も、ダイアログでエラー内容を見せてから終わる
-//!
-//! あわせて、外部 URL をシステムのブラウザで開く入口（[`open_url`]）をここに置く。
-//! 以前は macOS の `open` を決め打ちしていて、Windows ではリンクが開かなかった。
-
 /// WebView2 Runtime の入手先（Microsoft の公式配布ページ）。
 pub const WEBVIEW2_DOWNLOAD_URL: &str = "https://developer.microsoft.com/microsoft-edge/webview2/";
 
-/// 起動を続けられない前提の欠け。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Blocker {
     /// WebView2 Runtime が見つからない（`detail` は問い合わせのエラー）。
@@ -33,7 +18,6 @@ pub fn webview2_blocker(version: Result<String, String>) -> Option<Blocker> {
     }
 }
 
-/// ダイアログに出す見出し・本文と、「開く」で案内する URL。
 pub fn blocker_text(blocker: &Blocker) -> (&'static str, String, &'static str) {
     match blocker {
         Blocker::WebView2Missing { detail } => (
@@ -51,7 +35,6 @@ pub fn blocker_text(blocker: &Blocker) -> (&'static str, String, &'static str) {
 /// URL をシステムの既定ブラウザで開くためのコマンド（プログラム名と引数）。
 pub fn open_url_command(url: &str) -> (&'static str, Vec<String>) {
     let program = if cfg!(windows) {
-        // http/https を explorer に渡すと既定ブラウザで開く（cmd の `start` と違い引数のクォートに悩まない）
         "explorer.exe"
     } else if cfg!(target_os = "macos") {
         "open"
@@ -61,7 +44,6 @@ pub fn open_url_command(url: &str) -> (&'static str, Vec<String>) {
     (program, vec![url.to_string()])
 }
 
-/// URL を既定ブラウザで開く。呼び出し側は http/https に限ること（`file://` 等を開かせない）。
 pub fn open_url(url: &str) -> std::io::Result<()> {
     let (program, args) = open_url_command(url);
     crate::proc::command(program).args(args).spawn().map(|_| ())
@@ -130,7 +112,6 @@ mod tests {
         assert_eq!(webview2_blocker(Ok("141.0.3537.71".into())), None);
     }
 
-    /// 問い合わせが失敗したら止める。空の版も「無い」とみなす。
     #[test]
     fn webview2_missing_blocks_with_detail() {
         assert_eq!(
@@ -145,7 +126,6 @@ mod tests {
         ));
     }
 
-    /// 案内には、何が足りないか・どうすればよいか・入手先が入る。
     #[test]
     fn webview2_text_tells_what_and_where() {
         let (title, body, url) = blocker_text(&Blocker::WebView2Missing {
@@ -177,7 +157,6 @@ mod tests {
         );
     }
 
-    /// OS ごとに既定ブラウザで開くコマンド。Windows に `open` は無い。
     #[test]
     fn open_url_uses_the_platform_opener() {
         let (program, args) = open_url_command("https://gfp.works/");

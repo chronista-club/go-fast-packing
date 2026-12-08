@@ -43,7 +43,7 @@ test("「この会話では許可」は Codex が会話中の記憶を示した 
   const base = { request_id: "h:1", kind: "mcp_approval", title: "MCP", detail: {}, questions: [], can_accept: true };
   expect(canAllowForSession({ ...base, can_remember: true })).toBe(true);
   expect(canAllowForSession({ ...base, can_remember: false })).toBe(false);
-  expect(canAllowForSession(base)).toBe(false); // 旧 native は欠ける
+  expect(canAllowForSession(base)).toBe(false);
   expect(canAllowForSession({ ...base, can_remember: true, can_accept: false })).toBe(false);
   expect(canAllowForSession({ ...base, kind: "command", can_remember: true })).toBe(false);
 });

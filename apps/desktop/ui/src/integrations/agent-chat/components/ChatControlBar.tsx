@@ -1,9 +1,3 @@
-/**
- * ChatControlBar — 3 エンジン（Claude / Codex / Gemini）共通のモデル・思考の深さ・権限設定バー（design 44 §1.6）。
- *
- * `placement`（`"composer" | "header"`）によって下部（入力欄内）にも上部（ヘッダ直下）にもそのまま配置でき、
- * パートナーヒアリングや利用者の好みに応じてワンクリックで上下を移動できる。
- */
 import { For, Show } from "solid-js";
 import { CodexSettingsControls } from "@chronista-club/agent-chat/codex-settings";
 import CodexPermissions from "./CodexPermissions";

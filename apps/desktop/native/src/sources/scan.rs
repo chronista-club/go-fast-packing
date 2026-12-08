@@ -1,31 +1,3 @@
-//! 案件フォルダの再帰スキャン → [`Snapshot`]（`docs/PROJECT-SOURCES.md` §2.2、R2）。
-//!
-//! ## 何を見て、何を見ないか
-//!
-//! | 対象 | 扱い |
-//! |---|---|
-//! | 通常ファイル | `files[]` に載せる（相対パス・サイズ・mtime） |
-//! | PDF | 加えて sha256 と `IndexSheets`（indexer 注入）→ `sheets[]` |
-//! | root 直下の `GFP/` | **見ない**（GFP 自身の成果物・台帳。自己参照を作らない） |
-//! | dotfile / dotdir（`.DS_Store` / `.claude`） | 見ない |
-//! | `~$` 始まり（Office のロックファイル） | 見ない |
-//! | symlink | 辿らない（案件フォルダの外へ出ない。`policy.rs` の外向き symlink と同じ警戒） |
-//! | クラウド placeholder（dataless） | 一覧に載せるが**中身を読まない**（下記） |
-//!
-//! ## 暗黙ダウンロードを起こさない（§6-2 の実機確認、2026-09-02）
-//!
-//! Box Drive / Dropbox / Google Drive は macOS File Provider の placeholder を置き、
-//! `open()` した瞬間にダウンロードが走るが、`stat` ではダウンロードは走らない。placeholder には
-//! `st_flags` の `SF_DATALESS`（0x40000000）が立つ（Dropbox 配下の PDF で `ls -lO` に
-//! `dataless` が出ることを実測）。これを見て sha256 / IndexSheets を**スキップ**し、
-//! [`FileStatus::CloudPlaceholder`] で台帳に残す。ユーザーが開けば次のスキャンで読める。
-//!
-//! ## indexer 注入
-//!
-//! [`scan`] は目次抽出を関数で受ける。本番は [`poppler_indexer`]（`cad_pdf::index_sheets` =
-//! `pdfinfo` / `pdftotext` 子プロセス）、テストは偽の indexer。poppler 不在の環境でも
-//! スキャンは成功し、PDF は [`FileStatus::IndexFailed`] で一覧に残る。
-
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
@@ -35,53 +7,27 @@ use unicode_normalization::UnicodeNormalization;
 use super::{Confidence, FileKind, FileStatus, SheetEntry, Snapshot, SourceFile};
 use crate::echoes::workspace::CASE_DIR_NAME;
 
-/// PDF 1 本の目次を返す関数。`None` = 目次化できなかった（スキャンは続く）。
 pub type Indexer<'a> = &'a dyn Fn(&Path) -> Option<cad_pdf::SheetIndex>;
 
-/// 既に目次化した PDF を **sha256 で**引く索引（[`super::SourcesLedger::sheet_cache`] が組む）。
-///
-/// ## なぜ要るか（2026-09-06）
-///
-/// [`poppler_indexer`] は 1 ページにつき `pdftotext` を 1 回起こす。88 ページの案件フォルダ
-/// なら 1 回のスキャンで 88 プロセスで、これが**起動のたび**に走っていた（Windows では
-/// 同数のコンソール窓が点滅した）。中身が同じ PDF の目次は決定論で同じなので、台帳に
-/// 残っているものを引き当てて poppler を呼ばずに済ませる。
-///
-/// 鍵が sha256 なのは「同じ受領物か」の判定を内容だけで行うため — フォルダを整理して
-/// パスが変わっても、クラウドの再同期で mtime だけ動いても、引き直さない。逆に 1 バイトでも
-/// 違えば別物として引き直すので、差し替え図面を見落とさない。
 #[derive(Debug, Clone, Default)]
 pub struct SheetCache {
-    /// sha256（hex）→ その内容の目次。値の `file` は**登録当時のパス**なので、
-    /// 再利用時に今回の相対パスへ付け替える。
     by_sha256: std::collections::HashMap<String, Vec<SheetEntry>>,
 }
 
 impl SheetCache {
-    /// 索引を組む（新しいスナップショットが勝つ順で呼ばれる前提 — 既にある鍵は上書きしない）。
     pub(super) fn insert(&mut self, sha256: String, sheets: Vec<SheetEntry>) {
         self.by_sha256.entry(sha256).or_insert(sheets);
     }
 
-    /// この内容の目次（`None` = 未知。目次化に失敗した過去は載せないので、次で引き直される）。
     fn get(&self, sha256: &str) -> Option<&[SheetEntry]> {
         self.by_sha256.get(sha256).map(|v| v.as_slice())
     }
 }
 
-/// root 配下を走査してスナップショットを組む（indexer 注入版、キャッシュなし）。
-///
-/// 結果は入力（ファイル群 + indexer）に対して決定論的 — `id` / `taken_at` だけが呼ぶたびに
-/// 変わる。[`super::SourcesLedger::record`] はそれらを見ないので、同じフォルダを 2 回
-/// スキャンしても台帳は積み上がらない。
 pub fn scan(root: &Path, indexer: Indexer) -> Snapshot {
     scan_with_cache(root, indexer, &SheetCache::default())
 }
 
-/// [`scan`] + 目次キャッシュ。`cache` に当たった PDF は `indexer` を呼ばない。
-///
-/// キャッシュの有無で**結果は変わらない**（当たった目次は前回 `indexer` が返したものと同じ）。
-/// 変わるのは所要時間と子プロセスの数だけ。
 pub fn scan_with_cache(root: &Path, indexer: Indexer, cache: &SheetCache) -> Snapshot {
     let mut paths = Vec::new();
     walk(root, root, &mut paths);
@@ -121,11 +67,9 @@ pub fn scan_with_cache(root: &Path, indexer: Indexer, cache: &SheetCache) -> Sna
                     tracing::warn!(target: "sources", "読めない: {}: {e}", abs.display());
                     (None, FileStatus::Unreadable)
                 }
-                // 台帳に同じ内容の目次があれば poppler を起こさない（`SheetCache`）。
                 Ok(sha) => match cache.get(&sha) {
                     Some(cached) => {
                         sheets.extend(cached.iter().cloned().map(|mut s| {
-                            // 目次は内容で引いたので、パスだけ今回のものに付け替える。
                             s.file = rel.clone();
                             s
                         }));
@@ -171,7 +115,6 @@ pub fn scan_with_cache(root: &Path, indexer: Indexer, cache: &SheetCache) -> Sna
     }
 }
 
-/// 本番の indexer: `cad_pdf::index_sheets`（poppler 子プロセス）。失敗は warn で `None`。
 pub fn poppler_indexer(pdf: &Path) -> Option<cad_pdf::SheetIndex> {
     match cad_pdf::index_sheets(pdf, None, None) {
         Ok(idx) => Some(idx),
@@ -182,9 +125,6 @@ pub fn poppler_indexer(pdf: &Path) -> Option<cad_pdf::SheetIndex> {
     }
 }
 
-/// [`scan_with_cache`] + [`poppler_indexer`]（本番経路）。
-///
-/// `cache` は [`super::SourcesLedger::sheet_cache`] で組む。空を渡せば全 PDF を引き直す。
 pub fn scan_with_poppler(root: &Path, cache: &SheetCache) -> Snapshot {
     scan_with_cache(root, &poppler_indexer, cache)
 }
@@ -211,7 +151,6 @@ fn walk(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) {
         }
         let path = entry.path();
         if ft.is_dir() {
-            // root 直下の GFP/ だけ除く（下層に同名フォルダがあってもユーザーの資料として扱う）。
             if dir == root && name_str == CASE_DIR_NAME {
                 continue;
             }
@@ -222,8 +161,7 @@ fn walk(root: &Path, dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// root からの相対パス（`/` 区切り・NFC）。APFS / Drive が返す NFD を揃える
-/// （`docs/PROJECT-LAYOUT.md` §1.8 と同じ理由 — 文字列比較で使うため）。
+/// APFS / Drive が返す NFD を文字列比較用に NFC の `/` 区切り相対パスへ揃える。
 fn relative_nfc(root: &Path, abs: &Path) -> String {
     let rel = abs.strip_prefix(root).unwrap_or(abs);
     rel.components()
@@ -232,7 +170,6 @@ fn relative_nfc(root: &Path, abs: &Path) -> String {
         .join("/")
 }
 
-/// 拡張子 → 種別（大文字小文字を問わない）。
 fn kind_of(path: &Path) -> FileKind {
     let ext = path
         .extension()
@@ -251,11 +188,9 @@ fn kind_of(path: &Path) -> FileKind {
     }
 }
 
-/// クラウド同期の placeholder か（macOS: `SF_DATALESS`）。他 OS は常に false。
 #[cfg(target_os = "macos")]
 pub(crate) fn is_dataless(md: &std::fs::Metadata) -> bool {
     use std::os::macos::fs::MetadataExt;
-    /// `<sys/stat.h>` の `SF_DATALESS`。File Provider が未ダウンロードのファイルに立てる。
     const SF_DATALESS: u32 = 0x4000_0000;
     md.st_flags() & SF_DATALESS != 0
 }
@@ -265,7 +200,6 @@ pub(crate) fn is_dataless(_md: &std::fs::Metadata) -> bool {
     false
 }
 
-/// sha256（hex）。図面集は 100MB 級もあるので 64KiB ずつ流す。
 pub(crate) fn sha256_of(path: &Path) -> std::io::Result<String> {
     let mut f = std::fs::File::open(path)?;
     let mut hasher = Sha256::new();
@@ -280,11 +214,6 @@ pub(crate) fn sha256_of(path: &Path) -> std::io::Result<String> {
     Ok(format!("{:x}", hasher.finalize()))
 }
 
-/// 受領日の推定 = **最も新しい mtime の日付**（ローカル時刻）。
-///
-/// 「◯月◯日受領図」の ◯ を埋める材料。フォルダ名の日付（`20260715_構造図差替`）の方が
-/// 正しいこともあるが、規約を仮定できないので推定は mtime に留め、確度は `assumed` のまま
-/// 人に委ねる（§2.2）。
 fn received_at_of(files: &[SourceFile]) -> Option<String> {
     let max = files.iter().map(|f| f.mtime_ms).max().filter(|m| *m > 0)?;
     let dt = chrono::DateTime::<chrono::Utc>::from_timestamp_millis(max as i64)?;
@@ -300,7 +229,6 @@ mod tests {
     use super::*;
     use std::fs;
 
-    /// 偽 indexer: 1 ページ、図番 = ファイル名の stem、名称 = "平面図"。
     fn fake_indexer(pdf: &Path) -> Option<cad_pdf::SheetIndex> {
         let stem = pdf.file_stem()?.to_string_lossy().into_owned();
         Some(cad_pdf::SheetIndex {
@@ -321,7 +249,6 @@ mod tests {
         fs::write(path, bytes).unwrap();
     }
 
-    /// 3 流儀（日付フォルダ / 分野フォルダ / ベタ置き）で、台帳が同じ形になる（検収 2）。
     #[test]
     fn three_folder_styles_yield_same_shape() {
         let tmp = tempfile::tempdir().unwrap();
@@ -354,7 +281,6 @@ mod tests {
         }
     }
 
-    /// PDF 以外・dotfile・GFP/・Office ロックが混ざっても壊れない（検収 2b）。
     #[test]
     fn mixed_files_do_not_break_scan() {
         let tmp = tempfile::tempdir().unwrap();
@@ -394,12 +320,10 @@ mod tests {
             by_path("内訳書.xlsx").sha256.is_none(),
             "PDF 以外は中身を読まない"
         );
-        // sheets は PDF 分だけ（下層の GFP/ はユーザーの資料として読む）。
         assert_eq!(s.sheets.len(), 2);
         assert!(s.sheets.iter().all(|x| x.file.ends_with(".pdf")));
     }
 
-    /// indexer が失敗しても PDF は一覧に残り、スキャンは成功する（poppler 不在の環境）。
     #[test]
     fn index_failure_keeps_file_listed() {
         let tmp = tempfile::tempdir().unwrap();
@@ -411,11 +335,9 @@ mod tests {
         assert!(s.sheets.is_empty());
     }
 
-    /// 相対パスは NFC・`/` 区切り。絶対パスを含まない。
     #[test]
     fn paths_are_relative_and_nfc() {
         let tmp = tempfile::tempdir().unwrap();
-        // NFD の「ド」（ト + 結合濁点）でフォルダを作る（Google Drive / APFS が返す形）。
         let nfd = "マイト\u{3099}ライフ\u{3099}";
         touch(&tmp.path().join(nfd).join("A-01.pdf"), b"a");
         let s = scan(tmp.path(), &fake_indexer);
@@ -440,7 +362,6 @@ mod tests {
         assert_eq!(paths, vec!["A-01.pdf"]);
     }
 
-    /// 受領日 = 最も新しい mtime の日付（assumed）。
     #[test]
     fn received_at_is_latest_mtime_date() {
         let tmp = tempfile::tempdir().unwrap();
@@ -455,12 +376,10 @@ mod tests {
             "推定であって確定ではない"
         );
 
-        // 空フォルダは受領日なし（入力を必須にしない）。
         let empty = tempfile::tempdir().unwrap();
         assert_eq!(scan(empty.path(), &fake_indexer).received_at, None);
     }
 
-    /// 同じフォルダを 2 回スキャンしても台帳は積み上がらない（scan × record の結合）。
     #[test]
     fn rescan_without_change_does_not_stack() {
         let tmp = tempfile::tempdir().unwrap();
@@ -476,8 +395,6 @@ mod tests {
         assert_eq!(ledger.snapshots.len(), 2);
     }
 
-    /// 検収 3（R4）: 2 回スキャンし、間に図面を 1 枚足すと「新しい図面 1 枚」が差分に出る。
-    /// 同じ図番の中身を変えて 3 回目を取ると「差し替え 1 枚」。
     #[test]
     fn diff_between_two_scans_reports_added_then_revised_drawing() {
         let tmp = tempfile::tempdir().unwrap();
@@ -509,7 +426,6 @@ mod tests {
         assert_eq!(ledger.snapshots.len(), 3, "旧スナップショットは残る");
     }
 
-    /// 実 PDF + poppler（Medium）。fixture / poppler 不在なら skip。
     #[test]
     fn real_pdf_with_poppler() {
         if std::process::Command::new("pdfinfo")
@@ -535,7 +451,6 @@ mod tests {
         assert!(s.sheets.iter().all(|x| x.file == s.files[0].path));
     }
 
-    /// 手元の実フォルダを台帳化して JSON を出す（`GFP_SCAN_DIR=… cargo test -- --ignored scan_env_dir --nocapture`）。
     #[test]
     #[ignore]
     fn scan_env_dir() {
@@ -547,11 +462,6 @@ mod tests {
         println!("{}", serde_json::to_string_pretty(&s).unwrap());
     }
 
-    /// 中身の変わっていない PDF は目次を引き直さない（R2 の再スキャン、2026-09-06）。
-    ///
-    /// 起動のたびに `index_sheets` を呼ぶと、1 ページ 1 回 `pdftotext` を起こすので
-    /// 88 ページの案件で 88 個の子プロセスが走る（Windows ではコンソール窓が同数点滅した）。
-    /// 台帳に残っている目次を sha256 で引き当て、poppler を呼ばずに済ませる。
     #[test]
     fn unchanged_pdf_reuses_the_ledger_index() {
         let tmp = tempfile::tempdir().unwrap();
@@ -577,7 +487,6 @@ mod tests {
         );
     }
 
-    /// 中身が変われば引き直す（差し替え図面を見落とさない）。
     #[test]
     fn changed_pdf_is_reindexed() {
         let tmp = tempfile::tempdir().unwrap();
@@ -601,8 +510,6 @@ mod tests {
         assert_eq!(s.files[0].status, FileStatus::Indexed);
     }
 
-    /// 引き当ては**内容**で行う — 同じ PDF が別のパスに移っても引き直さない。
-    /// 目次の `file` は移動後のパスに付け替わる。
     #[test]
     fn moved_pdf_reuses_by_content() {
         let tmp = tempfile::tempdir().unwrap();
@@ -632,7 +539,6 @@ mod tests {
         assert_eq!(s.sheets[0].file, "01_意匠図/A-01.pdf", "パスは付け替わる");
     }
 
-    /// 目次化に失敗したファイルはキャッシュに入らない — poppler を入れれば次のスキャンで拾える。
     #[test]
     fn index_failure_is_not_cached() {
         let tmp = tempfile::tempdir().unwrap();
@@ -658,7 +564,6 @@ mod tests {
         assert_eq!(s.files[0].status, FileStatus::Indexed);
     }
 
-    /// 目次が 0 ページの PDF も「引いた」ことは覚える（毎回引き直さない）。
     #[test]
     fn empty_index_is_cached_too() {
         let tmp = tempfile::tempdir().unwrap();

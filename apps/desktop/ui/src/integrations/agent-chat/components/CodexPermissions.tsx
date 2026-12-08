@@ -10,7 +10,6 @@ const choices: {mode: CodexPermission; label: string; hint: string; effective: s
 export default function CodexPermissions(props: {
   state: CodexPermissionState | null;
   pending: boolean;
-  /** Codex が受理した権限設定を出すか。実際の操作結果や接続ツールの権限とは区別する。 */
   showEffective?: boolean;
   onChange: (mode: CodexPermission) => void;
 }) {

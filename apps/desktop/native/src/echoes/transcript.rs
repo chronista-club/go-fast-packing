@@ -1,43 +1,3 @@
-//! transcript replay — claude の session transcript（jsonl）を [`EchoesEvent`] 列に起こす。
-//!
-//! ## なぜ要るか
-//!
-//! Act II（chat mode）の会話は `EchoesEvent` stream で GUI に届くが、この topic は
-//! **非 retained**（`process/echoes/data/{lane}/event`、category=data）で、履歴は vp-app の
-//! webview 内 in-memory ring buffer にしか無い。 つまり **app を再起動すると ChatView が空**
-//! になる（engine 側は `--resume` で会話を保持しているのに、描く履歴が無い）。
-//!
-//! terminal（Act I）は PtySlot の raw PTY bytes を replay して画面を復元するが、chat lane は
-//! PtySlot を持たないため同じ手は使えない。 代わりに **claude が disk に持つ transcript
-//! (`~/.claude/projects/*/<session_id>.jsonl`)** を唯一の履歴 SSOT として読み、`EchoesEvent` に
-//! 翻訳して attach 時に replay する（= Act II 版 replay-on-attach）。
-//!
-//! ## [`super::translate`] との違い
-//!
-//! `translate` は **stream-json**（`stream_event` / `content_block_delta` の増分）を食う。
-//! transcript jsonl は **完成 message**（`message.content[]` の block 配列）なので構造が違い、
-//! 直接は再利用できない。 ただし tool_result の text 化 / TodoWrite→Plan の導出は意味を
-//! 揃える必要があるため、`translate` の helper を共有する。
-//!
-//! ## 冪等性
-//!
-//! 先頭に [`EchoesEvent::ReplayStart`] を置く。 GUI はこれを見て会話表示をクリアしてから
-//! 後続を fold する。 backend は「新規 attach」と「reconnect / demand 再発火」を区別できない
-//! ため（terminal replay の clear-prefix と同型の問題）、単純追記だと再接続のたび会話が
-//! 二重化する。 reset してから描き直せば、どちらの経路でも同じ最終状態に収束する。
-//!
-//! ## 復元できないもの（transcript 側の制約）
-//!
-//! - **thinking**: transcript の thinking block は `{"thinking":"","signature":"…"}` の形で
-//!   本文が空（signature は暗号化ペイロード）。 つまり **思考内容は disk に残っていない**ので
-//!   [`EchoesEvent::ThoughtChunk`] は replay できない。 live 経路（stream-json の
-//!   `thinking_delta`）でのみ流れる。
-//! - **image**: ChatView に描く語彙が無いため捨てる（MVP）。
-//!
-//! data / calculations / actions:
-//! - calculations: [`events_from_lines`]（純関数、テスト対象）
-//! - actions: [`replay_events`]（disk read → calculations に委譲）
-
 use std::path::PathBuf;
 
 use serde_json::Value;
@@ -45,16 +5,8 @@ use serde_json::Value;
 use super::event::EchoesEvent;
 use super::translate::{plan_from_todowrite, tool_result_text};
 
-/// replay で GUI に送る event の上限。
-///
-/// vp-app の console.ts ring buffer が 1000 件なので、それを溢れさせない範囲に収める。
-/// 超過分は **古い方から捨てる**（直近の会話が最も価値が高い）。
 const REPLAY_EVENT_CAP: usize = 800;
 
-/// session の transcript を読み、replay 用 [`EchoesEvent`] 列を返す。
-///
-/// 先頭は必ず [`EchoesEvent::ReplayStart`]。 transcript 不在 / 読めない場合は
-/// `ReplayStart` だけを返す（= GUI は「空の会話」に収束、live event を待つ）。
 pub fn replay_events(session_id: &str) -> Vec<EchoesEvent> {
     let mut out = vec![EchoesEvent::ReplayStart];
     let Some(path) = transcript_path(session_id) else {
@@ -65,7 +17,6 @@ pub fn replay_events(session_id: &str) -> Vec<EchoesEvent> {
         return out;
     };
     let mut events = events_from_lines(&raw);
-    // cap 超過は古い方を捨てる（直近優先）。
     if events.len() > REPLAY_EVENT_CAP {
         let drop = events.len() - REPLAY_EVENT_CAP;
         tracing::debug!("transcript replay: {drop} 件の古い event を切り詰め");
@@ -75,14 +26,6 @@ pub fn replay_events(session_id: &str) -> Vec<EchoesEvent> {
     out
 }
 
-/// session id から claude transcript(jsonl) の path を解決する（seam③、GFP-local）。
-///
-/// VP は `crate::lane::cc_session::transcript_path` に委ねていた。GFP は claude 自身の
-/// レイアウト `~/.claude/projects/<encoded-cwd>/<session_id>.jsonl` を直接引く。cwd
-/// エンコードは知らなくてよい — `projects/` 直下の各ディレクトリを走査し
-/// `<session_id>.jsonl` を持つものを返す（session id は UUID で全体一意）。
-///
-/// 不在 / `$HOME` 未設定 / `projects/` 不在なら `None`（呼び元は ReplayStart だけを返す）。
 fn transcript_path(session_id: &str) -> Option<PathBuf> {
     let home = std::env::var("HOME").ok()?;
     let projects = PathBuf::from(home).join(".claude").join("projects");
@@ -96,9 +39,6 @@ fn transcript_path(session_id: &str) -> Option<PathBuf> {
     None
 }
 
-/// transcript の全行を [`EchoesEvent`] 列へ翻訳する（純関数）。
-///
-/// `ReplayStart` は含まない（[`replay_events`] が付ける）。
 pub fn events_from_lines(raw: &str) -> Vec<EchoesEvent> {
     raw.lines()
         .filter_map(|l| serde_json::from_str::<Value>(l).ok())
@@ -106,13 +46,6 @@ pub fn events_from_lines(raw: &str) -> Vec<EchoesEvent> {
         .collect()
 }
 
-/// transcript の 1 行を [`EchoesEvent`] 列へ。 対象外の行は空 Vec。
-///
-/// 除外するもの:
-/// - `isSidechain` — subagent の会話（親 lane の ChatView に混ぜない）
-/// - `isMeta` — hook 由来の内部注入
-/// - `type` が `user` / `assistant` 以外（`attachment` / `system` / `queue-operation` /
-///   `last-prompt` / `pr-link` / `mode` / `custom-title` …）は表示対象でない
 fn line_to_events(v: &Value) -> Vec<EchoesEvent> {
     if v.get("isSidechain").and_then(Value::as_bool) == Some(true)
         || v.get("isMeta").and_then(Value::as_bool) == Some(true)
@@ -129,16 +62,6 @@ fn line_to_events(v: &Value) -> Vec<EchoesEvent> {
     }
 }
 
-/// この user 行が **人間が打った発話** か。
-///
-/// harness は user role で色々なものを注入する（`task-notification` = 背景 task 完了通知、
-/// slash command の `<command-name>` メタ、`<local-command-stdout>` 等）。 これらを ChatView に
-/// 出すと会話が汚れるが、タグの blocklist で弾くのは脆い（種類が増え続ける）。
-///
-/// 実 transcript を観察すると `origin.kind` が正確に区別する（`"human"` / `"task-notification"`
-/// / 欠落=slash command 系）。 これを一次判定に使う。 `origin` field 自体が無い古い / 別 version の
-/// transcript では判定できないので `true` に倒し、[`strip_injected_blocks`] の
-/// ヒューリスティックに委ねる（後方互換 + 二段防御）。
 fn is_human_prompt(v: &Value) -> bool {
     match v.pointer("/origin/kind").and_then(Value::as_str) {
         Some(kind) => kind == "human",
@@ -146,7 +69,6 @@ fn is_human_prompt(v: &Value) -> bool {
     }
 }
 
-/// assistant message の content block 配列 → text / thinking / tool_use。
 fn assistant_events(content: &Value) -> Vec<EchoesEvent> {
     let Some(blocks) = content.as_array() else {
         return Vec::new();
@@ -180,7 +102,6 @@ fn assistant_events(content: &Value) -> Vec<EchoesEvent> {
                 ) else {
                     continue;
                 };
-                // TodoWrite は live 経路と同じく Plan へも導出する（plan ウィジェット）。
                 if name == "TodoWrite"
                     && let Some(plan) = plan_from_todowrite(input)
                 {
@@ -198,15 +119,6 @@ fn assistant_events(content: &Value) -> Vec<EchoesEvent> {
     out
 }
 
-/// user message の content → 発話 or tool_result。
-///
-/// content は **string（素のプロンプト）** か **block 配列**（tool_result / text / image）。
-/// tool_result は `ToolCallUpdate` に、text/string は `UserMessage` に落とす。
-/// image は ChatView に描く語彙が無いので黙って捨てる（MVP）。
-///
-/// `is_human` = [`is_human_prompt`] の判定。 false（= harness 注入）の行からは発話を作らない。
-/// tool_result は「engine の道具の結果」であって発話ではないため、この gate の対象外
-/// （tool_result 行は origin を持たないので、gate すると全部消えてしまう）。
 fn user_events(content: &Value, is_human: bool) -> Vec<EchoesEvent> {
     match content {
         Value::String(s) => {
@@ -244,10 +156,6 @@ fn user_events(content: &Value, is_human: bool) -> Vec<EchoesEvent> {
     }
 }
 
-/// user 発話 text を [`EchoesEvent::UserMessage`] へ。 空 / 内部注入のみの行は捨てる。
-///
-/// `<system-reminder>` や `<local-command-*>` は harness が注入する内部文で、user が打った
-/// 言葉ではない。 ChatView に出すと会話が汚れるので除去し、残りが空なら event を作らない。
 fn user_text_event(text: &str) -> Option<EchoesEvent> {
     let cleaned = strip_injected_blocks(text);
     let trimmed = cleaned.trim();
@@ -259,14 +167,6 @@ fn user_text_event(text: &str) -> Option<EchoesEvent> {
     })
 }
 
-/// harness が注入するブロックを取り除く。
-///
-/// 一次判定は [`is_human_prompt`]（`origin.kind`）。 本関数は
-/// (a) 人間の発話に**混ざって**注入される `<system-reminder>` の除去と、
-/// (b) `origin` を持たない古い transcript での二段防御、の 2 役。
-///
-/// 開始タグから対応する終了タグまでを丸ごと落とす。 終了タグが無い（切れた）場合は
-/// そこから末尾までを落とす（部分的な注入文を残さない）。
 fn strip_injected_blocks(text: &str) -> String {
     const TAGS: [&str; 7] = [
         "system-reminder",
@@ -296,7 +196,6 @@ fn strip_injected_blocks(text: &str) -> String {
 mod tests {
     use super::*;
 
-    /// assistant の text / thinking / tool_use が対応する event に落ちる。
     #[test]
     fn assistant_blocks_map_to_events() {
         let line = r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"thinking","thinking":"考え中"},{"type":"text","text":"やります"},{"type":"tool_use","id":"tu_1","name":"Bash","input":{"command":"ls"}}]}}"#;
@@ -319,7 +218,6 @@ mod tests {
         );
     }
 
-    /// TodoWrite は Plan も導出する（live 経路 translate と意味を揃える）。
     #[test]
     fn todowrite_derives_plan_before_toolcall() {
         let line = r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"tu_2","name":"TodoWrite","input":{"todos":[{"content":"A","status":"completed","activeForm":"Aing"}]}}]}}"#;
@@ -328,7 +226,6 @@ mod tests {
         assert!(matches!(ev[1], EchoesEvent::ToolCall { .. }));
     }
 
-    /// user の素の string は UserMessage、tool_result は ToolCallUpdate。
     #[test]
     fn user_string_and_tool_result_map() {
         let lines = concat!(
@@ -352,7 +249,6 @@ mod tests {
         );
     }
 
-    /// sidechain(subagent) / isMeta / 非会話 type は捨てる。
     #[test]
     fn noise_lines_are_dropped() {
         let lines = concat!(
@@ -369,7 +265,6 @@ mod tests {
         assert_eq!(events_from_lines(lines), Vec::new());
     }
 
-    /// harness 注入ブロックは user 発話から除去し、残りが空なら event を作らない。
     #[test]
     fn injected_blocks_are_stripped() {
         let only_injection = r#"{"type":"user","message":{"role":"user","content":"<system-reminder>\nnoise\n</system-reminder>"}}"#;
@@ -384,14 +279,12 @@ mod tests {
         );
     }
 
-    /// 終了タグ欠落の注入ブロックは末尾まで落とす（部分文を残さない）。
     #[test]
     fn unterminated_injection_is_stripped_to_end() {
         let s = strip_injected_blocks("本題<system-reminder>切れた注入");
         assert_eq!(s.trim(), "本題");
     }
 
-    /// image block は語彙が無いので捨てる（他 block は残る）。
     #[test]
     fn image_block_is_ignored() {
         let line = r#"{"type":"user","message":{"role":"user","content":[{"type":"image","source":{}},{"type":"text","text":"見て"}]}}"#;
@@ -403,7 +296,6 @@ mod tests {
         );
     }
 
-    /// 壊れた行 (非 JSON) は黙って skip し、後続行の変換を止めない。
     #[test]
     fn malformed_line_does_not_abort() {
         let lines = concat!(
@@ -418,11 +310,6 @@ mod tests {
         );
     }
 
-    /// 実 transcript 由来の回帰: `origin.kind` が human 以外の user 行は発話にしない。
-    ///
-    /// harness は user role で背景 task 完了通知 (`task-notification`) や slash command の
-    /// メタ (`<command-name>` 等) を注入する。 これらが ChatView に user bubble として
-    /// 出ると会話が汚れる（実 transcript で観測）。
     #[test]
     fn non_human_origin_user_lines_are_not_speech() {
         let task_notif = r#"{"type":"user","origin":{"kind":"task-notification"},"message":{"role":"user","content":"<task-notification>done</task-notification>"}}"#;
@@ -440,7 +327,6 @@ mod tests {
         );
     }
 
-    /// tool_result は origin gate の対象外（tool_result 行は origin を持たないが、結果は残す）。
     #[test]
     fn tool_result_survives_origin_gate() {
         let line = r#"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"tu_9","content":"out"}]}}"#;
@@ -454,8 +340,6 @@ mod tests {
         );
     }
 
-    /// 実 transcript 回帰: thinking block は本文が空（signature のみ）なので event を作らない。
-    /// 思考内容は disk に残らない = replay で復元できない、という制約の明示。
     #[test]
     fn redacted_thinking_produces_no_event() {
         let line = r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"thinking","thinking":"","signature":"EooFCok"},{"type":"text","text":"本文"}]}}"#;
@@ -467,10 +351,8 @@ mod tests {
         );
     }
 
-    /// replay_events は transcript 不在でも ReplayStart だけ返す（GUI は空会話に収束）。
     #[test]
     fn replay_events_without_transcript_returns_only_marker() {
-        // 実在しない (だが形式は valid な) session id
         let ev = replay_events("00000000-0000-4000-8000-000000000000");
         assert_eq!(ev, vec![EchoesEvent::ReplayStart]);
     }

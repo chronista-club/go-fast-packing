@@ -1,17 +1,4 @@
-/*
- * GFP portal / docs 共通 CSS
- *
- * @chronista-club/creo-ui 0.25.0 の tokens.css を前提。<html data-theme="mint-dark"> で
- * mint-dark (Creo Design System default) を dark 固定として適用し、
- * ここには layout + typography baseline のみ置く。
- *
- * 0.20.0 token 移行 (2026-07-13): size-{base,sm,lg} → size-{m,s,l} /
- * size-{2xl,3xl} → display-{xs,s} / spacing-{sm,md,lg} → {s,m,l} /
- * radius-{sm,md} → {s,m} / brand-accent → brand-secondary。
- * spacing-2xl は廃止 → calc(var(--spacing-xl) * 2)。
- */
 
-/* ── Reset (minimal) ── */
 *,
 *::before,
 *::after {
@@ -75,7 +62,6 @@ pre {
 
 pre code { padding: 0; background: transparent; }
 
-/* ── Layout ── */
 .container {
   max-width: 880px;
   margin: 0 auto;
@@ -107,7 +93,6 @@ pre code { padding: 0; background: transparent; }
   font-size: var(--typography-size-xs);
 }
 
-/* ── Docs: 使い方の流れ (ordered steps) ── */
 .steps {
   margin: 0 0 var(--spacing-m) 0;
   padding-left: 1.5em;

@@ -177,7 +177,6 @@ function resetCamera() {
   autoRotate=false; orbit.autoRotate=false;
   document.getElementById('rotation').setAttribute('aria-pressed','false');
   document.getElementById('rotation').textContent='自動回転';
-  // 減衰中の回転を消費してから、3軸が同じ長さの等角カメラへ戻す。
   orbit.enableDamping=false; orbit.update();
   camera.position.set(3,3,3); camera.zoom=1; orbit.target.set(0,0,0);
   camera.updateProjectionMatrix(); orbit.update(); orbit.enableDamping=true;

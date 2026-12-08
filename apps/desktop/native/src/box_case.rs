@@ -1,4 +1,3 @@
-//! Box Drive 等で選択された案件フォルダのローカル登録と `GFP/box-source.kdl` 型契約。
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -28,7 +27,6 @@ pub struct Prepared {
 }
 
 impl Prepared {
-    /// 選択された案件フォルダを検証・初期化し、ProjectStore に登録する。
     pub fn register(
         &self,
         store: &mut crate::echoes::ProjectStore,
@@ -38,7 +36,6 @@ impl Prepared {
             .map_err(|e| format!("案件を開けません: {e:#}"))?;
         crate::case_setup::prepare(&self.path, &self.name, &checked.fingerprint, false)
             .map_err(|e| format!("案件を準備できません: {e:#}"))?;
-        // 旧経路で「見つからない」となった行も、同じフォルダなら会話を保って再利用する。
         let target = self.path.canonicalize().map_err(|e| e.to_string())?;
         let matching: Vec<_> = store
             .list()

@@ -1,4 +1,3 @@
-/** 設計記録: 実 App + WKWebView、境界だけ疑似 IPC。実案件は開かない。 */
 import { build } from 'esbuild';
 import { solidPlugin } from './solid-plugin.mjs';
 import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';

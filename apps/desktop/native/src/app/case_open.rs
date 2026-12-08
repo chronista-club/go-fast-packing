@@ -1,4 +1,3 @@
-//! Box / OS picker共通。検査と準備が成功するまで登録・attachしない。
 use super::*;
 use crate::case_setup::{self, OpenRequest};
 static OPEN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());

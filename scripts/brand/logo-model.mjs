@@ -1,6 +1,3 @@
-/** Geometry, parameter values and limits live in assets/brand/source.svg.
- * Grid diagonals have dx = ±dy; scaling x by √3 gives exact 60°/120° corners.
- */
 const parameterNames = ['topThickness', 'openingGap', 'topColor', 'leftColor', 'lowerColor'];
 const xml = text => String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const number = value => String(Math.round(value * 100) / 100);

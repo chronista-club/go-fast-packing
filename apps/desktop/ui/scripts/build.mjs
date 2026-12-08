@@ -1,10 +1,3 @@
-/**
- * esbuild — Solid を IIFE bundle にして、Creo tokens.css と app CSS と一緒に
- * 単一の dist/index.html に inline する。gfp-app が `include_str!` で binary に
- * 取り込むことを想定しているため、外部 file 参照を残さない。
- *
- * 出力: dist/index.html (single-file、JS / CSS / tokens 全 inline)
- */
 import { context, build } from "esbuild";
 import { solidPlugin } from "./solid-plugin.mjs";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -17,7 +10,6 @@ const WATCH = process.argv.includes("--watch");
 
 mkdirSync(resolve(ROOT, "dist"), { recursive: true });
 
-/** Creo UI design tokens（既定テーマは oldschool-dark。src/theme.ts の DEFAULT_THEME と揃える） */
 const tokensCss = readFileSync(
     resolve(ROOT, "node_modules/@chronista-club/creo-ui/dist/tokens.css"),
     "utf8",
@@ -31,14 +23,8 @@ const shellsCss = readFileSync(
     "utf8",
 );
 
-/** App CSS */
 const appCss = readFileSync(resolve(ROOT, "src/index.css"), "utf8");
 
-/**
- * dist/index.html を組み立て。
- * - data-theme="oldschool-dark" で Creo tokens の既定テーマを有効化（設定で 4 系統から切替、src/theme.ts）
- * - tokens.css + app CSS + JS bundle を全て inline
- */
 function emitHtml(jsCode) {
     // CSP を一旦外す: with_html の HTML は data: 起点で load されるため、
     // 'self' を含む CSP では inline script / inline style 双方が rejected されて
@@ -78,9 +64,7 @@ const esbuildOptions = {
     // 置かれた場所（node_modules）から solid-js を解決し、Solid を 1 つに保つ。
     preserveSymlinks: true,
     plugins: [solidPlugin()],
-    // SourceMap は dev のみ
     sourcemap: WATCH ? "inline" : false,
-    // production minify
     minify: !WATCH,
     logLevel: "info",
 };

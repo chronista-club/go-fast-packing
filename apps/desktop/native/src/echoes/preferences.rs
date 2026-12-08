@@ -1,5 +1,3 @@
-//! アプリ全体の Agent の選択とテーマ。案件・会話とは別に version 1 で保存する。
-//! 未知のテーマ名は保持し、表示の fallback は WebView が決める。
 use super::EngineKind;
 use gfp_case_store::{codec::Kind, store::CaseFile};
 use std::path::PathBuf;
@@ -63,7 +61,6 @@ impl Preferences {
         if let Some(e) = &self.error {
             anyhow::bail!("{e}");
         }
-        // 外部で設定が壊れた/新しい版になった場合も上書きしない。
         let current = Self::load(self.path.clone(), self.engine);
         if let Some(e) = current.error {
             anyhow::bail!("{e}");
@@ -113,7 +110,6 @@ mod tests {
         assert_eq!(restored.engine, EngineKind::Codex);
         assert_eq!(restored.theme.as_deref(), Some("sora"));
         assert_eq!(p.engine, EngineKind::Codex);
-        // A second writer's theme is preserved when this instance changes engine.
         CaseFile::new(&path, Kind::Preferences)
             .save(&serde_json::json!({"version":1,"engine":"codex","theme":"contrast"}))
             .unwrap();

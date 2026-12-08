@@ -18,7 +18,6 @@ class MacTaskTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
-        # 本物の assembler と、新しい task entrypoint を隔離 repo で実行する。
         for name in ('desktop.py', 'mac.py'):
             src = SCRIPT.parent / name
             if src.exists():
@@ -70,7 +69,6 @@ if name == 'cargo':
             tool.write_text(fixture)
             tool.chmod(0o755)
         self.script = self.root / 'scripts/release/mac.py'
-        # Homebrew の poppler の代わり（閉包は fixture の otool が空を返す）
         src = SCRIPT.parent / 'mac_poppler.py'
         if src.exists():
             shutil.copy2(src, self.root / 'scripts/release/mac_poppler.py')
@@ -109,7 +107,6 @@ if name == 'cargo':
         self.assertEqual((app / 'Contents/MacOS/gfp-plan').read_bytes(), b'gfp-plan', '図面 MCP も隣に')
         self.assertEqual((app / 'Contents/MacOS/gfp-law').read_bytes(), b'gfp-law', '法令 MCP も隣に')
         self.assertEqual(plistlib.loads((app / 'Contents/Info.plist').read_bytes())['CFBundleIdentifier'], 'works.gfp.app')
-        # 同梱 Poppler（cad-pdf::process が探す Contents/Resources/poppler/bin/）
         self.assertEqual((app / 'Contents/Resources/poppler/bin/pdftoppm').read_bytes(), b'pdftoppm')
         self.assertTrue((app / 'Contents/Resources/poppler/THIRD-PARTY-NOTICES.txt').is_file())
         calls = self.calls()
@@ -119,7 +116,6 @@ if name == 'cargo':
         self.assertIn(['cargo', 'build', '--locked', '-p', 'cad-plan', '--bin', 'gfp-plan'], calls)
         self.assertIn(['cargo', 'build', '--locked', '-p', 'gfp-law'], calls)
         signed = [c for c in calls if c[0] == 'codesign' and '--sign' in c]
-        # 内側から外へ: 同梱 Poppler → 自前のバイナリ → bundle
         self.assertEqual([Path(c[-1]).name for c in signed],
                          ['pdfinfo', 'pdftoppm', 'pdftotext', 'gfp-app', 'gfp-estimate', 'gfp-plan', 'gfp-law', 'GFP.app'])
         self.assertTrue(all(self.env['GFP_CODESIGN_IDENTITY'] in c for c in signed))
@@ -169,7 +165,6 @@ if name == 'cargo':
                 self.assertNotEqual(result.returncode, 0)
                 self.assertTrue((target / 'previous').exists())
                 self.assertFalse(any(c[0] == 'open' for c in self.calls()))
-        # 通常稼働中の GFP は pkill -TERM で自動停止して差し替え・再起動する
         self.log.unlink(missing_ok=True)
         (self.root / '.stopped').unlink(missing_ok=True)
         result = self.run_task('install', '--destination', str(target), FIXTURE_RUNNING='1')

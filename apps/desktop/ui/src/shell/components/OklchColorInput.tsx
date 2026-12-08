@@ -11,7 +11,6 @@ const channels = [
   {key:"h",label:"色相 (H)",max:360,step:1,scale:1,digits:0},
 ] as const;
 
-/** HEXは表示・入力用。開閉やsRGB近似の計算だけでは元の色を書き換えない。 */
 export default function OklchColorInput(props: {value:string;label:string;resetVersion:number;onChange:(value:string)=>void;onInvalid:(invalid:boolean)=>void}) {
   const [open,setOpen] = createSignal(false);
   const [text,setText] = createSignal(hexColor(props.value));

@@ -1,4 +1,3 @@
-// 設計記録: 案件表示の寿命をChat/DOMから独立して検証する。
 import { expect, test } from "bun:test";
 import {
   receiveSources,
@@ -140,7 +139,6 @@ test("工程の配信も、集め始めた順の番号より古いものは捨�
   state = receiveFacts(state, { project_id: "p1", facts: facts("新"), seq: 7 });
   state = receiveFacts(state, { project_id: "p1", facts: facts("古"), seq: 5 });
   expect(state.facts.get("p1")?.store_error).toBe("新");
-  // 同じ集め（同じ番号）は受け取る。別の案件は別に数える。番号の無い配信は今までどおり受け取る。
   state = receiveFacts(state, { project_id: "p1", facts: facts("同"), seq: 7 });
   expect(state.facts.get("p1")?.store_error).toBe("同");
   state = receiveFacts(state, { project_id: "p2", facts: facts("別"), seq: 1 });

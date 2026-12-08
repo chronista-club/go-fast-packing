@@ -1,20 +1,3 @@
-//! 工程の現在地の材料（`docs/PANE-MECHANISM.md` §6、S2）— 案件フォルダの 3 ファイルから**事実**を集める。
-//!
-//! 判定（現在地・完了・未着手）は apps/desktop/ui の純関数 `phaseStates` が行う（UI 語彙に近く、bun で
-//! 安く回帰できる）。native は事実を配るだけ（`gfp:phases`）。
-//!
-//! | 読むもの | 書き手 | 使う事実 |
-//! |---|---|---|
-//! | `<案件>/GFP/sources.json` | gfp-app 自身（[`crate::sources`]） | 受領図の有無・図面枚数・受領日 |
-//! | `<案件>/GFP/estimate/sessions.json` | gfp-estimate（v3、`store.rs`） | セッションの明細数・要確定数・資料数・revision・pin |
-//! | `<案件>/GFP/estimate/deliveries.jsonl` | gfp-estimate（`delivery.rs`） | 納品の置き場・revision・時刻 |
-//!
-//! gfp-estimate のファイルは**部分集合の serde**で読む（型は共有しない。`sample/fixtures/gfp-sessions/` を
-//! 両 crate のテストが読む契約テスト、L-3 の `case_sources.rs` と同じ流儀）。金額は**再計算しない**
-//! （行数と要確定の数だけ — `amount()` の規則を 2 箇所に持たない）。`sessions.json` の版が自分の知る版
-//! （core の `SESSIONS_VERSION`）より新しければ事実は空にして `store_error` で知らせる（L-6 の規律）。
-//! 読み取りは FS を変えない。資料/積算/納品の読取失敗は store_error に集約する。
-
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -24,16 +7,11 @@ use crate::echoes::workspace;
 use crate::session_snapshot::{SessionsSnapshot, cmp_newest_first};
 use crate::sources::{Confidence, SourcesLedger};
 
-/// 工程の判定材料（`gfp:phases` の detail）。
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct PhaseFacts {
-    /// 受領図（台帳の最新スナップショット）。台帳が無ければ None
     pub sources: Option<SourcesFacts>,
-    /// 積算セッション（更新の新しい順）
     pub sessions: Vec<SessionFacts>,
-    /// 納品（新しい順）
     pub deliveries: Vec<DeliveryFacts>,
-    /// 資料/積算/納品台帳を読めなかった理由。None = 読めた（不在も正常扱い）
     #[serde(skip_serializing_if = "Option::is_none")]
     pub store_error: Option<String>,
 }
@@ -68,7 +46,6 @@ pub struct SessionFacts {
     pub project_name: String,
     pub revision: u64,
     pub item_count: usize,
-    /// confirmed でない明細の数（CSV 末尾の要確定リストの行数と同じ規則）
     pub pending_confirmations: usize,
     pub document_count: usize,
     pub snapshot_id: Option<String>,
@@ -85,7 +62,6 @@ pub struct DeliveryFacts {
     pub size: u64,
 }
 
-/// `sessions.json` の部分集合（gfp-estimate `EstimateSession`）。未知キーは無視。
 #[derive(Deserialize)]
 struct SessionMin {
     id: String,
@@ -105,7 +81,6 @@ struct SessionMin {
 
 #[derive(Deserialize)]
 struct ItemMin {
-    /// 無ければ推定（gfp-estimate の既定 `Assumed` と同じ = 要確定側）
     #[serde(default)]
     confidence: Option<String>,
 }
@@ -129,7 +104,6 @@ impl SessionFacts {
     }
 }
 
-/// `deliveries.jsonl` の 1 行の部分集合（gfp-estimate `DeliveryRecord`）。
 #[derive(Deserialize)]
 struct DeliveryMin {
     session_id: String,
@@ -145,7 +119,6 @@ struct DeliveryMin {
     size: u64,
 }
 
-/// 案件フォルダの 3 ファイルから事実を集める（読み取りのみ）。
 pub fn gather(case_dir: &Path) -> PhaseFacts {
     gather_with_sessions(case_dir, &SessionsSnapshot::load(case_dir))
 }
@@ -177,7 +150,6 @@ pub(crate) fn gather_with_sessions(case_dir: &Path, snapshot: &SessionsSnapshot)
     }
 }
 
-/// `sessions.json` を読む。無い / 空 → 空。版が新しい / 壊れている / 形が違う → 空 + 理由。
 fn read_sessions(snapshot: &SessionsSnapshot) -> (Vec<SessionFacts>, Option<String>) {
     let map: HashMap<String, SessionMin> = match snapshot.project() {
         Ok(m) => m,
@@ -188,7 +160,6 @@ fn read_sessions(snapshot: &SessionsSnapshot) -> (Vec<SessionFacts>, Option<Stri
     (out, None)
 }
 
-/// 読めた納品行を保持し、不正行・I/O失敗も知らせる。新しい順。
 fn read_deliveries(path: &Path) -> (Vec<DeliveryFacts>, Option<String>) {
     let raw = match std::fs::read_to_string(path) {
         Ok(raw) => raw,
@@ -237,7 +208,6 @@ fn read_deliveries(path: &Path) -> (Vec<DeliveryFacts>, Option<String>) {
 mod tests {
     use super::*;
 
-    // 設計記録: 工程の読取失敗を空案件/未納品に変換しない。
     #[test]
     fn source_read_failure_is_visible_without_moving_the_ledger() {
         let tmp = tempfile::tempdir().unwrap();
@@ -266,12 +236,10 @@ mod tests {
         );
     }
 
-    // 設計記録: 読めない保存先を「まだ積算していない」と表示しない。
     #[test]
     fn unreadable_sessions_are_reported() {
         let tmp = tempfile::tempdir().unwrap();
         let path = workspace::case_estimate_dir(tmp.path()).join("sessions.json");
-        // PermissionDenied は実行ユーザーに左右されるため、ディレクトリで読取失敗を作る。
         std::fs::create_dir_all(&path).unwrap();
         let facts = gather(tmp.path());
         assert!(
@@ -297,7 +265,6 @@ mod tests {
         raw
     }
 
-    /// 3 ファイルを置いた案件フォルダを作る（fixture は両 crate の契約）。
     fn case_with_fixtures(dir: &Path) -> std::path::PathBuf {
         let case = dir.join("架空製作所第1工場");
         let est = workspace::case_estimate_dir(&case);
@@ -338,7 +305,6 @@ mod tests {
         case
     }
 
-    /// **契約テスト（S2）**: gfp-estimate が書く形の fixture から、工程の材料が取れる。
     #[test]
     fn gathers_facts_from_contract_fixtures() {
         let tmp = tempfile::tempdir().unwrap();
@@ -373,7 +339,6 @@ mod tests {
         assert!(f.store_error.is_none());
     }
 
-    /// 何も無い案件フォルダは空の事実（エラーではない）。台帳はあるがスナップショット無しも sources: None。
     #[test]
     fn missing_files_yield_empty_facts() {
         let tmp = tempfile::tempdir().unwrap();
@@ -386,7 +351,6 @@ mod tests {
         );
     }
 
-    /// L-6 の規律: 版が新しい sessions.json は読まず、理由を載せる（ファイルは触らない）。壊れていても同じ。
     #[test]
     fn newer_or_broken_sessions_are_reported_not_parsed() {
         let tmp = tempfile::tempdir().unwrap();
@@ -412,7 +376,6 @@ mod tests {
         );
     }
 
-    /// 明示変換したL-5以前の裸map（v1）もKDLとして読める。
     #[test]
     fn migrated_v1_map_is_read() {
         let tmp = tempfile::tempdir().unwrap();
@@ -432,7 +395,6 @@ mod tests {
         assert!(f.store_error.is_none());
     }
 
-    /// 納品台帳の読めない行は飛ばし、新しい順に並ぶ。セッションも更新の新しい順。
     #[test]
     fn deliveries_skip_bad_lines_and_sort_newest_first() {
         let tmp = tempfile::tempdir().unwrap();
@@ -464,7 +426,6 @@ mod tests {
         );
     }
 
-    /// 版はあるが `sessions` が無い / 形が違う → 読まずに理由。同一 updated_at は id 順で決定論。
     #[test]
     fn v2_without_sessions_is_a_mismatch_and_ties_sort_by_id() {
         let tmp = tempfile::tempdir().unwrap();
@@ -491,7 +452,6 @@ mod tests {
         );
     }
 
-    /// 空フォルダのスナップショット（files 0）は枚数 0 のまま（None ではない = 台帳はある）。
     #[test]
     fn empty_snapshot_yields_zero_counts() {
         let tmp = tempfile::tempdir().unwrap();
@@ -513,7 +473,6 @@ mod tests {
         assert_eq!(src.received_at, None);
     }
 
-    /// serde の表現（TS `PhaseFacts` と同じ形）: snake_case、store_error は無ければ省略。
     #[test]
     fn json_shape_matches_ts_contract() {
         let v = serde_json::to_value(PhaseFacts::default()).unwrap();

@@ -1,4 +1,3 @@
-// design 39 単位 3d（一切れ目）: 図面パネルの図の上でのドラッグを、疑似の DOM で確かめる。
 import { afterEach, beforeAll, expect, test } from "bun:test";
 import { build } from "esbuild";
 import { solidPlugin } from "../../../scripts/solid-plugin.mjs";
@@ -39,7 +38,6 @@ beforeAll(async () => {
 afterEach(() => { for (const win of windows.splice(0)) win.happyDOM.abort(); });
 
 const svg = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12000 9000'></svg>";
-// 図は 12000 × 9000 mm。検査では 600 × 450 px の箱に収まるので、1 px = 20 mm。
 const geometry = (): FloorGeometry => ({
   view_box: [0, 0, 12000, 9000],
   points: [
@@ -71,7 +69,6 @@ async function mount(initial: PlanView = view()) {
   windows.push(win);
   win.document.body.innerHTML = '<div class="app-shell"><main class="app-stage"><div id="root"></div></main></div>';
   Object.assign(win, { ipc: { postMessage: () => {} }, __initialView: initial });
-  // 疑似の DOM は配置を計算しないので、図の箱の大きさと、層の場所を決めておく。
   for (const [name, value] of [["clientWidth", 600], ["clientHeight", 450], ["offsetLeft", 0], ["offsetTop", 0]] as const) {
     Object.defineProperty(win.HTMLImageElement.prototype, name, { get: () => value, configurable: true });
   }
@@ -79,7 +76,6 @@ async function mount(initial: PlanView = view()) {
     const r = this.classList?.contains("planpane-overlay") ? { left: 100, top: 50, width: 600, height: 450 } : { left: 0, top: 0, width: 0, height: 0 };
     return { ...r, x: r.left, y: r.top, right: r.left + r.width, bottom: r.top + r.height };
   };
-  // 窓に残っている登録を数える（ドラッグの間だけ、窓で動きと離す操作を受ける）。
   const listening = new Map<string, number>();
   const add = win.addEventListener.bind(win), remove = win.removeEventListener.bind(win);
   win.addEventListener = ((type: string, ...rest: unknown[]) => { listening.set(type, (listening.get(type) ?? 0) + 1); return (add as (...a: unknown[]) => void)(type, ...rest); }) as typeof win.addEventListener;
@@ -97,7 +93,6 @@ async function mount(initial: PlanView = view()) {
   const key = (name: string) => { const e = new win.KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true }); win.document.body.dispatchEvent(e); return e; };
   const ghost = () => overlay().querySelector(".planpane-drag");
   const label = () => overlay().querySelector(".planpane-drag-label");
-  /** ドラッグのために窓に足した登録の数（部品を載せる前との差）。 */
   const held = () => ["pointermove", "pointerup", "pointercancel", "keydown", "blur", "contextmenu"].reduce((n, type) => n + (listening.get(type) ?? 0) - (before.get(type) ?? 0), 0);
   return { win, pane, settle, overlay, hit, pointer, click, key, ghost, label, held };
 }
@@ -119,16 +114,13 @@ test("通り芯をドラッグすると、動かす先を仮に示し、離し�
   const { pane, hit, pointer, ghost, label, overlay, settle } = await mount();
   const line = hit('line[data-kind="grid_x"][data-name="X2"]');
   pointer(line, "pointerdown", 211, 300);
-  // 右へ 9 px = 180 mm。縦の動きは数えない。1820 + 180 = 2000。
   pointer(line, "pointermove", 220, 340);
   await settle();
   expect(overlay().classList.contains("dragging")).toBe(true);
   expect(ghost()!.getAttribute("transform")).toBe("translate(180 0)");
-  // 仮の図形は、掴んだ通り芯の線と丸い記号。
   expect(ghost()!.querySelector("line")!.getAttribute("x1")).toBe("2220");
   expect(ghost()!.querySelector("circle")!.getAttribute("r")).toBe("320");
   expect(label()!.textContent).toBe("通り芯 X2: 1,820 → 2,000 mm");
-  // さらに動かすと、仮の表示も付いてくる。
   pointer(line, "pointermove", 231, 300);
   await settle();
   expect(ghost()!.getAttribute("transform")).toBe("translate(400 0)");
@@ -159,11 +151,9 @@ test("ドラッグの直後のクリックでは、選び直さず、選択も�
   pointer(line, "pointerdown", 211, 300);
   pointer(line, "pointermove", 231, 300);
   pointer(line, "pointerup", 231, 300);
-  // 離した場所にあった部屋や、図の余白にクリックが届いても、何もしない。
   click(hit('polygon[data-kind="room"]'));
   click(overlay());
   expect(pane.picks).toEqual([]);
-  // 次に押して離したクリックは、今までどおり選ぶ。
   const room = hit('polygon[data-kind="room"]');
   pointer(room, "pointerdown", 150, 400);
   pointer(room, "pointerup", 150, 400);
@@ -180,10 +170,8 @@ test("Escape でやめる。離しても値を渡さず、その後のクリッ�
   expect(ghost()).not.toBeNull();
   const escape = key("Escape");
   await settle();
-  // ほかの部品（表示域を閉じるなど）に、この Escape を渡さない。
   expect(escape.defaultPrevented).toBe(true);
   expect(ghost()).toBeNull();
-  // やめた後は、動かしても仮の表示を出さない。
   pointer(line, "pointermove", 260, 300);
   await settle();
   expect(ghost()).toBeNull();
@@ -210,7 +198,6 @@ test("ドラッグ中でも、Escape でないキーには手を出さない（�
 test("ドラッグしていない間の Escape には、手を出さない", async () => {
   const { hit, pointer, key } = await mount();
   expect(key("Escape").defaultPrevented).toBe(false);
-  // 押しただけ（まだ動かしていない）の間も、Escape はほかの部品のもの。
   const line = hit('line[data-kind="grid_x"][data-name="X2"]');
   pointer(line, "pointerdown", 211, 300);
   expect(key("Escape").defaultPrevented).toBe(false);
@@ -223,7 +210,6 @@ test("軸と違う向きに動かしただけなら、値を渡さない（ク�
   pointer(line, "pointerdown", 211, 300);
   pointer(line, "pointermove", 211, 380);
   await settle();
-  // 動かしている間は、値が変わらないことを見出しで示す。
   expect(label()!.textContent).toBe("通り芯 X2: 1,820 mm");
   pointer(line, "pointerup", 211, 380);
   click(line);
@@ -235,7 +221,6 @@ test("点は縦横に、開口は壁に沿って動く", async () => {
   const { pane, hit, pointer, ghost, settle } = await mount();
   const point = hit('circle[data-kind="point"][data-name="c"]');
   pointer(point, "pointerdown", 302, 288);
-  // 右へ 5 px、上へ 10 px = x +100 mm、y +200 mm。
   pointer(point, "pointermove", 307, 278);
   await settle();
   expect(ghost()!.getAttribute("transform")).toBe("translate(100 -200)");
@@ -243,7 +228,6 @@ test("点は縦横に、開口は壁に沿って動く", async () => {
   pointer(point, "pointerup", 307, 278);
   const door = hit('polygon[data-kind="opening"][data-name="d1"]');
   pointer(door, "pointerdown", 180, 470);
-  // 壁は右向き。右へ 15 px = 300 mm。縦の動きは数えない。
   pointer(door, "pointermove", 195, 430);
   await settle();
   expect(ghost()!.getAttribute("transform")).toBe("translate(300 0)");
@@ -281,14 +265,12 @@ test("通り芯は、端の丸い記号でも選べて、掴める。丸い記�
   click(bubble);
   expect(pane.picks).toEqual([{ ...here, sel: { kind: "grid_x", name: "X2" } }]);
   await settle();
-  // 選ぶと、線と丸い記号の両方が選択の見た目になる。
   expect(bubble.classList.contains("selected")).toBe(true);
   expect(hit('line[data-kind="grid_x"][data-name="X2"]').classList.contains("selected")).toBe(true);
   pointer(bubble, "pointerdown", 211, 52);
   pointer(bubble, "pointermove", 202, 52);
   await settle();
   expect(ghost()!.getAttribute("transform")).toBe("translate(-180 0)");
-  // 丸い記号から掴んでも、仮の図形は線と丸い記号の両方。
   expect(ghost()!.querySelector("line")).not.toBeNull();
   expect(ghost()!.querySelector("circle")!.getAttribute("r")).toBe("320");
   pointer(bubble, "pointerup", 202, 52);
@@ -323,11 +305,9 @@ test("ドラッグ中に同じ図が届き直しても、掴んだときの値�
   pointer(line, "pointerdown", 211, 300);
   pointer(line, "pointermove", 220, 300);
   await settle();
-  // Agent の turn のたびに、同じ中身の図が配り直される（図形は作り直される）。
   pane.setView(view());
   await settle();
   expect(ghost()!.getAttribute("transform")).toBe("translate(180 0)");
-  // 掴んだ図形はもう図に無いので、動きと離す操作は窓で受ける。
   pointer(win.document.body, "pointermove", 231, 300);
   await settle();
   expect(ghost()!.getAttribute("transform")).toBe("translate(400 0)");
@@ -341,7 +321,6 @@ test("ドラッグ中に、掴んだ要素の値が図面文書で変わった�
   pointer(line, "pointerdown", 211, 300);
   pointer(line, "pointermove", 220, 300);
   await settle();
-  // 同じ図のパスで、X2 が 3000 に動いた図が届いた。
   const moved = geometry();
   moved.grid.x[0] = { ...moved.grid.x[0], x: 3400, at_mm: 3000, line: [[3400, 400], [3400, 8800]] };
   pane.setView(view(moved));
@@ -409,17 +388,14 @@ test("離した後と、ドラッグの途中で部品が外れた後に、窓�
   pointer(line, "pointermove", 231, 300);
   pointer(line, "pointerup", 231, 300);
   expect(held()).toBe(0);
-  // 押しただけで離したときも残さない。
   pointer(line, "pointerdown", 211, 300);
   pointer(line, "pointerup", 211, 300);
   expect(held()).toBe(0);
-  // 途中で取り消されたとき（ブラウザがポインタを取り上げた）。
   pointer(line, "pointerdown", 211, 300);
   pointer(line, "pointermove", 231, 300);
   pointer(line, "pointercancel", 231, 300);
   expect(held()).toBe(0);
   expect(pane.drags.length).toBe(1);
-  // ドラッグの途中で部品が外れたとき。
   pointer(line, "pointerdown", 211, 300);
   pointer(line, "pointermove", 231, 300);
   pane.dispose();
@@ -448,7 +424,6 @@ test("離す操作が届かないままでも、次に押せば、また掴め�
   pointer(line, "pointerdown", 211, 300);
   pointer(line, "pointermove", 231, 300);
   await settle();
-  // 離す操作が届かなかった。次に別の図形を押す。前の続きにはしない。
   const other = hit('line[data-kind="grid_y"][data-name="Y2"]');
   pointer(other, "pointerdown", 300, 379);
   await settle();
@@ -468,16 +443,13 @@ test("離す操作が届かないまま、ボタンを押さずに動かした�
   pointer(line, "pointermove", 231, 300);
   await settle();
   expect(ghost()).not.toBeNull();
-  // 離す操作が届かなかった。ボタンを押していない動き。
   pointer(win.document.body, "pointermove", 250, 300, { buttons: 0 });
   await settle();
   expect(ghost()).toBeNull();
   expect(held()).toBe(0);
-  // 層の外を押して離しても、前の続きの値は渡らない。
   pointer(win.document.body, "pointerdown", 260, 300);
   pointer(win.document.body, "pointerup", 260, 300);
   expect(pane.drags).toEqual([]);
-  // 文脈メニュー。
   pointer(line, "pointerdown", 211, 300);
   pointer(line, "pointermove", 231, 300);
   win.dispatchEvent(new win.MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
@@ -494,11 +466,9 @@ test("一度ドラッグになった後は、押した所の近くへ戻して�
   pointer(line, "pointerdown", 211, 300);
   pointer(line, "pointermove", 231, 300);
   await settle();
-  // 押した所から 1 px（20 mm）の所へ戻した。もうドラッグなので、クリックには戻さない。ただし 4 px 未満は「動かしていない」なので値は今のまま。
   pointer(line, "pointermove", 212, 300);
   pointer(line, "pointerup", 212, 300);
   expect(pane.drags).toEqual([]);
-  // 5 px 戻した所（100 mm）なら、その値。
   pointer(line, "pointerdown", 211, 300);
   pointer(line, "pointermove", 231, 300);
   pointer(line, "pointermove", 216, 300);
@@ -512,7 +482,6 @@ test("ほかの指やペンの操作では、動かさず、やめもしない",
   pointer(line, "pointerdown", 211, 300);
   pointer(line, "pointermove", 220, 300);
   await settle();
-  // 別のポインタ（pointerId が違う）の動き・取り消し・離す操作。
   pointer(line, "pointermove", 400, 300, { pointerId: 2 });
   pointer(line, "pointercancel", 400, 300, { pointerId: 2 });
   pointer(line, "pointerup", 400, 300, { pointerId: 2 });
@@ -526,7 +495,6 @@ test("ほかの指やペンの操作では、動かさず、やめもしない",
 test("見出しは指の近くに出す。図の右や上の端では、はみ出さない側へ寄せる", async () => {
   const { hit, pointer, label, settle } = await mount();
   const line = hit('line[data-kind="grid_x"][data-name="X2"]');
-  // 層の左上は (100, 50)。指は層の中の (120, 250) px = 図の (2400, 5000) mm。
   pointer(line, "pointerdown", 211, 300);
   pointer(line, "pointermove", 220, 300);
   await settle();
@@ -534,12 +502,10 @@ test("見出しは指の近くに出す。図の右や上の端では、はみ�
   expect(Number(label()!.getAttribute("x"))).toBe(2400 + 14 * 20);
   expect(Number(label()!.getAttribute("y"))).toBe(5000 - 14 * 20);
   expect(label()!.getAttribute("font-size")).toBe(String(13 * 20));
-  // 右の端の近く: 指の左へ出す。
   pointer(line, "pointermove", 600, 300);
   await settle();
   expect(label()!.getAttribute("text-anchor")).toBe("end");
   expect(Number(label()!.getAttribute("x"))).toBe(10000 - 14 * 20);
-  // 上の端の近く: 指の下へ出す。
   pointer(line, "pointermove", 220, 60);
   await settle();
   expect(Number(label()!.getAttribute("y"))).toBe(200 + 14 * 20 + 13 * 20 * 1.25);

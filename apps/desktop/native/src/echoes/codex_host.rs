@@ -1,4 +1,3 @@
-//! 1 会話 = 1 app-server。JSONL の読み書きと未回答要求を actor 内で直列化する。
 use super::codex_permissions::CodexPermission;
 use super::{
     codex_interactions::{Interactions, Request, Response},
@@ -25,18 +24,12 @@ use tokio::{
     sync::{broadcast, mpsc, oneshot},
 };
 
-/// [`CodexAgentHost`] の起動設定。
 #[derive(Debug, Clone)]
 pub struct CodexHostConfig {
-    /// app-server の作業ディレクトリ（会話の workspace 紐付けに効く）。
     pub cwd: String,
-    /// session 記録キー（GFP では cwd を入れる — [`super::catalog::CatalogRecorder`] 契約）。
     pub project: String,
-    /// session 記録キー（lane label）。
     pub lane: String,
-    /// 再開する thread id（指名 resume）。catalog から解決した値。
     pub session_id: Option<String>,
-    /// record-from-init の記録 seam（thread id を catalog へ）。
     pub recorder: Arc<dyn SessionRecorder>,
 }
 
@@ -59,7 +52,6 @@ impl CodexEngine {
         if let Some(path) = &self.executable {
             return agent_chat_host::codex_process::command(path.as_os_str(), &self.overrides);
         }
-        // 生成は vendor（agent-chat）側なので、受け取ってから窓を出さないフラグを立てる。
         let mut cmd = agent_chat_host::codex_process::command(
             std::ffi::OsStr::new(&resolve_cli_path()),
             &self.overrides,
@@ -106,7 +98,6 @@ impl Shared {
         self.emit(EchoesEvent::CodexPermissionApplied { mode });
     }
 }
-/// A command-only handle. Cloning it never transfers process ownership.
 #[derive(Clone)]
 pub struct CodexController {
     commands: mpsc::Sender<Command>,
@@ -337,9 +328,8 @@ impl Wire {
     }
 }
 
+// resume は旧会話の許可ルートを復元し得るため、起動・再開・各 turn で runtimeWorkspaceRoots を上書きする。
 fn thread_params(config: &CodexHostConfig, mode: CodexPermission) -> Value {
-    // Resume can restore roots from an older conversation even when config
-    // overrides have removed them. Replace them on start, resume, and every turn.
     let mut p = json!({"cwd":config.cwd,"runtimeWorkspaceRoots":[config.cwd],
         "approvalPolicy":mode.approval(),"approvalsReviewer":mode.reviewer(),"sandbox":mode.sandbox()});
     if let Some(id) = &config.session_id {
@@ -359,8 +349,6 @@ fn case_policy(cwd: &str, mode: CodexPermission) -> Value {
     policy
 }
 fn queue_settings_params(thread: &str, cwd: &str, mode: CodexPermission) -> Value {
-    // Settings update has no runtimeWorkspaceRoots field. Start/resume and
-    // ordinary turns already pin those roots; replace the subsequent-turn policy.
     json!({"threadId":thread,"cwd":cwd,"approvalPolicy":mode.approval(),
         "approvalsReviewer":mode.reviewer(),"sandboxPolicy":case_policy(cwd, mode)})
 }
@@ -404,8 +392,6 @@ fn permission_settings_match(
         && result["approvalsReviewer"] == mode.reviewer()
 }
 
-/// Refuse a wider or unknown start/resume policy before asking the model to act.
-/// This checks the server's accepted settings, not MCP child-process confinement.
 fn validate_thread_policy(result: &Value, cwd: &str, mode: CodexPermission) -> anyhow::Result<()> {
     let roots_match = result["runtimeWorkspaceRoots"]
         .as_array()
@@ -433,7 +419,6 @@ fn selected_turn_params(
     params
 }
 
-/// Resolve the model shown by settings into an explicit next-turn choice, including resumed threads.
 pub fn selection_for_config(
     config: &CodexConfigView,
     saved: Option<CodexSelection>,
@@ -451,7 +436,6 @@ pub fn selection_for_config(
     Ok(selection)
 }
 
-/// Keep the catalogue visible when a saved model disappeared, so it can be repaired.
 pub fn settings_view(
     mut config: CodexConfigView,
     saved: Option<CodexSelection>,
@@ -463,7 +447,6 @@ pub fn settings_view(
     config
 }
 
-/// モデル一覧だけを読む。thread/start を送らず、案件の会話を増やさない。
 pub async fn read_config(cwd: &str) -> anyhow::Result<CodexConfigView> {
     read_config_with_engine(cwd, CodexEngine::default()).await
 }
@@ -515,7 +498,6 @@ async fn run(
     mut rx: mpsc::Receiver<Command>,
     shared: &Shared,
 ) -> anyhow::Result<()> {
-    // attach だけでは起動しない。最初の submit は受付を返し、失敗は event で通知する。
     let Some(Command::Submit(input, mode, selection, ack)) = rx.recv().await else {
         return Ok(());
     };
@@ -594,8 +576,6 @@ async fn drive(
     let mut queue_dirty = true;
     let mut queue_pending: Option<(u64, &'static str, Value, Reply, tokio::time::Instant)> = None;
     let mut permission_update: Option<QueuePermissionUpdate> = None;
-    // Settings updates affect subsequent turns. Keep approval handling for the
-    // active turn on its original mode, even while its next input is queued.
     let mut next_mode = mode;
     let mut refresh_reply: Option<Reply> = None;
     let mut ticker = tokio::time::interval(Duration::from_secs(1));
@@ -673,9 +653,9 @@ async fn drive(
                             Ok((method, params)) => {
                                 if matches!(method, "thread/queue/add" | "thread/queue/start") {
                                     let id = wire.request("thread/settings/update", queue_settings_params(&thread, &config.cwd, selected)).await?;
+                                    // 設定未変更時は更新通知が届かないため、既存設定と一致していれば最初から確認済みとする。
                                     permission_update = Some(QueuePermissionUpdate {
                                         id, action, mode:selected, reply:ack, accepted:false,
-                                        // Codex emits no notification for an unchanged update.
                                         confirmed:permission_settings_match(&confirmed_settings, &confirmed_settings["sandboxPolicy"], &config.cwd, selected),
                                         deadline:tokio::time::Instant::now()+Duration::from_secs(35),
                                     });
@@ -693,7 +673,6 @@ async fn drive(
                             Ok(value) => {
                                 let cancel = matches!(response, Response::Cancel);
                                 let explicit_interrupt = cancel && interactions.needs_interrupt(&id);
-                                // 書込失敗は成否不明なので再送せず host ごと失効させる。
                                 wire.write(&value).await?;
                                 interactions.finish(&id);
                                 shared.snapshot(interactions.snapshot());
@@ -719,7 +698,6 @@ async fn drive(
                     if let Some(id) = value.get("id") {
                         match interactions.receive(id.clone(), method, p, &thread, turn.as_deref()) {
                             Ok(request_id) => {
-                                // フルアクセスの turn は GFP 自身の積算 MCP を人に聞かない（カードを出さない）
                                 if let Some(value) = interactions.auto_accept(&request_id, mode) {
                                     wire.write(&value).await?;
                                     interactions.finish(&request_id);
@@ -761,7 +739,6 @@ async fn drive(
                         queue_dirty = true;
                         turn = started;
                     }
-                    // 別 turn の遅延イベントは現在の要求・busy を変更しない。
                     if let Some(t) = p["turnId"].as_str() && turn.as_deref() != Some(t) { continue; }
                     if method == "turn/completed" && p["turn"]["id"].as_str() != turn.as_deref() { continue; }
                     interactions.observe(method, p);
@@ -789,7 +766,6 @@ async fn drive(
                     pending_turn = None;
                     if let Some(error) = value.get("error") { anyhow::bail!("turn/start: {error}"); }
                     shared.applied(mode);
-                    // turn/started が応答より先に届く場合も同じ ID。
                     if busy {
                         turn = value["result"]["turn"]["id"].as_str().map(str::to_owned).or(turn);
                     }
@@ -834,7 +810,6 @@ async fn drive(
                     match parsed {
                         Err(error) => { queue_dirty = false; queue_failure(shared,error,&mut refresh_reply); }
                         Ok(next) if queue_dirty => {
-                            // A notification invalidates the entire paginated read, not just its last page.
                             read.items.clear(); read.cursors.clear(); read.ids.clear(); read.pages = 0;
                             queue_dirty = false;
                             read.id = wire.request("thread/queue/list", json!({"threadId":thread,"limit":100,"cursor":null})).await?;
@@ -864,7 +839,6 @@ async fn drive(
             let update = permission_update.take().unwrap();
             next_mode = update.mode;
             if !update.reply.is_closed() {
-                // The active turn or queue may have changed during confirmation.
                 let queue = shared.queue.lock().unwrap().clone();
                 match agent_chat_host::codex_input::operation(&queue, busy, &update.action) {
                     Err(error) => {
@@ -979,19 +953,15 @@ fn resolve_cli_path() -> String {
         .unwrap_or_else(|| "codex".to_string())
 }
 
-/// codex CLI が実機に存在するか（オンボーディング分岐の土台、claude_path::is_installed と同型）。
 pub fn is_installed() -> bool {
     locate().is_some()
 }
 
-/// PATH → well-known → Codex アプリ同梱の順に実体を探す（[`super::cli_locate`]、`which` は起こさない）。
 fn locate() -> Option<std::path::PathBuf> {
     use super::cli_locate;
     cli_locate::on_path("codex")
         .or_else(|| cli_locate::first_existing(well_known_candidates()))
         .or_else(|| {
-            // Windows の Codex デスクトップアプリは同梱 CLI を版ごとのディレクトリに置く。
-            // 単体の CLI が無くても、アプリが入っていればそれで会話できる（2026-10-20 実機）。
             if !cfg!(windows) {
                 return None;
             }
@@ -1003,14 +973,13 @@ fn locate() -> Option<std::path::PathBuf> {
         })
 }
 
-/// フォールバック探索する well-known パス群（homebrew / npm global / cargo）。
 fn well_known_candidates() -> Vec<std::path::PathBuf> {
     use std::path::PathBuf;
     let home = dirs::home_dir().unwrap_or_default();
     if cfg!(windows) {
         let mut v = Vec::new();
         if let Some(appdata) = dirs::config_dir() {
-            v.push(appdata.join("npm").join("codex.cmd")); // npm -g
+            v.push(appdata.join("npm").join("codex.cmd"));
         }
         v.push(home.join(".cargo").join("bin").join("codex.exe"));
         return v;
@@ -1027,7 +996,6 @@ fn well_known_candidates() -> Vec<std::path::PathBuf> {
 mod tests {
     use super::*;
 
-    /// 実機に入っている claude / codex を検出できる（`which` の無い Windows を含む、2026-10-20）。
     #[test]
     #[ignore = "requires installed Claude Code and Codex CLI"]
     fn real_machine_detects_installed_clis() {
@@ -1042,7 +1010,6 @@ mod tests {
         assert!(Path::new(&codex).is_file() && Path::new(&claude).is_file());
     }
 
-    /// 実CLIの設定readerを通す。LLM・認証・実案件は不要。
     #[test]
     fn permission_profiles_reach_each_turn_without_global_config() {
         use super::super::codex_permissions::CodexPermission as P;
@@ -1066,7 +1033,6 @@ mod tests {
         }
     }
 
-    /// No model/API: the local Responses fixture asks real Codex to run fixed writes.
     #[cfg(target_os = "macos")]
     #[test]
     #[ignore = "requires installed Codex CLI and python3; uses only disposable cases/config"]
@@ -1228,8 +1194,6 @@ mod tests {
         result.unwrap();
     }
 
-    /// 実 Codex + 一時案件で ListSessions を 2 回呼ばせ、応答を観測する（2026-09-29）。
-    /// 戻り値 = (カードが出た回数, ListSessions の実行完了数)。
     async fn real_codex_list_sessions_twice(
         mode: CodexPermission,
         first: Response,
@@ -1365,7 +1329,6 @@ mod tests {
         }
     }
 
-    /// A wider/missing server policy must stop before the first tool-capable turn.
     #[cfg(unix)]
     #[tokio::test]
     async fn unconfirmed_write_scope_never_starts_a_turn() {
@@ -1573,7 +1536,6 @@ end
                                 case_policy(cwd, selected)["type"].as_str().unwrap(),
                                 "{kind}"
                             );
-                            // The active mode must survive changes in both directions.
                             assert_eq!(
                                 host.effective_permission(),
                                 Some(if kind == "add" { previous } else { selected })
@@ -1701,7 +1663,6 @@ end
             assert!(host.is_alive());
             assert_eq!(host.queue().turn_id.as_deref(), Some("turn"));
             host.interrupt("thread", "turn").await.unwrap();
-            // Native acceptance is not a terminal event.
             assert_eq!(host.queue().turn_id.as_deref(), Some("turn"));
             host.control(
                 "thread",
@@ -1940,7 +1901,6 @@ end
         assert_eq!(p["sandboxPolicy"]["writableRoots"], json!(["/案件/GFP"]));
     }
 
-    // JSONL 実プロセス境界。モデル・認証・実案件に依存しない。
     #[cfg(unix)]
     #[tokio::test]
     async fn app_server_roundtrip_resume_questions_approval_and_interrupt() {
@@ -2040,8 +2000,6 @@ emit({'id'=>99,'method'=>'item/commandExecution/requestApproval','params'=>{'thr
                 };
                 host.submit_with_permission("hello", mode).await.unwrap();
                 if mode == CodexPermission::FullAccess {
-                    // フルアクセスの turn は積算 MCP の承認をカードにせず自動で accept する
-                    // （偽サーバーが accept を受け取ったことを検査する）
                     loop {
                         match rx.recv().await.unwrap() {
                             EchoesEvent::CodexRequests { requests } => {

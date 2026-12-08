@@ -11,7 +11,6 @@ export default function CreoSettings(props:{open:boolean;projectId:string|null;p
     const id=requestId();
     setState(s=>({...s,pending:id,error:undefined,connected:false}));
     if (!window.ipc) {setState(s=>({...s,pending:undefined,error:"GFPデスクトップアプリで利用できます。"}));return;}
-    // 認証には人の操作を含む。他の操作はnativeの複数HTTP要求に必要な時間を取る。
     timer=setTimeout(()=>setState(s=>s.pending===id ? {...s,pending:undefined,connected:false,atlases:[],error:"応答を確認できませんでした。再確認してください。"}:s),action.type==="connect" ? 390000 : 90000);
     window.ipc.postMessage(JSON.stringify({kind:"creo",request_id:id,project_id:projectId,action}));
   };

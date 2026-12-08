@@ -1,4 +1,3 @@
-//! 明示的な案件準備。通常読込に旧形式のfallbackを入れない。
 use anyhow::{Context, Result, ensure};
 use gfp_case_store::{
     boundary::{self, EntryKind},
@@ -204,7 +203,6 @@ pub fn prepare(root: &Path, name: &str, expected: &str, convert: bool) -> Result
         })
         .collect::<Result<Vec<_>>>()?;
     write_new(root, Path::new(PENDING), expected.as_bytes())?;
-    // この後の失敗・プロセス停止では印とバックアップを残す。推測によるrollbackをしない。
     for input in &candidates {
         if let Some(raw) = &input.legacy {
             let relative = input.path.strip_prefix("GFP")?.with_extension("json");
@@ -219,7 +217,6 @@ pub fn prepare(root: &Path, name: &str, expected: &str, convert: bool) -> Result
             );
         }
     }
-    // 個別の正本も読取停止の印で守る。project は最後に公開する。
     for input in &candidates {
         write_new(
             root,

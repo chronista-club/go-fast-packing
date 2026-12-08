@@ -1,7 +1,3 @@
-/**
- * 画面の入口と提供区分（spec/design 38）。共通4機能と専門6パッケージをここだけで定義する。
- * Scene/Pane の配置や、利用権限の判定を表すものではない（design 22・38）。画面IDは保存済み画面の復元に使う。
- */
 import type { ScreenKind } from "../apps/estimate/phases";
 
 export const TIERS = [
@@ -27,10 +23,8 @@ export const SCREENS = [
 export type ScreenEntry = typeof SCREENS[number];
 export type EntryScreen = ScreenEntry["screen"];
 
-/** 旧積算入口と5工程の画面は、積算パッケージの選択として示す。 */
 const ESTIMATE_SCREENS: readonly string[] = ["estimate-tool", "extract", "estimate", "refine", "deliver"];
 
-/** 現在画面だけから選択中の入口を導く。 */
 export function screenEntry(screen: ScreenKind): ScreenEntry | undefined {
   const entry = ESTIMATE_SCREENS.includes(screen) ? "estimate-v2" : screen;
   return SCREENS.find(e => e.screen === entry);

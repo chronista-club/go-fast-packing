@@ -1,10 +1,3 @@
-/**
- * PlanPane — CadTool の図面パネル（docs/design/16-cad-plan.md）。
- *
- * Agent（利用者の Claude / Codex）が `gfp-plan` で描いた `GFP/plan.gfp` の図 `GFP/plan-<階>.svg` を、
- * `gfp:plan` で届いたまま `<img>` で見せる（inline にしない）。図（階・3D・展開図）はタブ、fit / 実寸を切り替えられる。
- * 文書が無ければ「依頼文を入れる」導線を出す（無反応にしない）。
- */
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js";
 import { CUButton } from "@chronista-club/creo-ui/controls";
 import { clientToViewBox, DRAG_LABEL_FONT_PX, dragChange, dragLabel, dragLabelPlace, dragOffset, dragTarget, hasChange, isDrag, mmPerPixel, type DragTarget } from "../drag";
@@ -18,50 +11,29 @@ import PlanViewer from "./PlanViewer";
 type Props = {
   view: PlanView;
   onAskCompanion: (prompt: string) => void;
-  /** 図の持ち主（案件 ID）。変わったら、立体の視点・表示する階を前の案件から引き継がない */
   scope?: string;
-  /** 図が無いときの案内（省略時は 1F の平面図の頼み方）。CAD の STEP が差し替える（design 39） */
   emptyText?: string;
   askPrompt?: string;
-  /** 選んでいる要素（単位 3a / 3b）。図面文書と階が今の図と同じときだけ強調する。平面と立体で同じ選択を見せる */
   selection?: SelectedElement | null;
-  /** 図の上の要素を選んだ・外した（null）。渡したときだけ選べる（平面と立体の STEP）。平面は幾何がある図、立体は操作できる図だけ */
   onSelect?: (picked: SelectedElement | null) => void;
-  /**
-   * 図の上の要素をドラッグして離した（単位 3d）。`change` は離した所の値（数値の欄に入れるのと同じ形）。
-   * 渡したときだけ掴める。ここでは図面文書に書かない（書くのは、呼び出し側がプレビューを見せて、利用者が採用したとき）
-   */
   onDrag?: (target: SelectedElement, change: EditChange) => void;
-  /**
-   * 開口を置いている間（単位 3d）。壁を押すと、押した点（図の座標）を `onPlace` で渡す。壁のほかを押しても選ばない。
-   */
   placing?: boolean;
   onPlace?: (target: { document: string | null; floor: string; wall: string; point: [number, number] }) => void;
-  /**
-   * 壁の端の点を選んでいる間（単位 3d の三切れ目）。図のどこを押しても、押した点（図の座標）と、図の 1 px が何 mm かを `onPlacePoint` で渡す。
-   * 選ばない。どの点に吸着させるかは呼び出し側が決める。
-   */
   placingPoint?: boolean;
   onPlacePoint?: (target: { document: string | null; floor: string; point: [number, number]; mmPerPx: number }) => void;
 };
 
-/** ドラッグ中に仮に示す図形（掴んだ図形の写し。図の座標） */
 type Ghost = { line?: [[number, number], [number, number]]; bubble?: { center: [number, number]; radius: number }; point?: [number, number]; polygon?: [number, number][] };
-/** 押した図形。今の値と図の縮尺は、押したときに控える（途中で同じ図が届き直すと、図形は作り直される） */
 type Press = { target: DragTarget; element: SelectedElement; ghost: Ghost; viewBox: [number, number, number, number]; pointer: number; start: [number, number]; scale: number; cancelled: boolean };
 
 const ASK = "この案件の 1F 平面図を gfp-plan の plan_write で書き、plan_render で描いてください。通り芯は 910 mm モジュールで、部屋ごとの芯面積と床面積を報告してください。";
 
 export default function PlanPane(props: Props) {
   const sheets = createMemo(() => planSheets(props.view));
-  // 利用者が選んだタブ。選んだ案件（scope）の中でだけ効く（別の案件の同じ名前の図へ持ち越さない）。
   const [wanted, setWanted] = createSignal<{ scope: string | undefined; path: string } | null>(null);
   const [zoom, setZoom] = createSignal<"fit" | "actual">("fit");
-  // 平面図を大きく開く表示域（design 42）。native が GPU の表示域を使えると答えたときだけ、開くボタンを出す。
   askPlanGpu();
   const [viewerOpen, setViewerOpen] = createSignal(false);
-  // 見せる図は、利用者が選んだタブか、いま見えている図を保つ（`keepSheet`）。Agent が直す前に写しを取ると写しの方が新しくなるが、
-  // そこで図を移すと、立体の視点も表示する階も戻ってしまう（REQ-CADWS-015）。別の案件へは、見ていた図も前の配信の記録も持ち越さない。
   type Shown = { scope: string | undefined; sheet: PlanSheet | null; document: string | null; seen: Map<string, number> };
   const shown = createMemo<Shown>((previous: Shown = { scope: props.scope, sheet: null, document: null, seen: new Map() }) => {
     const choice = wanted();
@@ -71,18 +43,12 @@ export default function PlanPane(props: Props) {
     return { scope: props.scope, sheet, document: sheetDocument(props.view, sheet)?.path ?? null, seen: new Map(props.view.documents.map((d) => [d.path, d.mtime_ms])) };
   });
   const current = () => shown().sheet;
-  // 大きく開ける図の鍵。今の文書と合っている平面の図にだけ付いている。
-  // 値で比べる。図の値は届くたびに作り直されるので、同じ鍵なら表示域に伝え直さない。
   const viewerKey = createMemo(() => (planGpuEnabled() ? viewerSceneKey(current()) : undefined));
-  // 図の原点が、図面文書のどこに当たるか。図面文書が変わって図が左や上へ広がると動く。
-  // 同じ値が届き直しても、表示域はカメラを動かさない（動かない原点では、カメラをそのまま返す）。
   const viewerOrigin = () => drawingOrigin(current()?.geometry);
-  // 開けない図に切り替わったら、表示域を閉じる（別の図に移ったときに勝手に開き直さない）。
   createEffect(() => viewerKey() ?? "", key => { if (!key) setViewerOpen(false); });
   // 当たり判定の層の箱 = <img> の箱（.planpane-canvas 基準）。CSS で同じ大きさに揃えようとすると fit / 実寸・幅優先 / 高さ優先で
   // ずれるので、<img> を測って重ねる（実 WKWebView で 1280×900 の高さ優先のときにずれたため）。
   let imgEl: HTMLImageElement | undefined;
-  // 器は ref で持つ。<img> の ref が呼ばれる時点では器にまだ入っていない（parentElement は null）ので、そこからは取れない。
   let canvasEl: HTMLDivElement | undefined;
   const [box, setBox] = createSignal<{ left: number; top: number; width: number; height: number } | null>(null);
   const measure = () => {
@@ -94,11 +60,8 @@ export default function PlanPane(props: Props) {
   const watch = (el: HTMLImageElement) => {
     imgEl = el;
     observer?.disconnect();
-    // 器（.planpane-canvas）も見る: 図の大きさが変わらないままチャットの開閉で器の幅だけ変わると、
-    // <img> は動くが大きさは変わらず、<img> だけの監視では測り直されない（実 WKWebView で小さな図のときにずれた）。
-    // 測り直しは次のフレームで。ResizeObserver の中で層の箱を変えると、器（overflow:auto）がはみ出した層でスクロール領域を
-    // 変えて同じフレームで再び通知が立ち、「loop completed with undelivered notifications」のエラーになる（実 WKWebView で再現）。
     if (typeof ResizeObserver !== "undefined") {
+      // ResizeObserver 内で即座に層の箱を変えると overflow:auto 器の再通知ループになるため次フレームで測り直す。
       observer = new ResizeObserver(() => requestAnimationFrame(measure));
       observer.observe(el);
       if (canvasEl) observer.observe(canvasEl);
@@ -107,18 +70,14 @@ export default function PlanPane(props: Props) {
   };
   onCleanup(() => observer?.disconnect());
   createEffect(() => [current(), zoom()] as const, (_, prev) => { if (prev !== undefined) queueMicrotask(measure); });
-  // 単位 3d: 図の上でのドラッグ。押した図形を、決めた量より動かしたらドラッグ。動かす先を仮に示し、離した所の値を渡す。
-  // 動きと離す操作は窓で受ける（図形の外へ出ても、図形が作り直されても続く）。受けるのは、押している間だけ。
   let press: Press | null = null;
   const [dragging, setDragging] = createSignal<{ press: Press; change: EditChange; at: [number, number] } | null>(null);
-  // ドラッグを離した直後に届くクリックでは、選ばない・選択を外さない。次に押すまで。
   let swallowClick = false;
   let overlayEl: SVGSVGElement | undefined;
   let currentDragging: { press: Press; change: EditChange; at: [number, number] } | null = null;
   const move = (e: PointerEvent) => {
     const p = press;
     if (!p || p.cancelled || e.pointerId !== p.pointer) return;
-    // ボタンを離している（離す操作が届かなかった。文脈メニューが出たときなど）。値を渡さずにやめる。
     if ((e.buttons & 1) === 0) { release(); return; }
     const by: [number, number] = [e.clientX - p.start[0], e.clientY - p.start[1]];
     if (!currentDragging && !isDrag(by)) return;
@@ -144,10 +103,8 @@ export default function PlanPane(props: Props) {
     if (!p || e.pointerId !== p.pointer) return;
     release();
     if (d || p.cancelled) swallowClick = true;
-    // やめた後は `d` が無い。値が変わらなかったドラッグ（軸と違う向きに動かしただけ）でも、何も頼まない。
     if (d && hasChange(p.target, d.change)) props.onDrag?.(p.element, d.change);
   };
-  // ドラッグ中の Escape は、ドラッグをやめる。ほかの部品（表示域を閉じるなど）には渡さない。押しただけの間は手を出さない。
   const escape = (e: KeyboardEvent) => {
     if (e.key !== "Escape" || !press || !currentDragging) return;
     e.preventDefault();
@@ -158,14 +115,13 @@ export default function PlanPane(props: Props) {
   };
   const grab = (e: PointerEvent, g: FloorGeometry, element: SelectedElement, ghost: Ghost) => {
     if (!props.onDrag || e.button !== 0) return;
-    // 前の離す操作が届かなかった（窓の外で離したなど）なら、その続きにしない。
     release();
     const target = dragTarget(g, element.sel);
     const scale = mmPerPixel(g.view_box, box());
     if (!target || scale == null) return;
     press = { target, element, ghost, viewBox: g.view_box, pointer: e.pointerId, start: [e.clientX, e.clientY], scale, cancelled: false };
     // 図形の外へ出ても、この図形に動きが届くようにする。作り物の event では掴めないことがあるので、失敗しても続ける（窓で受ける）。
-    try { (e.currentTarget as Element).setPointerCapture?.(e.pointerId); } catch { /* 窓で受ける */ }
+    try { (e.currentTarget as Element).setPointerCapture?.(e.pointerId); } catch {   }
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
     window.addEventListener("pointercancel", cancel);
@@ -175,22 +131,15 @@ export default function PlanPane(props: Props) {
     window.addEventListener("contextmenu", release);
   };
   onCleanup(release);
-  // 受け口が無くなったら（別の STEP へ移った、応答を待ち始めた）、やめる。
   createEffect(() => Boolean(props.onDrag), ok => { if (!ok) release(); });
-  // 掴んだ要素の値が、届いた図で変わったら（Agent が動かした）、やめる。掴んだときの値から数え続けると、見えている位置とずれる。
   createEffect(() => current()?.geometry, g => {
     const p = press;
     if (!p) return;
     const now = g ? dragTarget(g, p.element.sel) : null;
-    // 図の枠が変わっても、控えた縮尺と仮の図形の位置がずれるので、やめる。
     if (JSON.stringify(now) !== JSON.stringify(p.target) || JSON.stringify(g?.view_box) !== JSON.stringify(p.viewBox)) release();
   });
-  // 見ている図が別の図に替わったら、ドラッグをやめる（前の図の値で、次の図を動かさない）。
-  // 図は届くたびに作り直されるので、パスの値で比べる（同じ図が届き直しただけでは、やめない）。
   createEffect(createMemo(() => current()?.path), (_, prev) => { if (prev !== undefined) release(); });
-  // 見出しは今見ている図の文書（名前順の先頭ではない — Agent が取った写しを指してしまう）
   const doc = () => sheetDocument(props.view, current());
-  // 文書から届いた今の形（画面で扱える形のときだけ）。扱えなければ保存済みの図の中の形を見せることになる。
   const liveOrbit = () => { const scene = doc()?.orbit; return scene ? parseOrbitScene(scene) : null; };
   const askRedraw3d = () => props.onAskCompanion(`図面文書 ${doc()?.path ?? "GFP/plan.gfp"} の3Dを、前回と同じ一番上の階・方角で plan_render view="axo" により描き直してください。`);
 
@@ -274,7 +223,6 @@ export default function PlanPane(props: Props) {
                     const sel = props.selection;
                     return !!sel && sel.document === here().document && sel.floor === s().floor && sel.sel.kind === kind && sel.sel.name === name;
                   };
-                  // 壁の端の点を選んでいる間: 押した点を渡す（何を押しても選ばない）。
                   const placePoint = (e: MouseEvent) => {
                     const scale = mmPerPixel(g().view_box, box());
                     if (scale != null && overlayEl) props.onPlacePoint?.({ ...here(), point: clientToViewBox(g().view_box, overlayEl.getBoundingClientRect(), scale, [e.clientX, e.clientY]), mmPerPx: scale });
@@ -283,7 +231,6 @@ export default function PlanPane(props: Props) {
                     e.stopPropagation();
                     if (swallowClick) return;
                     if (props.placingPoint) { placePoint(e); return; }
-                    // 開口を置いている間（単位 3d）: 壁だけを受ける。押した点を図の座標にして渡す。
                     if (props.placing) {
                       const scale = mmPerPixel(g().view_box, box());
                       if (kind === "wall" && scale != null && overlayEl) props.onPlace?.({ ...here(), wall: name, point: clientToViewBox(g().view_box, overlayEl.getBoundingClientRect(), scale, [e.clientX, e.clientY]) });

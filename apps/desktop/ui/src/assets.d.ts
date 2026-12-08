@@ -1,4 +1,3 @@
-/** esbuild の text loader で取り込む Phosphor SVG。 */
 declare module "*.svg" {
   const svg: string;
   export default svg;

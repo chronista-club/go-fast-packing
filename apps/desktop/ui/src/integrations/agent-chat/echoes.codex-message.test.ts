@@ -1,8 +1,3 @@
-/**
- * memory: 設計記録
- * codex_message — Codex の発話は item 単位（design 11）。delta は同じ item へ追記し、
- * completed の全文で置き換える。replay は delta と全文の両方を読み、停止時は delta が本文になる。
- */
 import { describe, expect, test } from "bun:test";
 import { emptyChatState, foldInto, type EchoesEvent } from "./echoes";
 
@@ -30,7 +25,6 @@ describe("codex_message（item 単位の発話）", () => {
     foldInto(s, msg("t/a", "確認します", false));
     foldInto(s, { kind: "tool_call", id: "c", name: "mcp__gfp-estimate__GetSession", input: { session_id: "s" } });
     foldInto(s, msg("t/b", "明細は", true));
-    // 先の item の全文が後から届いても、後ろの本文に混ざらない
     foldInto(s, msg("t/a", "確認します。", false));
     const turn = s.turns[0];
     if (turn.role !== "assistant") throw new Error("assistant turn expected");

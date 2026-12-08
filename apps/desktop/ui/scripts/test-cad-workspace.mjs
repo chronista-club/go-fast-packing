@@ -1,11 +1,3 @@
-/** design 39: CAD の作業場を実 App + WKWebView で検証する。境界だけ疑似 IPC、実案件・会話エンジンは使わない。
- *  使い方: node apps/desktop/ui/scripts/test-cad-workspace.mjs [PNG保存先] [幅] [高さ]
- *  環境変数 GFP_CAD_FIXTURE_DIR に `gfp-plan` が描いた `GFP/plan-*.svg` を持つ案件のコピーを指すと、本物の図（階・3D・展開図）で
- *  図面パネルと 3D の大きさも確かめる。無ければ小さな架空の SVG を使う。
- *  GFP_CAD_HTML_OUT=<path> を付けると、検査のページを書き出すだけで終える（WKWebView を起こさない）。
- *  GFP_CAD_SNAPSHOT=axo を付けると、立体で壁を選んだ状態を撮って終える（架空の図のときだけ。残りの検査は走らない）。
- *  GFP_CAD_SNAPSHOT=preview は、平面で値を入れてプレビューしている状態を撮って終える。
- *  GFP_CAD_SNAPSHOT=drag は、平面で通り芯をドラッグしている途中（仮の線と見出しが出ている状態）を撮って終える。 */
 import { build } from 'esbuild';
 import { solidPlugin } from './solid-plugin.mjs';
 import { mkdtempSync, readdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
@@ -19,7 +11,6 @@ const snapshot = process.argv[2] ?? '';
 const width = Number(process.argv[3] ?? 1280);
 const height = Number(process.argv[4] ?? 900);
 const fixtureDir = process.env.GFP_CAD_FIXTURE_DIR ?? '';
-// 本物の図があればそれを使う（階名はファイル名 `plan-<階>.svg` から）。無ければ null = 架空の SVG。
 const realSheets = fixtureDir ? readdirSync(join(fixtureDir, 'GFP')).filter(f => /^plan-.+\.svg$/.test(f)).sort()
   .map(f => ({floor: f.slice('plan-'.length, -'.svg'.length), path: 'GFP/' + f, svg: readFileSync(join(fixtureDir, 'GFP', f), 'utf8')})) : null;
 if (realSheets && !realSheets.length) throw new Error('GFP_CAD_FIXTURE_DIR に plan-*.svg がありません');
@@ -492,8 +483,6 @@ try {
   const css=['node_modules/@chronista-club/creo-ui/dist/tokens.css','node_modules/@chronista-club/creo-ui/dist/components.css','src/index.css'].map(p=>readFileSync(resolve('apps/desktop/ui',p),'utf8')).join('\n');
   const html=join(directory,'test.html');
   writeFileSync(html,`<!doctype html><html lang="ja"><meta charset="utf-8"><style>${css}</style><div id="root"></div><script>${bundle.outputFiles[0].text}</script></html>`);
-  // GFP_CAD_HTML_OUT を指すと、検査のページだけを書き出して終える（別のブラウザや開発者ツールで開いて調べる用。
-  // 結果は window.webkit.messageHandlers.result.postMessage で届くので、開く側で受け口を用意する）。
   if(process.env.GFP_CAD_HTML_OUT){writeFileSync(process.env.GFP_CAD_HTML_OUT,readFileSync(html));console.log('wrote '+process.env.GFP_CAD_HTML_OUT);process.exit(0);}
   const swift=join(directory,'test.swift');
   writeFileSync(swift,`

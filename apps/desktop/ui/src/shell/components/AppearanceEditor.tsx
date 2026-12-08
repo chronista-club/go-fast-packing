@@ -8,7 +8,6 @@ import { postAppearanceWindow, type AppearanceAction, type AppearanceView, type 
 type Entry = { saved: Values; draft: Values; loaded: boolean; pending: {id: string; kind: "get" | "save"; values?: Values} | null; error: string | null };
 const empty = (): Entry => ({saved:{},draft:{},loaded:false,pending:null,error:null});
 
-/** 本体が外観の正本を持ち、操作窓へsnapshotを送る。App/Chatはremountしない。 */
 export default function AppearanceEditor(props: {theme: string; themeSaving: boolean; themeError: string | null; onTheme: (id: string) => void; ready?: boolean; onPresetTheme: (id:string) => void; open: boolean; onOpen: () => void; onClose: () => void}) {
   const [preset,setPreset] = createSignal("fuji");
   const [presets,setPresets] = createSignal<Record<string,string>>({});

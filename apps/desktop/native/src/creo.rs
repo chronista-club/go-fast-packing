@@ -1,4 +1,3 @@
-//! Creo連携。認証情報はnativeに閉じ、案件のAtlasだけをKDLへ保存する。
 use anyhow::{Result, anyhow, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -103,12 +102,11 @@ fn callback_code(target: &str, state: &str) -> Result<String> {
     );
     unique("code")
 }
-/// SSEは完了したeventだけを読み、通知と他の要求への応答を除く。
 fn rpc_message(body: &str, sse: bool, id: &Value) -> Result<Option<Value>> {
     let messages = if sse {
         let normalized = body.replace("\r\n", "\n");
         let mut events: Vec<_> = normalized.split("\n\n").collect();
-        events.pop(); // 未完の末尾
+        events.pop();
         events
             .into_iter()
             .filter_map(|event| {

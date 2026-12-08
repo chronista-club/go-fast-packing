@@ -25,6 +25,5 @@ export function acceptDisclaimer(storage: StorageLike | null = defaultStorage())
   try {
     storage?.setItem(DISCLAIMER_STORAGE_KEY, "1");
   } catch {
-    // ストレージ書き込み不可環境ではメモリ上の確認状態のみ更新する
   }
 }

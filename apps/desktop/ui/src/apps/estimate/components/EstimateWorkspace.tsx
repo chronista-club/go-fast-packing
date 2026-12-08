@@ -1,4 +1,3 @@
-/** 6STEPの閲覧。正本の更新操作は持たず、選択した案だけを読む。 */
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { CUButton } from "@chronista-club/creo-ui/controls";
@@ -89,9 +88,7 @@ export default function EstimateWorkspace(props: Props) {
     if ((event as CustomEvent<{project_id:string}>).detail.project_id === props.projectId) request();
   };
   window.addEventListener("gfp:estimate-workspace",receive);
-  // 旧画面の最新案は表示に使わず、同じ案IDを読み直すきっかけにだけする。
   window.addEventListener("gfp:estimate",changed);
-  // shellの別属性（STEPやチャット開閉）の変化で同じ対象を読み直さない。
   const projectId = createMemo(() => props.projectId);
   const sessionId = createMemo(() => props.sessionId);
   createEffect(() => [projectId(),sessionId()] as const, () => { setRevision(null); setComparison(null); props.onHistory(null); request(null, null); });

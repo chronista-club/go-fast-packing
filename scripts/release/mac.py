@@ -38,7 +38,6 @@ def check_destination(destination):
     if destination.suffix != '.app' or destination.is_symlink():
         raise ValueError(f'配置先は symlink ではない .app パスを指定してください: {destination}')
     if destination.exists():
-        # 旧 bundle-mac の単一バイナリ版も、削除せず退避して置き換えられる。
         info = plistlib.loads((destination / 'Contents/Info.plist').read_bytes())
         if info.get('CFBundleIdentifier') not in ('works.gfp.app', 'works.gfp.desktop'):
             raise ValueError(f'配置先は GFP のアプリではありません: {destination}')
@@ -84,7 +83,6 @@ def bundle(destination, debug=False, notary_profile=None, poppler=None, no_poppl
     prefix = poppler_prefix(poppler, no_poppler)
     run('mise', 'run', 'build-ui')
     profile_args = [] if debug else ['--release']
-    # 4 本: デスクトップ、積算 MCP、図面 MCP（cad-plan の bin）、法令 MCP（gfp-law）
     for package in (('gfp-app',), ('gfp-estimate',), ('cad-plan', '--bin', 'gfp-plan'), ('gfp-law',)):
         run('cargo', 'build', '--locked', *profile_args, '-p', *package)
     metadata = json.loads(subprocess.check_output(
@@ -93,7 +91,6 @@ def bundle(destination, debug=False, notary_profile=None, poppler=None, no_poppl
     version = tomllib.loads((ROOT / 'Cargo.toml').read_text(encoding='utf-8'))['workspace']['package']['version']
     destination.parent.mkdir(parents=True, exist_ok=True)
     if notary_profile:
-        # 配布経路の DMG・公証・manifest 契約をそのまま使う。失敗時の成果物も診断用に残す。
         output = destination.parent / f'desktop-{datetime.now():%Y%m%d-%H%M%S}-{uuid.uuid4().hex[:8]}'
         poppler_args = ['--no-poppler'] if prefix is None else ['--poppler-prefix', prefix]
         run(sys.executable, ROOT / 'scripts/release/desktop.py', '--binaries', binaries,

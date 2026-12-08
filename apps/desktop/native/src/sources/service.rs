@@ -1,4 +1,3 @@
-//! 資料台帳の更新境界。スキャンは外で行い、読取→変更→保存の短い区間だけ直列化する。
 use super::{Snapshot, SnapshotPatch, SourcesLedger};
 use std::{
     collections::HashSet,
@@ -60,7 +59,6 @@ pub(crate) fn patch(root: &Path, id: &str, patch: &SnapshotPatch) -> anyhow::Res
 
 #[cfg(test)]
 mod tests {
-    // 設計記録: 資料の実作業の寿命と保存失敗を隠さない。
     use super::*;
     #[test]
     fn duplicate_scan_keeps_the_original_guard_registered() {
@@ -78,7 +76,6 @@ mod tests {
         SourcesLedger::default().save(tmp.path()).unwrap();
         let path = crate::echoes::workspace::case_sources_kdl(tmp.path());
         let outcome = update(tmp.path(), |_| {
-            // 読取後に保存先が使えなくなるI/O障害。元データは検証用に別名で保持する。
             std::fs::rename(&path, path.with_extension("backup"))?;
             std::fs::create_dir(&path)?;
             Ok(true)

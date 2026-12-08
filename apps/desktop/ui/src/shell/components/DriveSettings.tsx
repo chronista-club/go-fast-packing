@@ -10,7 +10,6 @@ export default function DriveSettings(props: {open: boolean; onChanged: () => vo
     active=requestId(); action=next;
     setState(s=>({...s,pending:true,error:undefined}));
     if (!window.ipc) {setState(s=>({...s,pending:false,error:"GFP デスクトップアプリで利用できます。"}));return;}
-    // フォルダ選択は人の操作を待つ。get/revealだけ応答時間を監視する。
     if (next!=="pick") timer=setTimeout(()=>{active=undefined;setState(s=>({...s,pending:false,error:"応答を確認できませんでした。再確認してください。"}));},15000);
     window.ipc.postMessage(JSON.stringify({kind:"drivesettings",action:next,request_id:active}));
   };

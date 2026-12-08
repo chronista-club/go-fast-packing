@@ -19,14 +19,12 @@ from pathlib import Path
 import zstandard
 
 HERE = Path(__file__).resolve().parent
-BUILD_DATE = '2026-09-04'  # oschwartz10612/poppler-windows v26.07.0-0 の公開日
-# conda パッケージに入っていないが、ライセンスが本文の同梱を求めるもの（上流の同じ版から取る）
+BUILD_DATE = '2026-09-04'
 EXTRA = {
     'libjpeg-turbo': {'README.ijg': 'https://raw.githubusercontent.com/libjpeg-turbo/libjpeg-turbo/{version}/README.ijg'},
-    # conda-forge の lcms2 2.19 は about.json が LICENSE を指すのにパッケージへ同梱していない
     'lcms2': {'LICENSE': 'https://raw.githubusercontent.com/mm2/Little-CMS/lcms{version}/LICENSE'},
 }
-SKIP_SUFFIXES = ('.docx',)  # vc14_runtime は同じ条文の TXT / RTF / DOCX を持つ。DOCX は配らない
+SKIP_SUFFIXES = ('.docx',)
 
 
 def load_desktop():

@@ -1,4 +1,3 @@
-/** 図面パネルの純関数（docs/design/16-cad-plan.md）。 */
 import { describe, expect, test } from "bun:test";
 import { formatUpdated, keepSheet, pickSheet, planSheets, sheetAlt, sheetDocument, sheetLabel, svgDataUrl, tabLabel, type PlanSheet, type PlanView } from "./plan";
 import { emptyProjectView, forgetProject, receivePlan } from "../../workspace/project-view";
@@ -24,7 +23,6 @@ describe("plan sheets", () => {
     expect(pickSheet({ documents: [] }, "GFP/plan-1F.svg")).toBeNull();
   });
   test("最初に見せるのは一番新しく更新した文書の図（名前順で先に来る写しではない）", () => {
-    // 青葉邸（実機確認 2026-10-26）: Agent がパラペットを足す前に取った写し plan-before-parapet.gfp が名前順で先頭
     const backup = { path: "GFP/plan-before-parapet.gfp", mtime_ms: 1, sheets: [sheet("1F", "GFP/plan-before-parapet-1F.svg")] };
     const current = { path: "GFP/plan.gfp", mtime_ms: 2, sheets: [sheet("1F"), sheet("2F")] };
     expect(pickSheet({ documents: [backup, current] }, null)?.path).toBe("GFP/plan-1F.svg");
@@ -109,18 +107,14 @@ describe("project view", () => {
     const v = (version: string): PlanView => ({ documents: [{ path: "GFP/plan.gfp", mtime_ms: 1, version, sheets: [] }] });
     let state = emptyProjectView();
     state = receivePlan(state, { project_id: "p1", view: v("v2"), seq: 7 });
-    // 番号 5 で集め始めた配信（v1 を読んだ）が、番号 7 の後に届いた。
     state = receivePlan(state, { project_id: "p1", view: v("v1"), seq: 5 });
     expect(state.plans.get("p1")?.documents[0].version).toBe("v2");
-    // 新しい番号は受け取る。案件ごとに数える。
     state = receivePlan(state, { project_id: "p1", view: v("v3"), seq: 8 });
     expect(state.plans.get("p1")?.documents[0].version).toBe("v3");
     state = receivePlan(state, { project_id: "p2", view: v("w1"), seq: 1 });
     expect(state.plans.get("p2")?.documents[0].version).toBe("w1");
-    // 番号の無い配信（番号を付ける前の native）は、今までどおり受け取る。
     state = receivePlan(state, { project_id: "p1", view: v("v0") });
     expect(state.plans.get("p1")?.documents[0].version).toBe("v0");
-    // 案件を消したら、番号も忘れる（次に付け直した案件の小さい番号を捨てない）。
     state = forgetProject(state, "p1");
     state = receivePlan(state, { project_id: "p1", view: v("x1"), seq: 1 });
     expect(state.plans.get("p1")?.documents[0].version).toBe("x1");
@@ -146,37 +140,27 @@ describe("図面 MCP 行", () => {
   });
 });
 
-// design 39 単位 3b: 見せる図を保つ。Agent が直す前に取った写し（届いた時点で一番新しい）へ移らない。
 test("見せる図: 選んだ図 > いま見えている図 > 一番新しい文書。前からある文書が更新されて一番新しくなったら移る", () => {
   const sheet = (path: string) => ({ floor: "1F", path, mtime_ms: 1, svg: "<svg/>" });
   const mine = { path: "GFP/plan.gfp", mtime_ms: 5, sheets: [sheet("GFP/plan-1F.svg")] };
   const copy = { path: "GFP/plan-before-x.gfp", mtime_ms: 9, sheets: [sheet("GFP/plan-before-x-1F.svg")] };
   const both: PlanView = { documents: [copy, mine] };
   const seen = (...docs: { path: string; mtime_ms: number }[]) => new Map(docs.map(d => [d.path, d.mtime_ms]));
-  // 見ていた図の文書は、図のパスから引く（この検査の図はどちらかの文書のもの）。
   const owner = (kept: string | null) => (kept == null ? null : kept.includes("before-x") ? copy.path : mine.path);
   const path = (view: PlanView, chosen: string | null, kept: string | null, before = seen()) => keepSheet(view, chosen, { sheet: kept, document: owner(kept) }, before)?.path ?? null;
-  // 何も見ていなければ一番新しい文書の最初の図。
   expect(path(both, null, null)).toBe("GFP/plan-before-x-1F.svg");
-  // 見えている図を保つ: 写しが新しく届いた（前の一覧に無い）だけでは移らない。
   expect(path(both, null, "GFP/plan-1F.svg", seen(mine))).toBe("GFP/plan-1F.svg");
-  // 同じ内容の再配信（写しの時刻は変わらない）でも移らない。
   expect(path(both, null, "GFP/plan-1F.svg", seen(mine, copy))).toBe("GFP/plan-1F.svg");
-  // 利用者が選んだ図は、一覧にあれば勝つ。一覧に無い（別の STEP で選んだ）なら、いま見えている図を保つ。
   expect(path(both, "GFP/plan-before-x-1F.svg", "GFP/plan-1F.svg", seen(mine, copy))).toBe("GFP/plan-before-x-1F.svg");
   expect(path(both, "GFP/plan-2F.svg", "GFP/plan-1F.svg", seen(mine))).toBe("GFP/plan-1F.svg");
-  // 見えていた図が無くなれば、一番新しい文書へ。
   expect(path({ documents: [mine] }, null, "GFP/plan-before-x-1F.svg", seen(mine, copy))).toBe("GFP/plan-1F.svg");
-  // 写しを見ているうちに、前からある文書が更新されて一番新しくなったら移る（選んでいないとき）。選んだ図なら留まる。
   const edited: PlanView = { documents: [copy, { ...mine, mtime_ms: 12 }] };
   expect(path(edited, null, "GFP/plan-before-x-1F.svg", seen(mine, copy))).toBe("GFP/plan-1F.svg");
   expect(path(edited, "GFP/plan-before-x-1F.svg", "GFP/plan-before-x-1F.svg", seen(mine, copy))).toBe("GFP/plan-before-x-1F.svg");
   expect(path({ documents: [] }, null, "GFP/plan-1F.svg")).toBeNull();
-  // STEP を移ると、見ていた図は今の一覧に無い。一番新しい文書（写し）へ落とさず、見ていた文書の図を見せる。
   const solid = (doc: typeof mine, name: string) => ({ ...doc, sheets: [{ ...sheet(name), floor: "3D" }] });
   const axo: PlanView = { documents: [solid(copy, "GFP/plan-before-x-3D.svg"), solid(mine, "GFP/plan-3D.svg")] };
   expect(path(axo, "GFP/plan-1F.svg", "GFP/plan-1F.svg", seen(mine, copy))).toBe("GFP/plan-3D.svg");
   expect(path(axo, null, "GFP/plan-before-x-1F.svg", seen(mine, copy))).toBe("GFP/plan-before-x-3D.svg");
-  // 見ていた文書に今の STEP の図が無ければ、一番新しい文書へ。
   expect(path({ documents: [solid(copy, "GFP/plan-before-x-3D.svg"), { ...mine, sheets: [] }] }, null, "GFP/plan-1F.svg", seen(mine, copy))).toBe("GFP/plan-before-x-3D.svg");
 });

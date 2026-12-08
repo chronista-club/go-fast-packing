@@ -1,20 +1,9 @@
-/**
- * 工程（S2、docs/PANE-MECHANISM.md §6）— 純関数。
- *
- * native は案件フォルダの 3 ファイル（sources.json / estimate/sessions.json / estimate/deliveries.jsonl）
- * から**事実**（`PhaseFacts`）を集めて `gfp:phases` で配るだけ。現在地・完了・未着手の判定と、
- * 工程ビューの文はここで決める（UI 語彙に近く、bun で安く回帰できる）。
- *
- * 工程は 5 段（資料 → 抽出 → 積算 → 精緻化 → 納品）。承認（検印）は v1 では出さない（別 spec）。
- * 各工程に Screen がある: 資料は SourcesScreen、他は工程ビュー（PhaseScreen）。
- */
 import type { CompanionSide } from "../../shell/components/AppShell";
 import { isEstimateStep, type EstimateStep } from "./workspace";
 import { SCREENS, type EntryScreen } from "../../shell/packages";
 import { isCadStep, type CadStep } from "../cad/workspace";
 
 export type PhaseKind = "sources" | "extract" | "estimate" | "refine" | "deliver";
-/** 共通・専門パッケージの入口（shell/packages.ts）、旧積算入口と既存の積算工程。 */
 export type ScreenKind = PhaseKind | "estimate-tool" | EntryScreen;
 export type PhaseState = "todo" | "doing" | "done";
 
@@ -32,9 +21,6 @@ export function isScreenKind(v: unknown): v is ScreenKind {
   return typeof v === "string" && SCREEN_KINDS.has(v);
 }
 
-// ---------------------------------------------------------------------------
-// 事実（Rust `phases::PhaseFacts` の serde 表現）
-// ---------------------------------------------------------------------------
 
 export interface SourcesFacts {
   snapshots: number;
@@ -50,7 +36,6 @@ export interface SessionFacts {
   project_name: string;
   revision: number;
   item_count: number;
-  /** confirmed でない明細の数（CSV 末尾の要確定リストと同じ規則）。 */
   pending_confirmations: number;
   document_count: number;
   snapshot_id: string | null;
@@ -68,50 +53,34 @@ export interface DeliveryFacts {
 
 export interface PhaseFacts {
   sources: SourcesFacts | null;
-  /** 更新の新しい順（先頭 = 現在のセッション）。 */
   sessions: SessionFacts[];
-  /** 新しい順。 */
   deliveries: DeliveryFacts[];
-  /** 資料/積算/納品台帳を読めなかった理由（版が新しい等）。 */
   store_error?: string;
 }
 
-/** `gfp:phases` の detail。 */
 export interface PhasesEvent {
   project_id: string;
   facts: PhaseFacts;
-  /** 集め始めた順の番号（native、増えるだけ）。古い配信を捨てるのに使う */
   seq?: number;
 }
 
 export const EMPTY_FACTS: PhaseFacts = { sources: null, sessions: [], deliveries: [] };
 
-// ---------------------------------------------------------------------------
-// 画面 state（Rust `PaneState`、docs/PANE-MECHANISM.md §3）
-// ---------------------------------------------------------------------------
 
 export interface PaneState {
-  /** null = 未 pin（工程の現在地に追従中）。人が Screen を選ぶと入る。 */
   last_screen: ScreenKind | null;
   companion_open: boolean;
   companion_side: CompanionSide;
   estimate_step?: EstimateStep;
   estimate_session_id?: string | null;
-  /** CAD で閲覧中の STEP（design 39）。図面文書の確定・完了状態ではない。 */
   cad_step?: CadStep;
 }
 
-/** `gfp:pane-state` の detail（native の記録そのまま。未記録なら null）。 */
 export interface PaneStateEvent {
   project_id: string;
   pane: { last_screen?: string; companion_open?: boolean; companion_side?: string; estimate_step?: string; estimate_session_id?: string | null; cad_step?: string } | null;
 }
 
-/**
- * 復元値の検証（純関数）。未記録（null / undefined）は null。記録があれば、`last_screen` は既知の Screen
- * だけ受け、未知（S1 の "chat" 等）は null = 「工程の現在地」に倒す — **チャットの開閉 / 左右は捨てない**。
- * companion_side の不正は right。native は中身を解釈しないので、ここが唯一の砦。
- */
 export function normalizePaneState(raw: PaneStateEvent["pane"] | undefined): PaneState | null {
   if (!raw) return null;
   return {
@@ -124,11 +93,7 @@ export function normalizePaneState(raw: PaneStateEvent["pane"] | undefined): Pan
   };
 }
 
-// ---------------------------------------------------------------------------
-// 器の state（App.tsx の配線を純関数に）
-// ---------------------------------------------------------------------------
 
-/** AppShell の器の state（GUI 側）。`pinned` = 復元 / ユーザー操作で Screen が決まった（false = 現在地に追従）。 */
 export interface ShellState {
   screen: ScreenKind;
   pinned: boolean;
@@ -139,7 +104,6 @@ export interface ShellState {
   cadStep?: CadStep;
 }
 
-/** 起動直後は案件ホーム。積算の事実が届いても自動で工程画面へ移動しない。 */
 export const DEFAULT_SHELL: ShellState = {
   screen: "project",
   pinned: true,
@@ -147,11 +111,6 @@ export const DEFAULT_SHELL: ShellState = {
   companionSide: "right",
 };
 
-/**
- * `gfp:pane-state`（attach 時の復元）を器に当てる（純関数）。active でない project の分は無視。
- * 未記録なら案件ホーム（チャットは開く。左右は前の project の好みを引き継ぐ）。
- * 記録があれば `last_screen` が null（追従中に記録された）なら追従、あれば pin。
- */
 export function applyPaneState(
   prev: ShellState,
   ev: PaneStateEvent,
@@ -172,14 +131,12 @@ export function applyPaneState(
   };
 }
 
-/** `gfp:phases`（事実の更新）を器に当てる（純関数）。追従中（!pinned）の active project だけ Screen が動く。 */
 export function applyPhases(prev: ShellState, ev: PhasesEvent, activeId: string | null): ShellState {
   if (ev.project_id !== activeId || prev.pinned) return prev;
   const next = defaultScreen(ev.facts);
   return next === prev.screen ? prev : { ...prev, screen: next };
 }
 
-/** native へ送る画面 state（`screen_changed` の payload）。追従中は `screen: null`（記録しても pin にならない）。 */
 export function paneStateOf(shell: ShellState): {
   screen: ScreenKind | null;
   companion_open: boolean;
@@ -198,34 +155,15 @@ export function paneStateOf(shell: ShellState): {
   };
 }
 
-// ---------------------------------------------------------------------------
-// 判定
-// ---------------------------------------------------------------------------
 
-/** 現在のセッション（更新の新しい順の先頭）。 */
 const primary = (f: PhaseFacts): SessionFacts | null => f.sessions[0] ?? null;
 
-/** 現在のセッションの最新の納品（他セッションの納品は数えない）。 */
 function latestDelivery(f: PhaseFacts): DeliveryFacts | null {
   const s = primary(f);
   if (!s) return null;
   return f.deliveries.find((d) => d.session_id === s.id) ?? null;
 }
 
-/**
- * 工程の状態（純関数）。
- *
- * | 工程 | done | doing | todo |
- * |---|---|---|---|
- * | 資料 | 図面の目次がある | ファイルはあるが読めていない（未DL / 目次失敗） | 台帳なし / 空 |
- * | 抽出 | 資料を束ねたセッションがある | セッションはあるが資料 0 | セッションなし |
- * | 積算 | 明細がある | セッションはあるが明細 0 | セッションなし |
- * | 精緻化 | 全行 confirmed | 確定した行がある（手が入っている）が要確定が残る | 明細なし / 全行が要確定（初期積算のまま） |
- * | 納品 | 最新の revision で納品済み（版不明の旧記録も済み扱い） | 納品の後にセッションが進んだ（再納品が要るかも） | 納品なし |
- *
- * 「手が入った」を revision で見ない: AddItem / AddDocument でも revision は進む（gfp-estimate `mutate`）ので
- * 初期積算でも > 1 になる（レビュー指摘）。確定行の有無なら明細側の事実だけで決まる。
- */
 export function phaseStates(f: PhaseFacts): Record<PhaseKind, PhaseState> {
   const src = f.sources;
   const sources: PhaseState = !src ? "todo" : src.sheets > 0 ? "done" : src.files > 0 ? "doing" : "todo";
@@ -246,12 +184,10 @@ export function phaseStates(f: PhaseFacts): Record<PhaseKind, PhaseState> {
   return { sources, extract, estimate, refine, deliver };
 }
 
-/** 現在地 = 左から最初の未完了。全部完了なら納品。 */
 export function currentPhase(states: Record<PhaseKind, PhaseState>): PhaseKind {
   return PHASES.find((p) => states[p.kind] !== "done")?.kind ?? "deliver";
 }
 
-/** state が無い project の Screen = 工程の現在地（データ未紐付けは資料）。 */
 export function defaultScreen(f: PhaseFacts): ScreenKind {
   if (!f.sources && f.sessions.length === 0) return "sources";
   return currentPhase(phaseStates(f));

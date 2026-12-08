@@ -23,7 +23,6 @@ export default function AiSettings(props: {
   onClose: () => void;
   onSave: (engine: EngineId) => void;
   onReload: () => void;
-  /** 表示中のテーマ。選ぶとその場で反映する（Agent の選択の保存とは別）。 */
   theme: string;
   onTheme: (theme: string) => void;
   onAppearance: () => void;

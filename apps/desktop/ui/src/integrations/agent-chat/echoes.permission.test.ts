@@ -1,10 +1,3 @@
-/**
- * 承認（C3）の純関数テスト — `bun test` で走る。
- *
- * 承認は「答えないと会話が止まる」経路であり、かつ input の見せ方が安全に直結する
- * （要約で危険な部分が隠れると許可の意味が消える）。ここは推測ではなく実測 wire を
- * fixture に固定して守る。
- */
 import { describe, expect, test } from "bun:test";
 import {
   denyMessage,
@@ -18,7 +11,6 @@ import {
   type PermissionRequest,
 } from "./echoes";
 
-/** 2026-08-28 の spike で claude 2.1.250 が実際に吐いた can_use_tool（加工なし）。 */
 const MEASURED: PermissionRequest = {
   request_id: "f6f322cc-1723-4214-aedc-874202b6034f",
   tool_name: "Bash",
@@ -40,7 +32,6 @@ describe("permissionInputBody", () => {
   test("Bash の command は全文そのまま（省略しない）", () => {
     const long = "rm -rf /Users/dev/Library/Application Support/works.gfp.app/projects/very-long-path";
     const req = { ...MEASURED, input: { command: long } };
-    // 省略・要約は一切しない。危険な部分が隠れた状態で許可させないため。
     expect(permissionInputBody(req)).toBe(long);
   });
 
@@ -64,7 +55,6 @@ describe("sessionScopedSuggestions", () => {
     expect(out!.length).toBe(1);
     const first = out![0] as Record<string, unknown>;
     expect(first.destination).toBe("session");
-    // 提案の中身（ルール本体）は解釈せず保つ。
     expect(first.type).toBe("addRules");
     expect(first.rules).toEqual([{ toolName: "Bash", ruleContent: "touch probe.txt" }]);
   });
@@ -89,7 +79,6 @@ describe("foldInto（承認）", () => {
     foldInto(s, { kind: "permission_request", ...MEASURED });
     expect(s.pendingPermissions.length).toBe(1);
     expect(s.pendingPermissions[0].tool_name).toBe("Bash");
-    // kind は剥がして保持する（PermissionRequest として扱えること）。
     expect((s.pendingPermissions[0] as unknown as Record<string, unknown>).kind).toBeUndefined();
   });
 
@@ -122,7 +111,6 @@ describe("foldInto（承認）", () => {
     const s = emptyChatState();
     foldInto(s, { kind: "permission_request", ...MEASURED });
     foldInto(s, { kind: "error", message: "接続が途絶しました" });
-    // 応答先が消えた後の「押しても何も起きないボタン」を画面に残さない。
     expect(s.pendingPermissions).toEqual([]);
   });
 
@@ -147,7 +135,6 @@ describe("dropPermission", () => {
     foldInto(s, { kind: "permission_request", ...MEASURED });
     dropPermission(s, MEASURED.request_id);
     expect(s.pendingPermissions).toEqual([]);
-    // 未知 id は no-op（二重クリックで落ちない）。
     dropPermission(s, "unknown");
     expect(s.pendingPermissions).toEqual([]);
   });
@@ -179,7 +166,6 @@ describe("表示ラベル / 拒否文言", () => {
   test("拒否文言は Agent が次の手を選べる内容になっている", () => {
     const m = denyMessage();
     expect(m).toContain("拒否");
-    // 「別の手段」への誘導が入っていること（deny を行き止まりにしない）。
     expect(m).toContain("別の手段");
   });
 });

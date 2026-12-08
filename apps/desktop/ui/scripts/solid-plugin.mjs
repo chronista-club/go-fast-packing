@@ -3,7 +3,6 @@ import { transform } from "@solidjs/compiler";
 import { transformSync } from "esbuild";
 import remapping from "@ampproject/remapping";
 
-/** app bundle・DOM テストで共用する Solid 2 compiler。 */
 export function solidPlugin() {
   return {
     name: "solid-2",
@@ -33,7 +32,6 @@ export function solidPlugin() {
             : "")
         );
       };
-      // DOM テストの inline TSX entry も同じ compiler を通す。
       const stdin = build.initialOptions.stdin;
       if (stdin && ["tsx", "jsx"].includes(stdin.loader)) {
         stdin.contents = compile(
