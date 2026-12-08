@@ -1,4 +1,3 @@
-//! 輪郭上の既存点で部屋を二つに分ける。壁も含め、一つの本文を返す。
 use kdl::{KdlDocument, KdlNode, KdlValue};
 
 use super::node::{child_doc, floor_nodes, quoted_entry, resolve_point};
@@ -48,7 +47,6 @@ pub(super) fn split_room(
         [Vertex { name: from, pt: a }, Vertex { name: to, pt: b }],
     )?;
 
-    // ASTの書式を保ち、元のcornersの値だけ変更する。参照を減らしても注記を捨てない。
     let mut changed = doc.clone();
     let building = select(&mut changed, &["building"], None)?;
     let target = floor_target(children(building)?, floor, &["room"], room)?;
@@ -62,7 +60,7 @@ pub(super) fn split_room(
     let mut summary =
         format!("階 {floor} の部屋 {room:?} を {from:?} → {to:?} で分ける（新しい部屋 {name:?}");
     if !wall_updates.is_empty() {
-        // 部屋を足した後に採番するので、新部屋名が W<n> でも壁名と衝突しない。
+        // 部屋追加後に再解析して採番することで、新部屋名が W<n> でも壁名と衝突しない。
         let current = parse_doc(&next)?;
         if !wall::has_wall(&current, floor_nodes(&current, floor)?, a, b) {
             let (with_wall, wall_name) =
@@ -85,8 +83,6 @@ struct Vertex<'a> {
     pt: Pt,
 }
 
-// 頂点を優先する。辺上の点は最寄りの投影点と same_pt で比べる (1 mm の
-// geom::on_segment とは用途が違う)。角の別名なら元の参照を残して輪を動かさない。
 #[derive(Clone, Copy)]
 enum Position {
     Corner(usize),
@@ -132,7 +128,6 @@ fn split<'a>(
             }
         }
         ring.push(*v);
-        // 同じ辺の2点は上で拒否済みなので、各辺へ挿す点は高々一つ。
         for (end, p) in positions.iter().enumerate() {
             if matches!(p, Position::Edge(j) if *j == i) {
                 indices[end] = ring.len();
@@ -149,9 +144,6 @@ fn split<'a>(
         .copied()
         .collect::<Vec<_>>();
     for part in [&forward, &wrap] {
-        // 自己交差/境界への接触を拒否し、元と逆向きの面積 (部屋の外を通る線)
-        // も拒否する。二つの輪は同じ切断線を逆向きに持つので、内部の面積は相殺する。
-        // 元の輪は検査済み。分割後の輪の不正は、corners ではなく選んだ線の問題。
         let part_area = area_of(part)
             .map_err(|_| invalid("from/to（分割線が部屋の輪郭を横切るか、角・辺に重なる）"))?;
         if part_area.signum() != area.signum() {
@@ -159,10 +151,9 @@ fn split<'a>(
         }
     }
     if i == 0 {
-        // 先頭が切断端点なら両側に含まれる。元の輪を先頭から辿る側を残す。
         Ok((forward, wrap))
     } else {
-        wrap.rotate_left(ring.len() - j); // 元の先頭角を先頭のまま残す。
+        wrap.rotate_left(ring.len() - j);
         Ok((wrap, forward))
     }
 }

@@ -1,4 +1,3 @@
-//! 同じ格子状文書で平面図の導出を測る。cargo run --release -p cad-plan --example bench_floor_display -- 100
 use std::{fmt::Write, hint::black_box, time::Instant};
 
 fn measured(mut f: impl FnMut()) -> f64 {

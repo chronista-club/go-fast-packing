@@ -1,8 +1,3 @@
-//! 参照の解決と不変条件の検証、面積の報告。
-//!
-//! 違反は記号名で返す (club-kdl のツリーは位置を持たないので行・列は構文エラーだけ)。
-//! 止める違反 (`errors`) と、直すか判断を仰ぐ注意 (`warnings`) を分ける。
-
 use std::collections::{BTreeMap, HashMap};
 
 use serde::Serialize;
@@ -12,7 +7,6 @@ use crate::geom::{
 };
 use crate::model::{Floor, Plan, Wall, WallKind};
 
-/// 1 件の指摘。`message` が人と Agent の両方に読める本文。
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct Issue {
     pub message: String,
@@ -26,19 +20,16 @@ impl Issue {
     }
 }
 
-/// 部屋の報告
 #[derive(Debug, Clone, Serialize)]
 pub struct RoomReport {
     pub name: String,
     #[serde(rename = "use")]
     pub use_: Option<String>,
-    /// 芯面積 (㎡)
     pub area_m2: f64,
     /// 床面積の内訳に入るか ([`counts_as_floor_area`]。バルコニー等は false)
     pub floor_area: bool,
 }
 
-/// 派生に床を作らない空隙の用途。
 const VOID_USES: &[&str] = &["void", "吹抜", "吹き抜け"];
 
 /// 床面積に入れないが床を持つ用途。吹抜は別途 [`is_void_use`] で除外する。
@@ -60,7 +51,6 @@ pub(crate) fn is_void_use(use_: Option<&str>) -> bool {
     use_.is_some_and(|u| VOID_USES.iter().any(|n| u.trim().eq_ignore_ascii_case(n)))
 }
 
-/// 部屋の `use` が床面積の内訳に入るか (None や未知の用途は入る)
 pub fn counts_as_floor_area(use_: Option<&str>) -> bool {
     if is_void_use(use_) {
         return false;
@@ -74,28 +64,20 @@ pub fn counts_as_floor_area(use_: Option<&str>) -> bool {
     }
 }
 
-/// 階の報告
 #[derive(Debug, Clone, Serialize)]
 pub struct FloorReport {
     pub name: String,
-    /// 外壁の閉じた輪の面積 (㎡)。輪が閉じていなければ None
     pub floor_area_m2: Option<f64>,
-    /// Σ部屋面積 (㎡)
     pub rooms_area_m2: f64,
     pub rooms: Vec<RoomReport>,
-    /// 通り芯のスパン ("X1-X2", mm)
     pub spans_x: Vec<(String, f64)>,
     pub spans_y: Vec<(String, f64)>,
-    /// 下図 ("設計図/01 建築図.pdf p.15")。無ければ None
     pub underlay: Option<String>,
-    /// 候補の線 (sketch) の本数
     pub sketch_lines: usize,
-    /// 展開図 (実測メモから起こした部屋の面)。無ければ出さない
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub elevations: Vec<crate::elev::ElevationReport>,
 }
 
-/// 検証の結果。`errors` が空なら書いてよい。
 #[derive(Debug, Clone, Serialize)]
 pub struct Report {
     pub errors: Vec<Issue>,
@@ -109,7 +91,6 @@ impl Report {
     }
 }
 
-/// 解決済みの点の表。通り芯の交点と名前付きの点を同じ名前空間で引く。
 pub struct Points<'a> {
     grid_x: BTreeMap<&'a str, f64>,
     grid_y: BTreeMap<&'a str, f64>,
@@ -117,7 +98,6 @@ pub struct Points<'a> {
 }
 
 impl<'a> Points<'a> {
-    /// 点の参照を解決する。`"X3/Y1"` は通り芯の交点、それ以外は名前付きの点。
     pub fn resolve(&self, name: &str) -> Option<Pt> {
         if let Some((x, y)) = name.split_once('/') {
             let (Some(px), Some(py)) = (self.grid_x.get(x), self.grid_y.get(y)) else {
@@ -129,7 +109,6 @@ impl<'a> Points<'a> {
     }
 }
 
-/// 階の点の表 (描画など、検証以外が参照を引くため)。重複は後勝ち。違反は [`check`] が返す。
 pub fn points<'a>(plan: &'a Plan, floor: &'a Floor) -> Points<'a> {
     let mut sink = Vec::new();
     let (grid_x, grid_y) = grid_tables(plan, &mut sink);
@@ -146,7 +125,6 @@ pub fn points<'a>(plan: &'a Plan, floor: &'a Floor) -> Points<'a> {
     }
 }
 
-/// 通り芯名の文字列を plan 内の借用に戻す (表のキーに plan の寿命を付けるため)
 fn leak_name<'a>(plan: &'a Plan, name: &str) -> &'a str {
     plan.building
         .grid
@@ -160,7 +138,6 @@ fn leak_name<'a>(plan: &'a Plan, name: &str) -> &'a str {
         .unwrap_or("")
 }
 
-/// 文書全体を検証して報告する。
 pub fn check(plan: &Plan) -> Report {
     let mut errors = Vec::new();
     let mut warnings = Vec::new();
@@ -193,15 +170,12 @@ pub fn check(plan: &Plan) -> Report {
             &mut errors,
             &mut warnings,
         ));
-        // 平面から起こした展開図 (room あり) と平面の照合
         let (mut link_errors, mut link_warnings) = (Vec::new(), Vec::new());
         crate::unfold::check_links(plan, floor, &mut link_errors, &mut link_warnings);
         errors.extend(link_errors.into_iter().map(Issue::new));
         warnings.extend(link_warnings.into_iter().map(Issue::new));
     }
 
-    // 他の階・展開図やroom参照も含め、文書全体の検証成功後だけ数量範囲を算出する。
-    // qtyからcheckを呼び戻さず、既存analyzeの解を共有関数へ渡す。
     if errors.is_empty() {
         for (floor, report) in plan.building.floors.iter().zip(&mut floors) {
             for (elev, report) in floor.elevations.iter().zip(&mut report.elevations) {
@@ -218,10 +192,8 @@ pub fn check(plan: &Plan) -> Report {
     }
 }
 
-/// 通り芯の並び (名前, 位置 mm)
 type Axes = Vec<(String, f64)>;
 
-/// 通り芯の表 (名前 → 位置)。重複は違反。
 fn grid_tables(plan: &Plan, errors: &mut Vec<Issue>) -> (Axes, Axes) {
     let mut x = Vec::new();
     let mut y = Vec::new();
@@ -242,7 +214,6 @@ fn grid_tables(plan: &Plan, errors: &mut Vec<Issue>) -> (Axes, Axes) {
     (x, y)
 }
 
-/// 位置順に並べた隣り合う通り芯の間隔 ("X1-X2", mm)
 fn spans(axes: &[(String, f64)]) -> Vec<(String, f64)> {
     let mut sorted: Vec<&(String, f64)> = axes.iter().collect();
     sorted.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
@@ -274,7 +245,6 @@ fn named_points<'a>(floor: &'a Floor, errors: &mut Vec<Issue>) -> HashMap<&'a st
     named
 }
 
-/// 解決済みの壁 (芯の両端)
 struct ResolvedWall<'a> {
     wall: &'a Wall,
     a: Pt,
@@ -297,7 +267,6 @@ fn check_floor(
 ) -> FloorReport {
     let fl = &floor.name;
 
-    // --- 壁 ---
     let mut walls: HashMap<&str, ResolvedWall<'_>> = HashMap::new();
     for w in &floor.walls {
         if walls.contains_key(w.name.as_str()) {
@@ -338,7 +307,6 @@ fn check_floor(
         walls.insert(w.name.as_str(), ResolvedWall { wall: w, a, b });
     }
 
-    // --- 開口 (door と window は同じ名前空間) ---
     struct Op<'a> {
         name: &'a str,
         wall: &'a str,
@@ -421,7 +389,6 @@ fn check_floor(
         }
     }
 
-    // 壁の端が他の壁の開口の中に来る (T 字の取り合いが窓やドアに当たる) — 止めはしないが注意
     for (wname, ops) in &per_wall {
         let Some(w) = walls.get(wname) else { continue };
         let len = w.length();
@@ -453,7 +420,6 @@ fn check_floor(
         }
     }
 
-    // --- 部屋 ---
     let mut rooms = Vec::new();
     let mut room_names: HashMap<&str, ()> = HashMap::new();
     let wall_list: Vec<&ResolvedWall<'_>> = walls.values().collect();
@@ -502,7 +468,6 @@ fn check_floor(
             errors.push(Issue::new(format!("部屋 {} の面積が 0", r.name)));
             continue;
         }
-        // 辺の下に壁があるか (無ければ注意。オープンな間取りは許す)
         let n = poly.len();
         for i in 0..n {
             let (p, q) = (poly[i], poly[(i + 1) % n]);
@@ -537,7 +502,6 @@ fn check_floor(
         });
     }
 
-    // --- 寸法 ---
     for d in &floor.dims {
         for (label, name) in [("from", &d.from), ("to", &d.to)] {
             if points.resolve(name).is_none() {
@@ -548,7 +512,6 @@ fn check_floor(
         }
     }
 
-    // --- 下図と候補線 (面積にも輪にも入らない。値の健全性だけ見る) ---
     if let Some(u) = &floor.underlay {
         if u.pdf.trim().is_empty() {
             errors.push(Issue::new(format!("階 {fl} の underlay の pdf が空")));
@@ -567,15 +530,12 @@ fn check_floor(
     }
     let sketch_lines: usize = floor.sketches.iter().map(|s| s.lines.len()).sum();
 
-    // --- 展開図 ---
     let mut elev_errors = Vec::new();
     let mut elev_warnings = Vec::new();
     let elevations = crate::elev::check_floor(floor, &mut elev_errors, &mut elev_warnings);
     errors.extend(elev_errors.into_iter().map(Issue::new));
     warnings.extend(elev_warnings.into_iter().map(Issue::new));
 
-    // --- 外壁の輪 → 床面積 ---
-    // 展開図だけの階 (実測メモ) は平面を持たないので、外壁が無いとは言わない
     let survey_only =
         floor.walls.is_empty() && floor.rooms.is_empty() && !floor.elevations.is_empty();
     let floor_area_m2 = if survey_only {
@@ -616,7 +576,6 @@ fn check_floor(
     }
 }
 
-/// 外壁 (`kind="exterior"`) が作る閉じた輪 (文書座標、複数可)。閉じていなければ理由を返す。
 pub fn exterior_loops(plan: &Plan, floor: &Floor) -> Result<Vec<Vec<Pt>>, String> {
     let pts = points(plan, floor);
     let resolved: Vec<ResolvedWall<'_>> = floor
@@ -634,7 +593,6 @@ pub fn exterior_loops(plan: &Plan, floor: &Floor) -> Result<Vec<Vec<Pt>>, String
     walk_exterior_loops(&floor.name, &refs)
 }
 
-/// 外壁が閉じた輪を作っていれば、その面積 (mm²、複数の輪は合計)。閉じていなければ注意を積んで None。
 fn exterior_loop_area(
     fl: &str,
     walls: &[&ResolvedWall<'_>],
@@ -649,7 +607,6 @@ fn exterior_loop_area(
     }
 }
 
-/// 外壁の輪をたどる。頂点は座標で同一視する (名前付きの点が通り芯の交点と重なっていても繋がる)。
 fn walk_exterior_loops(fl: &str, walls: &[&ResolvedWall<'_>]) -> Result<Vec<Vec<Pt>>, String> {
     let ext: Vec<&ResolvedWall<'_>> = walls
         .iter()

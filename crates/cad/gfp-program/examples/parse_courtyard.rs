@@ -1,28 +1,16 @@
-//! sample/courtyard-house/design-spec.kdl を 1 回 parse + translate + warning する example。
-//!
-//! 使い方 (workspace root から):
-//!
-//! ```sh
-//! cargo run -p gfp-program --example parse_courtyard
-//! ```
-
 use std::path::PathBuf;
 
 fn main() -> anyhow::Result<()> {
     let path: PathBuf = std::env::args()
         .nth(1)
         .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            // workspace root からの相対 path (cargo run はワークスペースルートが cwd)
-            PathBuf::from("sample/courtyard-house/design-spec.kdl")
-        });
+        .unwrap_or_else(|| PathBuf::from("sample/courtyard-house/design-spec.kdl"));
 
     let kdl = std::fs::read_to_string(&path)
         .map_err(|e| anyhow::anyhow!("failed to read {}: {e}", path.display()))?;
 
     eprintln!("=== gfp-program parse_courtyard ({}) ===", path.display());
 
-    // Phase 1: parse
     let spec = gfp_program::parse_design_spec(&kdl)?;
     eprintln!(
         "Parsed: {} programs, {} visual-axes, {} principles, {} test-objectives",
@@ -38,7 +26,6 @@ fn main() -> anyhow::Result<()> {
         );
     }
 
-    // Phase 2: emit warnings (残る制約)
     let warnings = gfp_program::emit_warnings(&spec);
     eprintln!(
         "\n=== Remaining limitations: {} warnings (A1-A10) ===",
@@ -48,7 +35,6 @@ fn main() -> anyhow::Result<()> {
         eprintln!("  - {w}");
     }
 
-    // Phase 3: translate (P6 solver で polygon 埋め + SolverReport)
     let (project, solver_report) = gfp_program::translate_with_report(&spec)?;
     eprintln!(
         "\n=== cad-core::Project (P6 solver placement) ===\n  name: {}\n  sites: {}\n  buildings: {}\n  total floors: {}",
@@ -67,7 +53,6 @@ fn main() -> anyhow::Result<()> {
             .unwrap_or(0)
     );
 
-    // Phase P6: solver report (placements / infeasibilities / adjacency)
     eprintln!("\n=== P6 Solver Report ===");
     eprintln!("  placements ({}):", solver_report.placements.len());
     for p in &solver_report.placements {
@@ -111,7 +96,6 @@ fn main() -> anyhow::Result<()> {
         }
     }
 
-    // P5.2 (A2): intent 評価
     if let Some(intent) = &solver_report.intent {
         eprintln!(
             "  intent (A2): total penalty {:.0} mm",
@@ -127,7 +111,6 @@ fn main() -> anyhow::Result<()> {
         }
     }
 
-    // P5.3: 候補 ranking
     eprintln!("  candidates (P5.3):");
     for c in &solver_report.candidates {
         eprintln!(
@@ -141,7 +124,6 @@ fn main() -> anyhow::Result<()> {
         );
     }
 
-    // P5.1 (A9): design intent metadata
     if let Some(di) = &project.design_intent {
         eprintln!("\n=== A9 Design Intent (Project metadata) ===");
         eprintln!("  principles ({}):", di.principles.len());
@@ -163,7 +145,6 @@ fn main() -> anyhow::Result<()> {
         }
     }
 
-    // Phase P3.1: A1 zoning regulation check (bcr / far / height)
     let reg = gfp_program::check_regulation(&spec.site, &project);
     eprintln!("\n=== A1 Zoning Regulation Check ===");
     eprintln!("  Site area: {:.2} m²", reg.site_area_sqm);
@@ -208,7 +189,6 @@ fn main() -> anyhow::Result<()> {
             }
         );
     }
-    // Phase P4.3: statutory check (法定選択肢照合)
     if let Some(zoning) = reg.statutory.zoning {
         let fmt = |s: Option<bool>| match s {
             Some(true) => "✓",
@@ -227,7 +207,6 @@ fn main() -> anyhow::Result<()> {
         if reg.all_passed { "✓ YES" } else { "✗ NO" }
     );
 
-    // Phase P4.2b: A8 forbidden material check
     let mat = gfp_program::check_materials(spec.materials.as_ref(), &project);
     eprintln!(
         "\n=== A8 Material Check (forbidden: {:?}) ===",
@@ -247,7 +226,6 @@ fn main() -> anyhow::Result<()> {
         if mat.all_passed { "✓ YES" } else { "✗ NO" }
     );
 
-    // Phase P3.2: A6 visual axis check
     let va = gfp_program::check_visual_axes(&spec, &project);
     eprintln!("\n=== A6 Visual Axis Check ({} axes) ===", va.axes.len());
     for ar in &va.axes {
@@ -270,7 +248,6 @@ fn main() -> anyhow::Result<()> {
         if va.all_passed { "✓ YES" } else { "✗ NO" }
     );
 
-    // JSON dump (stdout)
     let json = serde_json::to_string_pretty(&project)?;
     println!("{json}");
 

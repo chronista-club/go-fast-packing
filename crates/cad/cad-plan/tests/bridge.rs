@@ -1,5 +1,3 @@
-//! cad-core への一方向の橋。既存の派生 (dxf / glb) をそのまま使えることを確かめる。
-
 use cad_plan::bridge::{export_dxf, export_glb, to_building};
 use cad_plan::parse;
 
@@ -16,7 +14,6 @@ fn maps_walls_openings_rooms_and_grid() {
     assert_eq!(f.walls.len(), 6);
     assert_eq!(f.openings.len(), 2);
     assert_eq!(f.spaces.len(), 3);
-    // 開口は壁の id に結び付く (cad-core の派生が壁を引けるように)
     for o in &f.openings {
         assert!(
             f.walls.iter().any(|w| w.id == o.wall_id),
@@ -27,10 +24,8 @@ fn maps_walls_openings_rooms_and_grid() {
     let w1 = f.walls.iter().find(|w| w.symbol == "W1").unwrap();
     assert!((w1.length() - 4550.0).abs() < 1e-6);
     assert!((w1.thickness - 120.0).abs() < 1e-6);
-    // 部屋は芯面積のまま
     let ldk = f.spaces.iter().find(|s| s.name == "LDK").unwrap();
     assert!((ldk.area() - 16.562).abs() < 1e-6);
-    // 床面積の求積領域は外壁の輪から
     assert!((f.floor_area_from_zones() - 52.9984).abs() < 1e-6);
 }
 

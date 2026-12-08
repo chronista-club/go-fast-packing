@@ -1,13 +1,3 @@
-//! 建物の俯瞰（アクソメ）。壁を開口で切った箱と部屋の床を、斜め上から平行投影で描く。
-//!
-//! - 幾何: 壁は芯 ± 厚さ/2 の箱。開口の所は切り、窓の下は腰壁、開口の上は垂れ壁として残す（[`wall_boxes`]）。
-//!   壁の端が他の壁に当たる所は厚さの半分だけ伸ばして隅を埋める。部屋は床の面（階の高さ + 2 mm）。
-//!   指定した階までの階を、階の高さ（`level`）で積む（[`floors_up_to`]）。
-//! - 隠れ面: 自前の小さなラスタライザ（z バッファ、[`rasterize`]）。重なった箱・斜めの壁・張り出しも破綻しない。
-//! - 輪郭: 面が変わる所で、向き（法線）が違うか奥行きが跳ぶ所に線を引く。同じ平面に並ぶ箱の継ぎ目には引かない。
-//! - 出力: 2 倍で描いて縮めた png を data URI で埋めた SVG（題と一番上の階の部屋名は SVG の文字）。
-//!   同じ SVG の metadata に全方向の形状を収め、図面パネルでは見回せる。vision（png）と静止画も保持する。
-
 use std::fmt::Write as _;
 
 use base64::Engine as _;
@@ -19,7 +9,6 @@ use crate::geom::{Pt, on_segment, signed_area};
 use crate::model::{Floor, Plan, WallKind};
 use crate::svg::RenderError;
 
-/// 見る向き（カメラの居る方角）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ViewFrom {
     Se,
@@ -29,7 +18,6 @@ pub enum ViewFrom {
 }
 
 impl ViewFrom {
-    /// "se" / "SW" / "北東" …
     pub fn parse(s: &str) -> Option<Self> {
         match s.trim().to_ascii_lowercase().as_str() {
             "se" | "南東" => Some(Self::Se),
@@ -66,10 +54,8 @@ impl ViewFrom {
     }
 }
 
-/// 見下ろす角度（度）
 const ELEVATION_DEG: f64 = 30.0;
 
-/// 平行投影のカメラ
 #[derive(Debug, Clone, Copy)]
 pub struct Camera {
     right: [f64; 3],
@@ -91,17 +77,14 @@ impl Camera {
             up: [sa * cp, sa * sp, ca],
         }
     }
-    /// 文書の点 (x, y, z mm) → (画面の右, 画面の上, 奥行き)。奥行きが小さいほど手前
     pub fn project(&self, (x, y, z): (f64, f64, f64)) -> (f64, f64, f64) {
         let p = [x, y, z];
         (dot(p, self.right), dot(p, self.up), dot(p, self.view))
     }
 }
 
-/// 壁の一片（芯 ± 厚さ/2 の足元の四角を z0〜z1 に立ち上げた箱）
 #[derive(Debug, Clone)]
 pub struct Box3 {
-    /// 壁の記号
     pub name: String,
     /// 足元の四角（反時計回り）
     pub foot: [Pt; 4],
@@ -111,13 +94,11 @@ pub struct Box3 {
 }
 
 impl Box3 {
-    /// 壁に沿った長さ
     pub fn length(&self) -> f64 {
         self.foot[0].dist(self.foot[1])
     }
 }
 
-/// `top` の階と、それより低い階（`level` の順）。`top` が無ければ違反
 pub fn floors_up_to<'a>(plan: &'a Plan, top: &str) -> Result<Vec<&'a Floor>, RenderError> {
     let top_floor = plan
         .building
@@ -135,7 +116,6 @@ pub fn floors_up_to<'a>(plan: &'a Plan, top: &str) -> Result<Vec<&'a Floor>, Ren
     Ok(out)
 }
 
-/// 階の壁を、開口で切った箱にする（腰壁・垂れ壁も箱）。未解決の壁は描かない（違反は check が返す）
 pub fn wall_boxes(plan: &Plan, floor: &Floor) -> Vec<Box3> {
     wall_parts(plan, floor).walls
 }
@@ -187,7 +167,6 @@ fn wall_parts(plan: &Plan, floor: &Floor) -> WallParts {
         let s0 = if touches(a) { -h } else { 0.0 };
         let s1 = if touches(b) { len + h } else { len };
         let top = level + w.height.map(|x| x.0).unwrap_or(floor.height.0);
-        // 壁端で切り詰めた区間を、壁の切欠きと選択用の穴で共用する。
         let mut holes: Vec<Hole<'_>> = floor
             .doors
             .iter()
@@ -244,9 +223,8 @@ fn wall_parts(plan: &Plan, floor: &Floor) -> WallParts {
                 push(cur, o0, level, top);
             }
             let (lo, hi) = (o0.max(cur), o1);
-            push(lo, hi, level, (level + bot).min(top)); // 腰壁
-            push(lo, hi, (level + head).min(top), top); // 垂れ壁
-            // 先行開口が消費した幅と、床下/壁上を除き、実際に空いた部分だけを当たりにする。
+            push(lo, hi, level, (level + bot).min(top));
+            push(lo, hi, (level + head).min(top), top);
             if let Some(bounds) = make_box(
                 lo,
                 hi,
@@ -277,13 +255,10 @@ fn wall_parts(plan: &Plan, floor: &Floor) -> WallParts {
 pub struct ScreenTri {
     pub p: [(f64, f64, f64); 3],
     pub color: [u8; 3],
-    /// 面の番号（0 は背景）。同じ面の三角形は同じ番号
     pub face: u32,
-    /// 法線の番号（0 は背景）。同じ向きの面は同じ番号
     pub normal: u16,
 }
 
-/// z バッファで描いた画面
 pub struct Frame {
     pub width: u32,
     pub height: u32,
@@ -308,7 +283,6 @@ impl Frame {
     pub fn color_at(&self, x: u32, y: u32) -> [u8; 3] {
         self.color[(y as usize) * (self.width as usize) + x as usize]
     }
-    /// 面ごとの見えている画素の数と重心（`faces` の面だけ）
     fn visible(&self, faces: &[u32]) -> std::collections::HashMap<u32, (usize, f64, f64)> {
         let mut acc: std::collections::HashMap<u32, (usize, f64, f64)> =
             faces.iter().map(|f| (*f, (0, 0.0, 0.0))).collect();
@@ -365,7 +339,6 @@ impl Frame {
             }
         }
     }
-    /// 面が変わり、向きが違うか奥行きが `jump` より跳ぶ所に線を引く（両側の画素を塗って太さを出す）
     fn outline(&mut self, jump: f64, ink: [u8; 3]) {
         let (w, h) = (self.width as usize, self.height as usize);
         let mut mark = vec![false; w * h];
@@ -396,7 +369,6 @@ impl Frame {
     }
 }
 
-/// 三角形を z バッファで描く（描く順によらず手前が勝つ）
 pub fn rasterize(tris: &[ScreenTri], width: u32, height: u32) -> Frame {
     let mut f = Frame::new(width, height);
     for t in tris {
@@ -412,7 +384,6 @@ fn triangulate(poly: &[Pt]) -> Vec<[Pt; 3]> {
         v.reverse();
     }
     let cross = |a: Pt, b: Pt, c: Pt| (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
-    // 一直線に並ぶ頂点（と重なる頂点）を外す
     let mut changed = true;
     while changed && v.len() > 3 {
         changed = false;
@@ -449,7 +420,6 @@ fn triangulate(poly: &[Pt]) -> Vec<[Pt; 3]> {
     out
 }
 
-/// 部屋の床の色（用途から）
 fn floor_color(use_: Option<&str>) -> [u8; 3] {
     let u = use_.unwrap_or("").to_ascii_lowercase();
     if !counts_as_floor_area(use_) {
@@ -458,26 +428,24 @@ fn floor_color(use_: Option<&str>) -> [u8; 3] {
         .iter()
         .any(|k| u.contains(k))
     {
-        [218, 228, 232] // 水回り
+        [218, 228, 232]
     } else if ["tatami", "和室", "畳"].iter().any(|k| u.contains(k)) {
-        [214, 218, 172] // 畳
+        [214, 218, 172]
     } else {
-        [226, 212, 182] // 板の間
+        [226, 212, 182]
     }
 }
 
-/// 面の明るさ（上面は 1、側面は左から光が当たる向きほど明るい）
 fn shade(base: [u8; 3], normal: (f64, f64, f64), cam: &Camera) -> [u8; 3] {
     let k = if normal.2 > 0.5 {
         1.0
     } else {
-        let s = -(normal.0 * cam.right[0] + normal.1 * cam.right[1]); // 左向きほど +
+        let s = -(normal.0 * cam.right[0] + normal.1 * cam.right[1]);
         0.74 + 0.16 * s
     };
     base.map(|c| (c as f64 * k).round().clamp(0.0, 255.0) as u8)
 }
 
-/// 法線を番号にする（同じ向きの面は同じ番号。0 は背景）
 fn normal_key(keys: &mut Vec<(i32, i32, i32)>, n: (f64, f64, f64)) -> u16 {
     let q = (
         (n.0 * 1000.0).round() as i32,
@@ -491,7 +459,6 @@ fn normal_key(keys: &mut Vec<(i32, i32, i32)>, n: (f64, f64, f64)) -> u16 {
     keys.len() as u16
 }
 
-/// 世界の三角形（面の番号と法線つき）
 struct WorldTri {
     v: [(f64, f64, f64); 3],
     color: [u8; 3],
@@ -499,13 +466,11 @@ struct WorldTri {
     normal: (f64, f64, f64),
 }
 
-/// 一番上の階の部屋名。`face` はその床の面の番号（見えている部分の中心に置く）
 struct Label {
     name: String,
     face: u32,
 }
 
-/// GUI が視点を動かしても欠けない形状。座標は文書のまま（x 東・y 北・z 上、mm）。
 #[derive(Debug, Clone, Serialize)]
 pub struct OrbitMesh {
     pub kind: &'static str,
@@ -515,7 +480,6 @@ pub struct OrbitMesh {
     pub vertices: Vec<[f64; 3]>,
 }
 
-/// 文書から直接作る、表示と部材選択のための立体。保存済みSVGの鮮度や検証成功の印ではない。
 #[derive(Debug, Clone, Serialize)]
 pub struct OrbitScene {
     pub version: u32,
@@ -535,7 +499,6 @@ pub struct OrbitFloor {
     pub height: f64,
 }
 
-/// 開口の切欠きに重ねる見えない当たり。三角形の並びは壁と同じ6面36頂点。
 #[derive(Debug, Clone, Serialize)]
 pub struct OrbitOpening {
     pub floor: String,
@@ -545,8 +508,6 @@ pub struct OrbitOpening {
     pub vertices: Vec<[f64; 3]>,
 }
 
-/// `top=None` はlevelが最大の階まで。未解決の要素は描画と同じく省く。
-/// 数値が非有限になる場合はJSONのnullへ変換せず、エラーを返す。
 pub fn orbit_scene(
     plan: &Plan,
     top: Option<&str>,
@@ -661,7 +622,6 @@ fn orbit_geometry(plan: &Plan, floors: &[&Floor]) -> (Vec<OrbitMesh>, Vec<OrbitO
 fn box_vertices(b: &Box3) -> Vec<[f64; 3]> {
     let f = b.foot;
     let mut vertices = Vec::with_capacity(36);
-    // 上面・底面は逆向き。側面も外側を向く頂点順で、箱の6面を閉じる。
     for (z, faces) in [
         (b.z1, [[0, 1, 2], [0, 2, 3]]),
         (b.z0, [[2, 1, 0], [3, 2, 0]]),
@@ -692,7 +652,6 @@ fn scene(plan: &Plan, floors: &[&Floor], cam: &Camera) -> (Vec<WorldTri>, Vec<La
     for floor in floors {
         let pts = points(plan, floor);
         let z = floor.level.0 + 2.0;
-        // 部屋の床
         for r in &floor.rooms {
             if is_void_use(r.use_.as_deref()) {
                 continue;
@@ -725,7 +684,6 @@ fn scene(plan: &Plan, floors: &[&Floor], cam: &Camera) -> (Vec<WorldTri>, Vec<La
                 });
             }
         }
-        // 壁の箱（上面と、こちらを向く側面）
         for b in wall_boxes(plan, floor) {
             let base = if b.exterior {
                 [244, 241, 234]
@@ -756,7 +714,7 @@ fn scene(plan: &Plan, floors: &[&Floor], cam: &Camera) -> (Vec<WorldTri>, Vec<La
                 // 反時計回りの辺の外向き法線 = 右手側
                 let n = ((q.y - p.y) / len, -(q.x - p.x) / len, 0.0);
                 if n.0 * cam.view[0] + n.1 * cam.view[1] >= 0.0 {
-                    continue; // 向こうを向く面
+                    continue;
                 }
                 face += 1;
                 let color = shade(base, n, cam);
@@ -777,15 +735,11 @@ fn scene(plan: &Plan, floors: &[&Floor], cam: &Camera) -> (Vec<WorldTri>, Vec<La
     (tris, labels)
 }
 
-/// 仕上がりの大きさの上限（px）と、縮める前の倍率
 const MAX_W: f64 = 1400.0;
 const MAX_H: f64 = 1000.0;
 const SUPERSAMPLE: u32 = 2;
-/// 余白（仕上がりの px）
 const PAD: f64 = 40.0;
-/// 題の帯（SVG の単位。png は 2 倍で描かれる）
 const TITLE_H: f64 = 34.0;
-/// 部屋名を付ける、床の見えている広さの下限（仕上がりの px²。おおよそ 26 × 26）
 const LABEL_MIN_PX: f64 = 700.0;
 
 fn esc(s: &str) -> String {
@@ -795,7 +749,6 @@ fn esc(s: &str) -> String {
         .replace('"', "&quot;")
 }
 
-/// `top` の階までを積んだ建物を、`from` の方角の斜め上から描いた SVG（png を埋める）
 pub fn render_axo(plan: &Plan, top: &str, from: ViewFrom) -> Result<String, RenderError> {
     let orbit = orbit_scene(plan, Some(top), from)?;
     let floors = floors_up_to(plan, top)?;
@@ -807,7 +760,6 @@ pub fn render_axo(plan: &Plan, top: &str, from: ViewFrom) -> Result<String, Rend
         from.label()
     );
 
-    // 画面の広がり → 仕上がりの大きさ
     let projected: Vec<[(f64, f64, f64); 3]> =
         world.iter().map(|t| t.v.map(|p| cam.project(p))).collect();
     let (mut x0, mut x1, mut y0, mut y1) = (f64::MAX, f64::MIN, f64::MAX, f64::MIN);
@@ -824,7 +776,7 @@ pub fn render_axo(plan: &Plan, top: &str, from: ViewFrom) -> Result<String, Rend
     }
     let k = ((MAX_W - 2.0 * PAD) / (x1 - x0).max(1.0))
         .min((MAX_H - 2.0 * PAD) / (y1 - y0).max(1.0))
-        .min(0.2); // 1 px = 5 mm より細かくしない
+        .min(0.2);
     let out_w = ((x1 - x0) * k + 2.0 * PAD).ceil().max(200.0) as u32;
     let out_h = ((y1 - y0) * k + 2.0 * PAD).ceil().max(150.0) as u32;
     let ss = SUPERSAMPLE as f64;
@@ -847,11 +799,9 @@ pub fn render_axo(plan: &Plan, top: &str, from: ViewFrom) -> Result<String, Rend
         })
         .collect();
     let mut frame = rasterize(&tris, out_w * SUPERSAMPLE, out_h * SUPERSAMPLE);
-    // 奥行きの跳び: 画素の 12 倍の mm を超えたら別の面（同じ平面の継ぎ目では跳ばない）
     frame.outline(12.0 / (k * ss), [58, 58, 58]);
     let png = encode(&frame, SUPERSAMPLE)?;
 
-    // SVG（単位は仕上がりの半分。png は 2 倍で描かれて画素が 1:1 になる）
     let unit = 0.5;
     let (w, h) = (out_w as f64 * unit, out_h as f64 * unit + TITLE_H);
     let mut s = String::new();
@@ -859,7 +809,6 @@ pub fn render_axo(plan: &Plan, top: &str, from: ViewFrom) -> Result<String, Rend
         s,
         r##"<svg xmlns="http://www.w3.org/2000/svg" width="{w:.1}" height="{h:.1}" viewBox="0 0 {w:.1} {h:.1}" font-family="sans-serif">"##
     );
-    // base64 にして、部屋名に XML の閉じタグ等があっても SVG の構造に入れない。
     let _ = writeln!(
         s,
         r#"<metadata id="gfp-orbit-scene" data-encoding="base64">{}</metadata>"#,
@@ -886,7 +835,6 @@ pub fn render_axo(plan: &Plan, top: &str, from: ViewFrom) -> Result<String, Rend
         s,
         r##"<g data-layer="labels" font-size="11" text-anchor="middle" fill="#333" stroke="white" stroke-width="3" paint-order="stroke">"##
     );
-    // 名前は床の見えている部分の中心に。見えている所が小さい（壁の陰の）部屋には付けない
     let seen = frame.visible(&labels.iter().map(|l| l.face).collect::<Vec<_>>());
     let min_px = (LABEL_MIN_PX * ss * ss) as usize;
     for l in &labels {
@@ -917,7 +865,6 @@ pub fn render_axo(plan: &Plan, top: &str, from: ViewFrom) -> Result<String, Rend
     Ok(s)
 }
 
-/// 縮めて png にする（`ss` × `ss` の平均）
 fn encode(frame: &Frame, ss: u32) -> Result<Vec<u8>, RenderError> {
     let (w, h) = (frame.width / ss, frame.height / ss);
     let mut pixmap = tiny_skia::Pixmap::new(w, h)

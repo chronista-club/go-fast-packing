@@ -1,6 +1,3 @@
-//! 平面図の表示リスト。配置は未丸めの図面 mm、x 右・y 下。配列順に描く（spec/design 40）。
-//! 色や線幅を含む型付きデータだけを持ち、SVG断片・I/O・GPU資源は持たない。
-
 use crate::{
     Plan,
     geom::{Pt, signed_area},
@@ -20,14 +17,12 @@ pub struct DisplayList {
     pub origin: [f64; 2],
     pub mm_per_px: f64,
     pub font_family: String,
-    /// このリスト内だけの要素表。commandが主形状を、Draw.sourceがこの表を参照する。
     pub elements: Vec<Element>,
     pub commands: Vec<Command>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Element {
-    /// 文書に名前のない寸法・候補線はNone。dataのindexは文書内の順序。
     pub name: Option<String>,
     pub data: ElementData,
     pub command: usize,
@@ -66,7 +61,6 @@ pub enum ElementData {
         thickness_mm: f64,
         from: String,
         to: String,
-        /// 壁の芯の from → to（SVG座標、丸めなし）。
         axis: [[f64; 2]; 2],
     },
     Door {
@@ -125,7 +119,6 @@ pub enum Layer {
     Labels,
 }
 
-/// 順序も契約。Groupのstyleは子へ継承し、Drawのstyleで同じ属性を上書きする。
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Command {
@@ -139,9 +132,7 @@ pub struct Draw {
     pub layer: Layer,
     pub source: Option<usize>,
     pub shape: Shape,
-    /// 属性の順序はSVGのバイト互換に使う。意味は型と値で決まる。
     pub style: Vec<Style>,
-    /// 既存SVGが持っていたdata属性だけを出す。選択の参照はsourceが正本。
     pub svg_metadata: SvgMetadata,
 }
 
@@ -161,9 +152,7 @@ pub enum DoorSymbol {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "shape", rename_all = "snake_case")]
 pub enum Shape {
-    /// 全描画領域の背景。SVGでは従来の100%矩形を出す。
     Background,
-    /// 明示点の選択アンカー。現行の平面図には印を描かない。
     Point {
         at: [f64; 2],
     },
@@ -200,21 +189,12 @@ pub enum Shape {
     },
 }
 
-/// 文字にする数値も未丸めで保持し、書式は出力時に適用する。
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum TextRun {
-    Literal {
-        text: String,
-    },
-    Fixed {
-        value: f64,
-        decimals: usize,
-    },
-    /// 寸法の従来表記。0.5は1（f64::round）、その後整数で書く。
-    Dimension {
-        mm: f64,
-    },
+    Literal { text: String },
+    Fixed { value: f64, decimals: usize },
+    Dimension { mm: f64 },
 }
 impl From<&str> for TextRun {
     fn from(s: &str) -> Self {
@@ -233,7 +213,6 @@ pub enum Length {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "property", content = "value", rename_all = "snake_case")]
 pub enum Style {
-    /// 色はsRGBのCSS hex/name。Noneは塗り/線なし。
     Fill(Option<String>),
     Stroke(Option<String>),
     StrokeWidth(Length),
@@ -322,7 +301,6 @@ impl Builder {
     }
 }
 
-/// Planと読み込み済み画像だけから導く純関数。座標・寸法を丸めず、書式はwriterへ渡す。
 pub fn floor_display_list(
     plan: &Plan,
     floor_name: &str,
@@ -410,7 +388,6 @@ pub fn floor_display_list(
         let [sx, sy] = b.p(Pt::new(cx, cy));
         let bbox_w = poly.iter().map(|p| p.x).fold(f64::NEG_INFINITY, f64::max)
             - poly.iter().map(|p| p.x).fold(f64::INFINITY, f64::min);
-        // 表記の文字数だけが文字サイズを決める。数値自体はTextRunへ未丸めで渡す。
         let area_runs = vec![
             TextRun::Fixed {
                 value: area,
@@ -496,7 +473,7 @@ pub fn floor_display_list(
     b.begin(Layer::Sketch, vec![stroke("#1d6fd1"), Style::Fill(None)]);
     for (index, (a, c, t)) in r.sketch.iter().enumerate() {
         let source = b.element(None, ElementData::Sketch { index });
-        // 旧 !(距離 < 1mm) と同じく、比較不能なNaNも帯を描く。
+        // 旧 !(距離 < 1mm) と同じく比較不能な NaN も帯を描く。
         if let Some(t) = t
             && *t > 0.0
             && a.dist(*c).partial_cmp(&1.0) != Some(std::cmp::Ordering::Less)

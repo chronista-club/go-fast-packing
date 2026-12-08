@@ -1,4 +1,3 @@
-//! 文書の原子的な保存と、GUI・Agent・外部編集に共通の版履歴。
 use serde::Serialize;
 use std::path::Path;
 
@@ -65,13 +64,10 @@ use std::{
     path::PathBuf,
 };
 
-/// 本文のUTF-8バイト列のsha256。整形や改行を正規化しない。
 pub fn version_of(text: &str) -> String {
     format!("{:x}", Sha256::digest(text.as_bytes()))
 }
 
-/// 排他の中で現在値を読み、期待版を確認してから編集・保存する。
-/// fが失敗すれば文書・索引・snapshotは公開しない（排他用dir/lockは残る）。
 pub fn update<E>(
     doc: &Path,
     expected: Option<&str>,
@@ -83,8 +79,6 @@ pub fn update<E>(
     })
 }
 
-/// 本文に依存する見出しも排他の中で確定する。期待版の確認後に一度だけ f を呼ぶ。
-/// f が検証に失敗したら、本文・履歴のどちらも公開しない。
 pub fn update_with_change<E>(
     doc: &Path,
     expected: Option<&str>,
@@ -96,7 +90,7 @@ pub fn update_with_change<E>(
     check_expected(current.as_deref().unwrap_or(""), expected)?;
     let mut h = paths.read_verified_index()?;
     let (next, change) = f(current.as_deref().unwrap_or("")).map_err(UpdateError::Edit)?;
-    // 編集や検証の失敗後にbaselineだけが増えることも防ぐ。
+    // 編集失敗時に孤立した baseline snapshot を作らないよう f の成功後に保存する。
     paths.capture_current(&mut h, current.as_deref())?;
     paths.append(&mut h, &next, change)?;
     paths.publish(&next, &h)?;
@@ -117,7 +111,6 @@ fn move_head(doc: &Path, expected: Option<&str>, forward: bool) -> Result<Saved,
     check_expected(current.as_deref().unwrap_or(""), expected)?;
     let mut h = paths.read_verified_index()?;
     let external = differs(&h, current.as_deref());
-    // 外部編集のあとにredoすべき枝は無い。現在値を確保して古いredoを外す。
     paths.capture_current(&mut h, current.as_deref())?;
     let next_head = if forward {
         h.head.checked_add(1).filter(|i| *i < h.entries.len())
@@ -140,8 +133,6 @@ fn move_head(doc: &Path, expected: Option<&str>, forward: bool) -> Result<Saved,
     Ok(saved(text, h))
 }
 
-/// 読むだけ。dir/lockも新設しない。未記録の現在値はexternal_changeで知らせる。
-/// 索引の形とhash書式を確認するがsnapshotは開かない。実体の破損は更新・復元時に検出する。
 pub fn history(doc: &Path) -> Result<History, StoreError> {
     let paths = Paths::new(doc)?;
     let _lock = paths.read_lock()?;
@@ -183,7 +174,7 @@ impl Paths {
             .parent()
             .filter(|p| !p.as_os_str().is_empty())
             .unwrap_or(Path::new("."));
-        let parent = parent.canonicalize()?; // 無い案件フォルダを再作成しない。
+        let parent = parent.canonicalize()?;
         if parent.components().any(|c| {
             c.as_os_str()
                 .to_string_lossy()
@@ -240,7 +231,6 @@ impl Paths {
         };
         decode(&text)
     }
-    // 書き込み側は参照している全版の実体を検証する。閲覧のたびには走らせない。
     fn read_verified_index(&self) -> Result<History, StoreError> {
         let h = self.read_index()?;
         for entry in &h.entries {

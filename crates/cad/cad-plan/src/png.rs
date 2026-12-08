@@ -1,12 +1,9 @@
-//! SVG → png (resvg)。システムのフォントで文字を描く (日本語の部屋名のため)。
-
 use std::sync::{Arc, OnceLock};
 
 use resvg::{tiny_skia, usvg};
 
 use crate::svg::RenderError;
 
-/// システムフォントの読み込みは遅い (数十〜数百 ms) のでプロセスで 1 回だけ
 pub(crate) fn fonts() -> Arc<usvg::fontdb::Database> {
     static FONTS: OnceLock<Arc<usvg::fontdb::Database>> = OnceLock::new();
     Arc::clone(FONTS.get_or_init(|| {
@@ -16,7 +13,6 @@ pub(crate) fn fonts() -> Arc<usvg::fontdb::Database> {
     }))
 }
 
-/// `scale` 倍の解像度で描く (SVG の width/height は 1 px = 10 mm)
 pub fn render(svg: &str, scale: f32) -> Result<Vec<u8>, RenderError> {
     let opt = usvg::Options {
         fontdb: fonts(),

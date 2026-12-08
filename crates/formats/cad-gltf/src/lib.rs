@@ -1,21 +1,3 @@
-//! cad-core Building → glTF 2.0 Binary (.glb) エクスポータ
-//!
-//! 設計方針:
-//! - Wall: 壁芯線を両側に thickness/2 押し出し + floor.height の直方体
-//! - Space: boundary を Fan triangulate して床スラブ (厚み 200mm)
-//! - 座標系: Y-up, 単位 meter (cad-core は mm なので 1/1000 スケール)
-//!
-//! 構造 (DRY):
-//! ```text
-//!  cad-core Building
-//!        │
-//!        ▼
-//!  mesh::build_meshes(&Building) -> Vec<Mesh>   ← 共通ジオメトリ生成 (SSOT)
-//!        │
-//!        ├──▶ glb::meshes_to_glb(&Mesh[]) -> Vec<u8>             (GLB 出力)
-//!        └──▶ stl::meshes_to_stl_binary(&Mesh[], f32) -> Vec<u8> (バイナリ STL 出力)
-//! ```
-
 pub mod glb;
 pub mod mesh;
 pub mod stl;
@@ -23,7 +5,6 @@ pub mod stl;
 pub use mesh::{Mesh, MeshKind, MeshStats, build_meshes};
 pub use stl::{export_building_stl, meshes_to_stl_binary, scale_for_ratio};
 
-/// 後方互換: Building を .glb バイトに変換する従来の 1-shot API
 pub fn export_building(bldg: &cad_core::Building) -> (Vec<u8>, MeshStats) {
     let meshes = build_meshes(bldg);
     glb::meshes_to_glb(&bldg.name, &meshes)
@@ -43,7 +24,6 @@ mod tests {
 
     #[test]
     fn build_meshes_is_called_by_export_building() {
-        // build_meshes と export_building が同じ mesh 数を返すこと
         let b = Building::new("test");
         let meshes = build_meshes(&b);
         let (_, stats) = export_building(&b);

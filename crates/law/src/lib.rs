@@ -1,10 +1,3 @@
-//! `gfp_law` — 日本法令コーパス（`Kohei-Wada/houritsu`）の PageIndex 型階層ツリー探索エンジンと stdio MCP サーバ（spec/design 45）。
-//!
-//! - [`frontmatter`]: `houritsu` の YAML frontmatter（`law_id`, `title`, `abbrev`, `category`, `revision_id`, `amendment`, `source`）解析
-//! - [`tree`]: Markdown 見出し階層からの PageIndex 階層ツリー（`node_id`, `title`, `article`, `start_line`, `end_line`, `children`）構築・条文抽出・未施行改正（`upcoming`）との条単位差分・キーワード逆引き
-//! - [`corpus`]: ローカルの `houritsu` コーパス（`main` & `upcoming`）と内蔵コア法令シードの統合・同期
-//! - [`mcp`]: `gfp-law --mcp-stdio` の 5 ツール（`law_browse`, `law_structure`, `law_content`, `law_search`, `law_sync`）
-
 pub mod corpus;
 pub mod frontmatter;
 pub mod mcp;
@@ -155,7 +148,7 @@ source: "https://laws.e-gov.go.jp/law/325AC0000000201"
         let root = &tree[0];
         assert_eq!(root.node_id, "0000");
         assert_eq!(root.title, "建築基準法");
-        assert_eq!(root.children.len(), 2); // 第一章 と 附則
+        assert_eq!(root.children.len(), 2);
 
         let chap1 = &root.children[0];
         assert_eq!(chap1.node_id, "0001");
@@ -174,7 +167,6 @@ source: "https://laws.e-gov.go.jp/law/325AC0000000201"
             "附則の第一条は本則の第一条と混同しない"
         );
 
-        // max_depth=2 なら章・附則見出しまでで条は折りたたまれる
         let pruned = filter_tree(&tree, None, Some(2));
         assert_eq!(pruned[0].children.len(), 2);
         assert!(pruned[0].children[0].children.is_empty());
@@ -182,7 +174,6 @@ source: "https://laws.e-gov.go.jp/law/325AC0000000201"
 
     #[test]
     fn extract_nodes_and_compute_upcoming_diff_per_article() {
-        // 第1条（未施行改正でも不変）と第2条（未施行改正で変更あり）を同時に引く
         let extracted = extract_nodes(
             SAMPLE_MAIN,
             &[],
@@ -237,7 +228,6 @@ source: "https://laws.e-gov.go.jp/law/325AC0000000201"
 
         let mcp = LawMcp::new(tmp.path().to_path_buf());
 
-        // 1. law_browse
         let browse = mcp.law_browse(Parameters(BrowseArgs {
             category: Some("建築・住宅".into()),
             query: Some("建基法".into()),
@@ -251,7 +241,6 @@ source: "https://laws.e-gov.go.jp/law/325AC0000000201"
         assert_eq!(browse_v["laws"][0]["has_upcoming_amendment"], true);
         assert_eq!(browse_v["laws"][0]["origin"], "local");
 
-        // 2. law_structure
         let structure = mcp.law_structure(Parameters(StructureArgs {
             law_id: "325AC0000000201".into(),
             parent_node_id: Some("0001".into()),
@@ -268,7 +257,6 @@ source: "https://laws.e-gov.go.jp/law/325AC0000000201"
             3
         );
 
-        // 3. law_search
         let search = mcp.law_search(Parameters(SearchArgs {
             query: "延焼のおそれ".into(),
             category: None,
@@ -284,7 +272,6 @@ source: "https://laws.e-gov.go.jp/law/325AC0000000201"
             .unwrap()
             .to_string();
 
-        // 4. law_content (by node_id from search)
         let content = mcp.law_content(Parameters(ContentArgs {
             law_id: "325AC0000000201".into(),
             node_ids: Some(vec![hit_node]),
@@ -298,7 +285,6 @@ source: "https://laws.e-gov.go.jp/law/325AC0000000201"
         );
         assert_eq!(content_v["nodes"][0]["upcoming_diff"]["changed"], true);
 
-        // 5. 内蔵シードの建築基準法施行令（ローカルファイル未配置でも引ける）
         let order_content = mcp.law_content(Parameters(ContentArgs {
             law_id: "325CO0000000338".into(),
             node_ids: None,
@@ -314,7 +300,6 @@ source: "https://laws.e-gov.go.jp/law/325AC0000000201"
                 .contains("二・一メートル以上")
         );
 
-        // 6. law_sync status
         let sync_st = mcp.law_sync(Parameters(SyncArgs {
             action: Some("status".into()),
         }));
@@ -323,7 +308,6 @@ source: "https://laws.e-gov.go.jp/law/325AC0000000201"
         assert_eq!(sync_v["status"]["local_main_laws"], 1);
         assert_eq!(sync_v["status"]["local_upcoming_laws"], 1);
 
-        // コーパス単体でも未同期ディレクトリで内蔵シードが返る（読み仮名検索・不正 law_id 拒否も確認）
         let empty_tmp = tempfile::tempdir().unwrap();
         let empty_corpus = LawCorpus::new(empty_tmp.path().to_path_buf());
         assert_eq!(empty_corpus.browse(None, None, false, 10).len(), 3);

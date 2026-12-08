@@ -1,19 +1,8 @@
-//! 階層間 / 空間間の動線接続 (A3: ramp connector backlog)
-//!
-//! design-spec で `connects-to "studio-basement" via="ramp"` と表現される
-//! 「階段ではない動線」を schema 上で表す。Stair / Doorway も将来的に同 enum
-//! へ追加予定。
-//!
-//! 居場所: [`crate::building::Building::connectors`] (Phase 1 は `#[kdl(skip)]`、
-//! Phase 2 で `#[kdl(children)]` 化を検討)。
-
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-/// 動線接続 (将来的に Stair / Doorway を variant 追加)
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum Connector {
-    /// スロープ
     Ramp(Ramp),
 }
 
@@ -37,28 +26,17 @@ impl Connector {
     }
 }
 
-/// スロープの実体
-///
-/// `gradient_pct` / `length_m` / `width_m` は solver が後で埋める想定で
-/// `Option<f64>`。 design-spec 段階では「ramp で繋ぐ」事実のみ確定し、
-/// 物理寸法は配置決定後に推論する。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Ramp {
     pub id: Uuid,
-    /// スロープの始点側 (= access_from)
     pub from: ConnectorEndpoint,
-    /// スロープの終点側 (= connects_to.target)
     pub to: ConnectorEndpoint,
-    /// 勾配 (%、上り側を正)。solver 未実装段階は None
     pub gradient_pct: Option<f64>,
-    /// スロープ全長 (m)。solver 未実装段階は None
     pub length_m: Option<f64>,
-    /// 有効幅員 (m)。 None = solver default 適用
     pub width_m: Option<f64>,
 }
 
 impl Ramp {
-    /// 最小情報 (from / to のみ) で作成。物理寸法は後で埋める。
     pub fn new(from: ConnectorEndpoint, to: ConnectorEndpoint) -> Self {
         Self {
             id: Uuid::now_v7(),
@@ -71,15 +49,9 @@ impl Ramp {
     }
 }
 
-/// Connector の端点参照 (空間 + 必要なら階)
-///
-/// 空間名は同一 Building 内でユニークである前提。複数階に同名 Space がある
-/// 場合は `floor_name` を併記して曖昧性を解消する。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ConnectorEndpoint {
-    /// 接続先 Space の name
     pub space_name: String,
-    /// 接続先 Floor の name (省略時は同一 Building 内一意名で解決)
     pub floor_name: Option<String>,
 }
 

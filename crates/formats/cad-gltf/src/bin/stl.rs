@@ -1,11 +1,3 @@
-//! Building JSON を読んで .stl (バイナリ) を書き出す CLI（製作出力 v0）
-//!
-//! 使い方:
-//! ```text
-//! cargo run -p cad-gltf --bin cad-gltf-stl -- <input.json> <output.stl> [<ratio>]
-//! ```
-//! `<ratio>` は模型縮尺の分母（既定 200 = 1:200）。出力は **mm 単位・Z-up**。
-
 use cad_core::Building;
 use std::fs;
 use std::path::PathBuf;
@@ -27,7 +19,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let stl = cad_gltf::export_building_stl(&bldg, scale);
     fs::write(&output, &stl)?;
 
-    // 三角形数 = (バイト長 - ヘッダ84) / 50
     let tri = stl.len().saturating_sub(84) / 50;
     println!("=== cad-gltf STL export ===");
     println!("入力     : {}", input.display());

@@ -1,16 +1,9 @@
-//! `cad_plan` の表示リストを、描画の入力（`scene::Drawing`）に写す。
-//! この crate で `cad_plan` を知るのはここだけ（`tests/layering.rs` が見張る）。
-//!
-//! 見た目の継承と文字の書式は `cad_plan` が解く（`resolved_items` と `format_text_runs`）。
-//! ここは、長さの単位と色を描画の型に直すだけ。
-
 use cad_plan::display_list::{
     DisplayList, Length, ResolveError, Shape as PlanShape, format_text_runs,
 };
 
 use crate::scene::{Drawing, Item, MAX_COORDINATE, Paint, Rgba, Shape};
 
-/// 表示リストのうち、この描画がまだ扱えないもの。呼び出し側は SVG の表示に戻す。
 #[derive(Debug, thiserror::Error)]
 pub enum Unsupported {
     #[error("下図の画像はまだ描けない")]
@@ -43,10 +36,8 @@ fn rgba(color: Option<[u8; 3]>, alpha: f64) -> Option<Rgba> {
     })
 }
 
-/// 表示リストを描画の入力に写す。座標は表示範囲の左上を原点にする。
 pub fn drawing(list: &DisplayList) -> Result<Drawing, Unsupported> {
     let [ox, oy, w, h] = list.view_box;
-    // 原点は有限なら良い（座標は原点との差で持つ）。大きさは、0 以上で、描画が扱える範囲に収まること。
     let size = [w as f32, h as f32];
     let origin_ok = ox.is_finite() && oy.is_finite();
     let size_ok = size.iter().all(|v| (0.0..=MAX_COORDINATE).contains(v));
@@ -55,13 +46,10 @@ pub fn drawing(list: &DisplayList) -> Result<Drawing, Unsupported> {
     }
     let p = |[x, y]: [f64; 2]| [(x - ox) as f32, (y - oy) as f32];
     let resolved = list.resolved_items()?;
-    // 最上位の group の番号をそのまま使う。group の外の項目（背景、題）は、
-    // どの group とも重ならない番号を 1 つずつ振り、別のまとまりにする。
     let mut loose = u32::MAX;
     let mut items = Vec::with_capacity(resolved.len());
     for item in resolved {
         let shape = match item.shape {
-            // 選択用の印。図には描かない（解決済みの項目には出てこないが、形としては残っている）。
             PlanShape::Point { .. } => continue,
             PlanShape::Image { .. } => return Err(Unsupported::Image),
             PlanShape::Background => Shape::Background,
@@ -106,7 +94,6 @@ pub fn drawing(list: &DisplayList) -> Result<Drawing, Unsupported> {
                 .iter()
                 .map(|d| mm(*d))
                 .collect::<Result<_, _>>()?,
-            // 文字の大きさが無い文字は、解決の段階でエラーになる。文字以外では使わない。
             font_size: style.font_size.map(mm).transpose()?.unwrap_or(0.0),
             anchor_middle: style.text_anchor_middle,
         };
@@ -122,8 +109,6 @@ pub fn drawing(list: &DisplayList) -> Result<Drawing, Unsupported> {
             shape,
             paint,
         };
-        // 扱えない数を素片に渡さない。単精度に直したあとの値で確かめる（倍精度では有限でも、
-        // 単精度で無限大になる大きさがある）。呼び出し側は、この図を SVG の表示に任せる。
         if !converted.is_drawable() {
             return Err(Unsupported::OutOfRange {
                 command: item.command_index,

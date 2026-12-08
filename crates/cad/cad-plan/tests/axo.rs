@@ -1,5 +1,3 @@
-//! 建物の俯瞰（アクソメ、spec 16 REQ-PLAN-012）。壁を開口で切った箱と部屋の床を、斜め上から平行投影で描く。
-
 use base64::Engine as _;
 use cad_plan::axo::{Camera, ScreenTri, ViewFrom, floors_up_to, rasterize, render_axo, wall_boxes};
 use cad_plan::mcp::{PlanMcp, RenderInput, WriteInput};
@@ -9,7 +7,6 @@ use rmcp::handler::server::wrapper::Parameters;
 
 const SAMPLE: &str = include_str!("fixtures/sample-house.gfp");
 
-// 設計記録: 静止画と、GUIで見回すための形状を同じSVGで運ぶ。
 fn orbit_data(svg: &str) -> serde_json::Value {
     let encoded = svg
         .split_once("<metadata id=\"gfp-orbit-scene\" data-encoding=\"base64\">")
@@ -92,7 +89,6 @@ fn orbit_geometry_keeps_back_faces_openings_and_storey_heights() {
     );
 }
 
-/// sample-house に 2 階（X1–X3 × Y1–Y3、外壁 4 枚と窓 1 つ、部屋 1 つ）を足した文書
 fn two_storey() -> String {
     SAMPLE.replace(
         "        dim from=\"X1/Y1\" to=\"X5/Y1\" offset=-1200\n    }\n",
@@ -105,14 +101,12 @@ fn walls_are_cut_into_boxes_at_their_openings() {
     let plan = parse(SAMPLE).unwrap();
     let floor = &plan.building.floors[0];
     let boxes = wall_boxes(&plan, floor);
-    // W1 (X3/Y1 → X3/Y3、厚 120) に引き戸 D1 (at=1365、幅 780、高 2000): 手前・垂れ壁・奥の 3 つ
     let w1: Vec<_> = boxes.iter().filter(|b| b.name == "W1").collect();
     assert_eq!(w1.len(), 3, "{w1:?}");
     let head: Vec<_> = w1.iter().filter(|b| b.z0 > 0.0).collect();
     assert_eq!(head.len(), 1, "垂れ壁は 1 つ");
     assert_eq!((head[0].z0, head[0].z1), (2000.0, 2900.0));
     assert!((head[0].length() - 780.0).abs() < 1e-6);
-    // 壁の端が他の壁に当たるところは厚さの半分だけ伸ばして隅を埋める (60 + 4550 + 60)
     let total: f64 = w1
         .iter()
         .filter(|b| b.z0 == 0.0)
@@ -120,7 +114,6 @@ fn walls_are_cut_into_boxes_at_their_openings() {
         .sum::<f64>()
         + 780.0;
     assert!((total - 4670.0).abs() < 1e-6, "{total}");
-    // 窓 AW1 (腰 0、高 2000) は腰壁なし・垂れ壁だけ
     let ew_s: Vec<_> = boxes.iter().filter(|b| b.name == "EW-S").collect();
     assert_eq!(ew_s.len(), 3, "{ew_s:?}");
     assert!(
@@ -142,7 +135,6 @@ fn windows_with_a_sill_keep_the_wall_below() {
         .into_iter()
         .filter(|b| b.name == "2S")
         .collect();
-    // 2 階の床 2900 から: 腰壁 2900–3800、垂れ壁 4900–5500
     assert!(
         boxes.iter().any(|b| (b.z0, b.z1) == (2900.0, 3800.0)),
         "{boxes:?}"
@@ -305,12 +297,10 @@ async fn plan_render_with_view_axo_writes_the_3d_sheet() {
 
 #[test]
 fn rooms_hidden_behind_walls_get_no_name() {
-    // 南西から 1F だけ: 西の外壁の陰に入る部屋もある。見えている部屋だけ名前が出る
     let plan = parse(SAMPLE).unwrap();
     let all = render_axo(&plan, "1F", ViewFrom::Sw).unwrap();
     let labels = all.matches("data-kind=\"room-label\"").count();
     assert!(labels >= 1, "見える部屋には名前");
-    // 壁を高さ 50 m にすると、どの部屋の床も壁の陰に入る
     let tall = SAMPLE.replace("height=2900", "height=50000");
     let svg = render_axo(&parse(&tall).unwrap(), "1F", ViewFrom::Sw).unwrap();
     assert!(

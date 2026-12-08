@@ -1,18 +1,3 @@
-//! stdio MCP — Agent が建物を作る 8 つの tool。
-//!
-//! - `plan_read` / `plan_write` / `plan_patch`: 文書を読む・書く・直す (毎回、文書全体を検証)
-//! - `plan_render`: 平面図 (svg / png)。階に `underlay` があれば頁の画像を半透明で敷く。
-//!   `view="axo"` ならその階までを積んだ建物の立体 (アクソメ、`GFP/<文書名>-3D`)、`view="elev"` なら
-//!   階の展開図 (実測メモから清書、`GFP/<文書名>-展開-<室名>`)
-//! - `plan_export`: cad-core に写して dxf / glb / json、清書の PDF (平面図と展開図を A3 の頁に)
-//! - `plan_quantities`: 展開図から積算の明細行に渡す数量 (確度と式つき。単価は出さない)
-//! - `plan_trace`: 既存図面 (PDF) の頁から下図 (`underlay`) と壁候補 (`sketch`) を起こして文書に入れる
-//! - `plan_unfold`: 平面の部屋から展開図 (`elevation`) を起こして文書に入れる (天井高は呼び手が渡す)
-//!
-//! サーバは状態を持たない。書くパスは `<案件>/GFP/` からの相対パスだけ、読む PDF は案件フォルダからの
-//! 相対パスだけ (絶対・`..`・外向き symlink は拒否 — 積算 MCP の `resolve_in_case` と同じ規律)。
-//! 書き込みは temp + rename。
-
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
@@ -38,16 +23,11 @@ use crate::{
     validate,
 };
 
-/// 文書の既定のファイル名 (`<案件>/GFP/plan.gfp`)
 pub const DEFAULT_PLAN: &str = "plan.gfp";
-/// 案件フォルダ直下の GFP の可視フォルダ (gfp-app `workspace::CASE_DIR_NAME` と同じ値)
 pub const GFP_DIR: &str = "GFP";
-/// 案件フォルダを渡す env (gfp-app の注入と gfp-estimate の `case_sources` と同じ値)
 pub const ENV_CASE_DIR: &str = "GFP_CASE_DIR";
-/// 下図の頁を描く dpi。A3 で 1654 × 1170 px、png は数百 KB (SVG に data URI で埋めるので抑える)
 pub const UNDERLAY_DPI: u32 = 100;
 
-/// tool の返答。本文は JSON テキスト 1 本 (成功も失敗も)。
 #[derive(Debug, serde::Serialize)]
 #[serde(untagged)]
 pub enum ToolReply {
@@ -94,7 +74,6 @@ impl IntoCallToolResult for ToolReply {
     }
 }
 
-/// 案件フォルダの `GFP/` に閉じたパス解決。
 #[derive(Debug, Clone)]
 pub struct Case {
     case_dir: PathBuf,
@@ -173,14 +152,12 @@ impl Case {
     }
 }
 
-/// ファイル名に使えない文字 (`/` と `\\`) を `_` に
 fn file_tag(s: &str) -> String {
     s.chars()
         .map(|c| if c == '/' || c == '\\' { '_' } else { c })
         .collect()
 }
 
-/// png の (幅, 高さ) px (IHDR)。png でなければ None
 fn png_size(png: &[u8]) -> Option<(u32, u32)> {
     if png.len() < 24 || &png[..8] != b"\x89PNG\r\n\x1a\n" || &png[12..16] != b"IHDR" {
         return None;
@@ -189,7 +166,6 @@ fn png_size(png: &[u8]) -> Option<(u32, u32)> {
     Some((be(16), be(20)))
 }
 
-/// temp + rename で書く (書きかけを残さない)。
 fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -203,7 +179,6 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
     })
 }
 
-/// 相対パスの表示 (`GFP/plan.gfp`)
 fn shown(rel: &str) -> String {
     format!("{GFP_DIR}/{rel}")
 }
@@ -318,7 +293,6 @@ impl PlanMcp {
         }
     }
 
-    /// (絶対パス, 表示用の相対パス)
     fn locate(&self, path: Option<&str>) -> Result<(PathBuf, String), ToolReply> {
         let rel = path
             .map(str::trim)
@@ -342,7 +316,6 @@ impl PlanMcp {
         })
     }
 
-    /// 現在の本文の読取・編集・検証・版記録・文書公開までstoreの同じ排他に入れる。
     fn validate_and_write(
         &self,
         abs: &Path,
@@ -487,7 +460,6 @@ impl PlanMcp {
                 ));
             }
         };
-        // 下図 (平面図の階に underlay があれば頁を描いて敷く。描けなくても平面図は返す)
         let mut underlay_error: Option<String> = None;
         let rendered = match axo_from {
             Some(from) => axo::render_axo(&plan, &i.floor, from),
@@ -517,7 +489,6 @@ impl PlanMcp {
             .and_then(|s| s.to_str())
             .unwrap_or("plan")
             .to_string();
-        // 立体は 1 枚 (`<文書名>-3D`)。図面パネルでは階のタブの隣に「3D」として出る
         let floor_tag: String = match axo_from {
             Some(_) => "3D".to_string(),
             None => i
@@ -571,8 +542,6 @@ impl PlanMcp {
         ToolReply::ok(out)
     }
 
-    /// 階の展開図を 1 室 1 枚で描く (`GFP/<文書名>-展開-<室名>.svg` / png、同じ室名が別の階にもあれば
-    /// `<文書名>-展開-<階> <室名>`)。図面パネルではタブになる
     fn render_elevations(
         &self,
         plan: &Plan,
@@ -604,11 +573,9 @@ impl PlanMcp {
                 Ok(s) => s,
                 Err(e) => return ToolReply::message(e.to_string()),
             };
-            // 同じ名前の展開図が別の階にもあれば階を前に付ける (plan-展開-2F WC.svg)
             let label = elev::elevation_label(plan, floor, &name);
             let base = format!("{stem}-展開-{}", file_tag(&label));
             if label != name {
-                // 1 つの階にしか無かった時に描いた図 (階なしの名前) は、どの階のものか分からないので消す
                 for ext in ["svg", "png"] {
                     let old_rel = format!("{stem}-展開-{}.{ext}", file_tag(&name));
                     if let Ok(old) = self.case.resolve(&old_rel)
@@ -663,7 +630,6 @@ impl PlanMcp {
         }))
     }
 
-    /// 階の `underlay` の頁を pdftoppm で描く (SVG に埋める画像)
     fn load_underlay(&self, u: &Underlay) -> Result<UnderlayImage, String> {
         let abs = self.case.resolve_source(&u.pdf)?;
         let png = cad_pdf::render_region(&abs, u.page as usize, None, UNDERLAY_DPI)
@@ -871,7 +837,6 @@ impl PlanMcp {
             ));
         }
         let q = qty::quantities(&plan);
-        // 工事の範囲・建具の扱い (行にする前に聞く) を先に、展開図の要確認 (数量の確度) を後に
         let to_confirm: Vec<&String> = q
             .to_confirm
             .iter()
@@ -924,7 +889,6 @@ impl PlanMcp {
             }));
         }
         let format = i.format.trim().to_ascii_lowercase();
-        // 清書の PDF は図面の題 (頁の並び) も返す
         let mut sheet_titles: Vec<String> = Vec::new();
         let (ext, bytes) = match format.as_str() {
             "dxf" => ("dxf", bridge::export_dxf(&plan, "jwcad")),
@@ -981,7 +945,6 @@ impl PlanMcp {
     }
 }
 
-/// Agent が最初に読む案内。書式の要点と例をここに置く (docs を読みに行かなくて済むように)。
 pub const INSTRUCTIONS: &str = r##"gfp-plan — 建築の図面文書 (KDL) を作る・直す・見る・数量を出す。1 建物 = 1 ファイル (<案件>/GFP/plan.gfp)。
 
 流れ: plan_write で文書を書く → 報告 (面積・違反・注意) を見る → plan_render で png を描いて Read で見る → plan_patch で直す → plan_export で dxf / glb。清書を渡すときは plan_export format="pdf" (平面図と展開図を A3 の頁に。原寸で印刷すると縮尺どおり) → abs_path を利用者に伝える。

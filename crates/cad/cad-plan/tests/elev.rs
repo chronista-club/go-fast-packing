@@ -1,6 +1,3 @@
-//! 展開図（実測メモから清書、spec 16 REQ-PLAN-013）。部屋の面を寸法の列で起こし、
-//! 書いていない値（未記入・仮置き・要確認）を描き分けて返す。
-
 use cad_plan::elev::render_elevation;
 use cad_plan::mcp::{PlanMcp, RenderInput, WriteInput};
 use cad_plan::svg::render_png;
@@ -9,7 +6,6 @@ use rmcp::handler::server::wrapper::Parameters;
 
 const SURVEY: &str = include_str!("fixtures/survey-washitsu.gfp");
 
-/// 1 面だけの文書（face の中身を差し替えて違反を試す）
 fn one_face(attrs: &str, body: &str) -> String {
     format!(
         "gfp version=1\nbuilding \"b\" {{\n    floor \"1F\" level=0 height=2400 {{\n        elevation \"洋室\" height=2400 {{\n            face \"東\" {attrs} {{\n{body}\n            }}\n        }}\n    }}\n}}\n"
@@ -40,13 +36,11 @@ fn the_survey_memo_reads_and_reports_widths_and_wall_areas() {
     let names: Vec<&str> = e.faces.iter().map(|f| f.name.as_str()).collect();
     assert_eq!(names, ["東", "南", "西", "北"]);
 
-    // 東: 全幅は書いてある、左端は未記入 → 差引 890
     let east = &e.faces[0];
     assert_eq!(east.width_mm, 2950.0);
     assert!(!east.width_from_chain);
     assert_eq!(east.chain_mm, [890.0, 830.0, 170.0, 990.0, 70.0]);
     assert_eq!(east.derived_segments, [1]);
-    // 壁面積 = 2.95 × 2.32、開口 = 0.89 × 1.82 + 0.99 × 0.925
     assert!((east.gross_m2 - 6.844).abs() < 1e-9, "{}", east.gross_m2);
     assert!(
         (east.openings_m2 - 2.53555).abs() < 1e-9,
@@ -55,15 +49,12 @@ fn the_survey_memo_reads_and_reports_widths_and_wall_areas() {
     );
     assert!((east.net_m2 - (6.844 - 2.53555)).abs() < 1e-9);
 
-    // 西: 全幅は書いていない → 寸法の列の合計
     let west = &e.faces[2];
     assert_eq!(west.width_mm, 2945.0);
     assert!(west.width_from_chain);
     assert!(west.derived_segments.is_empty());
 
-    // 南・北: 列が無ければ全幅 1 区間
     assert_eq!(e.faces[1].chain_mm, [2820.0]);
-    // 北: 幅いっぱいのふすま。高さは書いていないので上の帯 230 の下端まで = 2,320 − 230
     let north = &e.faces[3];
     assert!(
         (north.openings_m2 - 2.82 * 2.09).abs() < 1e-9,
@@ -97,12 +88,10 @@ fn blanks_guesses_and_checks_become_the_to_confirm_list() {
         "{list:?}"
     );
     assert!(has("西: 柱の上の「250 / 250」は何の寸法か"), "{list:?}");
-    // 高さを書いていない開口は、上の帯からの差引
     assert!(
         has("北: ふすまの高さ (2,090) は天井高 2,320 − 上部 230 の差引"),
         "{list:?}"
     );
-    // 要確認でない書き込みは入らない
     assert!(!has("開口の記載なし"), "{list:?}");
 }
 
@@ -116,9 +105,7 @@ fn opposite_faces_that_disagree_are_kept_and_warned() {
             .any(|m| m.contains("東 2,950 と 西 2,945 が 5 mm 違う")),
         "{w:?}"
     );
-    // 南北は同じ幅なので言わない
     assert!(!w.iter().any(|m| m.contains("南 2,820")), "{w:?}");
-    // 要確認にも並ぶ（図の横に書く材料）
     let list = &report.floors[0].elevations[0].to_confirm;
     let pair: Vec<&String> = list.iter().filter(|s| s.contains("5 mm 違う")).collect();
     assert_eq!(pair.len(), 1, "向かい合う面の差は一覧に 1 回: {list:?}");
@@ -135,7 +122,6 @@ fn a_chain_that_does_not_add_up_is_warned_not_fixed() {
             .any(|m| m.contains("寸法の列の合計 2,900 と全幅 2,950 が 50 mm 違う")),
         "{w:?}"
     );
-    // 位置は列のまま (全幅に合わせて伸ばさない)
     let plan = parse(&text).unwrap();
     let report = check(&plan);
     assert_eq!(
@@ -246,7 +232,6 @@ fn a_floor_with_only_elevations_does_not_ask_for_exterior_walls() {
 fn the_sheet_draws_every_face_with_blanks_and_guesses_marked() {
     let plan = parse(SURVEY).unwrap();
     let svg = render_elevation(&plan, "1F", "和室").unwrap();
-    // A3 原寸（印刷すると縮尺どおり）
     assert!(
         svg.contains(r#"width="420mm" height="297mm""#),
         "{}",
@@ -263,10 +248,8 @@ fn the_sheet_draws_every_face_with_blanks_and_guesses_marked() {
             "面 {f}"
         );
     }
-    // 差引は（ ）、列の合計の全幅はそう書く
     assert!(svg.contains("(890)"));
     assert!(svg.contains("2,945（寸法列合計）"));
-    // 仮置きは破線、測った開口は実線
     let window = svg
         .split("<g ")
         .find(|g| g.contains(r#"data-kind="opening" data-name="窓""#))
@@ -278,12 +261,9 @@ fn the_sheet_draws_every_face_with_blanks_and_guesses_marked() {
         .find(|g| g.contains(r#"data-kind="opening" data-name="東-1""#))
         .expect("東の左端の開口");
     assert!(!solid.contains("stroke-dasharray"), "{solid}");
-    // 測った高さは寸法、仮置きの高さは寸法にしない
     assert!(svg.contains(">1,820<"));
     assert!(!svg.contains(">1,050<"), "仮置きの腰高を寸法として描かない");
-    // 区間に置いた書き込みと、面の横の要確認
     assert!(svg.contains("パテ？"));
-    // そのまま残す建具と、差引の高さ
     assert!(svg.contains("ふすま（そのまま）"));
     let derived = svg
         .lines()
@@ -294,7 +274,6 @@ fn the_sheet_draws_every_face_with_blanks_and_guesses_marked() {
         "差引は琥珀: {derived}"
     );
     assert!(svg.contains("5 mm 違う"));
-    // vision 用の png にも描ける
     let png = render_png(&svg).unwrap();
     assert_eq!(&png[1..4], b"PNG");
 }
@@ -316,8 +295,6 @@ fn unknown_elevation_is_an_error() {
 
 #[tokio::test]
 async fn the_same_room_name_on_two_floors_gets_a_sheet_each() {
-    // 1F と 2F の WC が同じ GFP/plan-展開-WC.svg に描かれ、後から描いた階が前の階を消していた
-    // (実機確認 2026-10-26)。2 つの階にある名前だけ階を前に付ける (図面パネルのタブは「2F WC 展開図」)
     let two = r#"gfp version=1
 building "b" {
     floor "1F" level=0 height=2400 {
@@ -347,7 +324,6 @@ building "b" {
     let case = tempfile::tempdir().unwrap();
     let gfp = case.path().join("GFP");
     std::fs::create_dir_all(&gfp).unwrap();
-    // WC が 1 つの階にしか無かった時に描いた図 (もう誰の図か分からない)
     std::fs::write(gfp.join("plan-展開-WC.svg"), "<svg>old</svg>").unwrap();
     std::fs::write(gfp.join("plan-展開-WC.png"), "old").unwrap();
     let m = PlanMcp::new(case.path().to_path_buf());
@@ -388,7 +364,6 @@ building "b" {
     }
     assert!(!gfp.join("plan-展開-WC.svg").exists(), "前の図は消す");
     assert!(!gfp.join("plan-展開-WC.png").exists());
-    // 図の題もタブと同じ呼び名
     let svg = std::fs::read_to_string(case.path().join("GFP/plan-展開-2F WC.svg")).unwrap();
     assert!(
         svg.contains("<title>2F WC 展開図</title>"),
@@ -410,7 +385,6 @@ async fn plan_render_with_view_elev_writes_a_sheet_per_room() {
         }))
         .await;
     assert!(w.is_success(), "{w}");
-    // 書いた時の報告に要確認が並ぶ（Agent が利用者に聞く材料）
     assert!(w.to_string().contains("to_confirm"), "{w}");
     let r = m
         .plan_render(Parameters(RenderInput {
@@ -433,7 +407,6 @@ async fn plan_render_with_view_elev_writes_a_sheet_per_room() {
     assert_eq!(sheet["png_path"], "GFP/実測-展開-和室.png");
     assert!(case.path().join("GFP/実測-展開-和室.png").is_file());
 
-    // 展開図の無い階は、書き方の手がかりを返す
     let plain = tempfile::tempdir().unwrap();
     let m = PlanMcp::new(plain.path().to_path_buf());
     m.plan_write(Parameters(WriteInput {
@@ -456,7 +429,6 @@ async fn plan_render_with_view_elev_writes_a_sheet_per_room() {
 
 #[test]
 fn the_example_in_the_instructions_is_a_valid_survey() {
-    // Agent は instructions の例を手本に書く。例そのものが検証に通ること
     let ins = cad_plan::mcp::INSTRUCTIONS;
     let start =
         ins.find("展開図の例 (実測メモ):\n").expect("例がある") + "展開図の例 (実測メモ):\n".len();
@@ -518,7 +490,6 @@ fn lines_mark_edges_and_heights_seen_in_the_memo() {
 
 #[test]
 fn an_opening_without_height_reaches_the_band_above_it() {
-    // 腰高があれば、その分も引く: 2,400 − 400 − 900 = 1,100
     let text = one_face(
         "width=1800",
         "                band \"垂れ壁\" depth=400\n                opening \"窓\" span=1 sill=900",
@@ -534,7 +505,6 @@ fn an_opening_without_height_reaches_the_band_above_it() {
         "{:?}",
         e.to_confirm
     );
-    // 上に帯が無ければ高さが決まらない
     let errs = errors_of(&one_face(
         "width=1800",
         "                opening \"窓\" span=1 sill=900",
@@ -578,7 +548,6 @@ fn finishes_name_known_parts_once() {
 
 #[test]
 fn many_narrow_faces_take_more_columns_at_a_standard_scale() {
-    // 面の多い部屋 (平面から起こしたホール等)。2 列 5 段だと標準でない縮尺 (1:117 等) になっていた。4 列 3 段で 1:50
     let faces: String = (1..=10)
         .map(|i| format!("            face \"面{i}\" width=900\n"))
         .collect();

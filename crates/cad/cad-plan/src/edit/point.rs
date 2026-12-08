@@ -1,4 +1,3 @@
-//! 仮参照名付きの新設点候補を既存参照または新しい point に解決する。保存はしない。
 use kdl::{KdlDocument, KdlEntry, KdlEntryFormat, KdlNode, KdlValue};
 
 use super::node::{child_doc, choose_name_reserved, floor_nodes, quoted_entry, resolve_point};
@@ -42,7 +41,6 @@ pub(super) fn prepare(
     {
         return Err(invalid());
     }
-    // 新設候補以外の参照は元文書で検査し、採番で未定義の参照を満たさない。
     for name in endpoints {
         if !names.contains(name) {
             resolve_point(doc, nodes, name)?;
@@ -53,7 +51,6 @@ pub(super) fn prepare(
     let mut added = Vec::new();
     for point in points {
         let (x, y) = (point.x, point.y);
-        // 一つ目に足した点も再利用し、更新済みのspanで次を挿す。
         let current =
             KdlDocument::parse_v2(&next).map_err(|e| EditError::Document(e.to_string()))?;
         let nodes = floor_nodes(&current, floor)?;
@@ -102,8 +99,6 @@ pub(super) fn prepare(
     Ok((next, references, added))
 }
 
-// 階のpointを文書順で優先し、続いてgridのx、yを文書順で探す。
-// 候補は通常の参照解決に通し、曖昧・非有限の定義を黙って採用しない。
 fn existing(doc: &KdlDocument, nodes: &KdlDocument, pt: Pt) -> Result<Option<String>, EditError> {
     for node in nodes.nodes().iter().filter(|n| n.name().value() == "point") {
         if let Some(name) = node.get(0).and_then(KdlValue::as_string)

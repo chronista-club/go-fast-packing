@@ -1,8 +1,3 @@
-//! フィクスチャマニフェスト (fixtures/manifest.toml) の読み込み
-//!
-//! サンプルPDFのメタデータ、期待値、所属するコンプライアンス層を
-//! 単一の TOML ファイルから読み込む。
-
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -11,7 +6,6 @@ use serde::Deserialize;
 use crate::accuracy::Expected;
 use crate::error::{PdfError, Result};
 
-/// `fixtures/manifest.toml` 全体
 #[derive(Debug, Clone, Deserialize)]
 pub struct Manifest {
     pub schema_version: String,
@@ -21,21 +15,14 @@ pub struct Manifest {
     pub references: HashMap<String, String>,
 }
 
-/// 1 サンプル = 1 PDF (+ 補助PDF)
 #[derive(Debug, Clone, Deserialize)]
 pub struct Sample {
     pub id: String,
     pub category: String,
     pub title: String,
-    /// メイン PDF (通常は平面図)
     pub primary_pdf: String,
-    /// 解析対象ページ (0-indexed、default 0)
     #[serde(default)]
     pub page_index: usize,
-    /// 複数階 PDF の各階ページ (0-indexed)
-    /// 指定されている場合、各ページを別の Floor として集計し延床面積を正確化。
-    /// 例: `pages = [22, 23]` → 1F と 2F を別 Floor として解析。
-    /// 空なら `page_index` のみ使用。
     #[serde(default)]
     pub pages: Vec<usize>,
     #[serde(default)]
@@ -48,19 +35,16 @@ pub struct Sample {
     pub expected: ManifestExpected,
     #[serde(default)]
     pub compliance_layers: ComplianceLayers,
-    /// 補助 PDF (敷地図・立面図・断面図など)
     #[serde(default)]
     pub secondary_pdfs: Vec<SecondaryPdf>,
 }
 
-/// 補助 PDF 定義 (kind = "site_plan" | "elevation" | "section" | "survey")
 #[derive(Debug, Clone, Deserialize)]
 pub struct SecondaryPdf {
     pub kind: String,
     pub path: String,
 }
 
-/// 期待値 (数値・最小値等)
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct ManifestExpected {
     pub building_area_sqm: Option<f64>,
@@ -69,9 +53,7 @@ pub struct ManifestExpected {
     pub sales_floor_area_sqm: Option<f64>,
     pub wall_count_min: Option<usize>,
     pub space_count_min: Option<usize>,
-    /// 敷地面積 (m²)、敷地図から抽出される期待値
     pub site_area_sqm: Option<f64>,
-    /// 坪単価 (円/坪)、未指定なら category ベースのデフォルト
     pub unit_cost_jpy_per_tsubo: Option<f64>,
 }
 
@@ -89,9 +71,6 @@ impl From<&ManifestExpected> for Expected {
     }
 }
 
-/// サンプルが所属するコンプライアンス層 (複数可)
-///
-/// 各層は規則IDの文字列リスト。IDは `fixtures/rules/<layer>/<id>.toml` に対応。
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct ComplianceLayers {
     #[serde(default)]
@@ -117,7 +96,6 @@ impl ComplianceLayers {
 }
 
 impl Manifest {
-    /// マニフェストファイルをロード
     pub fn load(path: &Path) -> Result<Self> {
         let content = std::fs::read_to_string(path)
             .map_err(|e| PdfError::Open(format!("manifest 読込失敗 {:?}: {}", path, e)))?;
@@ -127,12 +105,10 @@ impl Manifest {
 }
 
 impl Sample {
-    /// PDF の絶対パスを解決
     pub fn pdf_path(&self, fixtures_root: &Path) -> PathBuf {
         fixtures_root.join(&self.primary_pdf)
     }
 
-    /// 指定 kind の補助 PDF を探す (kind: "site_plan", "elevation" 等)
     pub fn secondary_pdf_path(&self, fixtures_root: &Path, kind: &str) -> Option<PathBuf> {
         self.secondary_pdfs
             .iter()

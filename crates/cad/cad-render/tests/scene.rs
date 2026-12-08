@@ -1,5 +1,3 @@
-//! 描画項目から素片を作る部分の性質。GPU は使わない。
-
 use cad_render::camera::Camera;
 use cad_render::scene::{Drawing, Geometry, Item, Paint, Shape, build};
 
@@ -37,7 +35,6 @@ fn item(group: u32, shape: Shape, paint: Paint) -> Item {
     }
 }
 
-/// 塗りの三角形の面積の合計。
 fn fill_area(g: &Geometry, indices: std::ops::Range<u32>) -> f32 {
     g.fill_indices[indices.start as usize..indices.end as usize]
         .chunks(3)
@@ -54,14 +51,12 @@ fn length(a: [f32; 2], b: [f32; 2]) -> f32 {
 
 #[test]
 fn camera_fits_the_drawing_inside_the_viewport_and_centers_it() {
-    // 横長の表示域に、縦長の図。高さで決まり、左右に余白ができる。
     let cam = Camera::fit([1000.0, 2000.0], [800.0, 400.0]);
     assert!((cam.px_per_mm - 0.2).abs() < 1e-6);
     assert_eq!(cam.center, [500.0, 1000.0]);
     assert_eq!(cam.to_px([500.0, 1000.0], [800.0, 400.0]), [400.0, 200.0]);
     assert_eq!(cam.to_px([0.0, 0.0], [800.0, 400.0]), [300.0, 0.0]);
     assert_eq!(cam.to_px([1000.0, 2000.0], [800.0, 400.0]), [500.0, 400.0]);
-    // 縦長の表示域では幅で決まる。
     let cam = Camera::fit([1000.0, 2000.0], [100.0, 1000.0]);
     assert!((cam.px_per_mm - 0.1).abs() < 1e-6);
 }
@@ -87,7 +82,6 @@ fn a_solid_line_becomes_one_segment_with_its_width_and_color() {
 
 #[test]
 fn a_dashed_line_is_cut_into_dashes_and_gaps_in_drawing_mm() {
-    // 300 の線、150 の空き、60 の線、150 の空きを繰り返す。長さ 1000 の線。
     let mut paint = stroke(10.0);
     paint.dash = vec![300.0, 150.0, 60.0, 150.0];
     let g = build(&drawing(vec![item(
@@ -124,7 +118,6 @@ fn a_dash_that_crosses_the_end_is_cut_at_the_end() {
 
 #[test]
 fn a_filled_polygon_is_split_into_triangles_that_cover_its_area() {
-    // くぼみのある L 字（面積 3 × 100 × 100）。
     let points = vec![
         [0.0, 0.0],
         [200.0, 0.0],
@@ -182,7 +175,6 @@ fn a_circle_is_filled_and_outlined() {
 
 #[test]
 fn an_arc_follows_the_short_way_in_the_given_direction() {
-    // 中心 (0,0)、半径 100 の 4 分の 1。 (100,0) から (0,100) へ、y 下向きで時計回り。
     let g = build(&drawing(vec![item(
         0,
         Shape::Arc {
@@ -202,7 +194,6 @@ fn an_arc_follows_the_short_way_in_the_given_direction() {
     assert_eq!(g.lines.first().unwrap().from, [100.0, 0.0]);
     let end = g.lines.last().unwrap().to;
     assert!(length(end, [0.0, 100.0]) < 0.01);
-    // 途中の点は、中心 (0,0) から半径 100 にある。
     for l in &g.lines {
         assert!(
             (length(l.to, [0.0, 0.0]) - 100.0).abs() < 0.01,
@@ -210,7 +201,6 @@ fn an_arc_follows_the_short_way_in_the_given_direction() {
             l.to
         );
     }
-    // 逆向きの指定では、中心が反対側 (100,100) になる。
     let g = build(&drawing(vec![item(
         0,
         Shape::Arc {
@@ -280,7 +270,6 @@ fn items_are_batched_per_group_in_input_order_as_fills_lines_texts() {
         text: s.into(),
         rotation_deg: 0.0,
     };
-    // group 0 の中で 線 → 塗り → 文字 → 塗り と交互に来ても、重なっていなければ group ごとに 1 まとまりになる。
     let g = build(&drawing(vec![
         item(0, line(5000.0), stroke(1.0)),
         item(0, square(0.0), fill()),
@@ -296,7 +285,6 @@ fn items_are_batched_per_group_in_input_order_as_fills_lines_texts() {
     assert!(second.fill_indices.is_empty());
     assert_eq!((second.lines.clone(), second.texts.clone()), (1..2, 1..2));
     assert_eq!(g.texts[1].text, "b");
-    // 同じ番号が離れて現れたら、別のまとまりにする（描く順を入れ替えない）。
     let g = build(&drawing(vec![
         item(0, line(1.0), stroke(1.0)),
         item(1, line(2.0), stroke(1.0)),
@@ -320,10 +308,6 @@ fn opacity_is_carried_in_the_color_alpha() {
     );
 }
 
-/// 素片を作る計算が終わらなくなったときに、検査を確実に止める。
-/// 直す前は、数でない座標の破線が止まらず、メモリを使い切った。別の thread で作らせ、10 秒で終わらなければ
-/// 検査のプロセスごと止める（計算を後ろに残したまま、次の検査へ進まない）。
-/// 見張るのは「終わらない」ことだけ。「遅くなった」ことは、時計ではなく数で確かめる（`src/scene.rs` の中の検査）。
 fn build_or_abort(drawing: Drawing) -> Geometry {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
@@ -354,7 +338,6 @@ fn items_with_non_finite_numbers_are_not_drawn() {
     };
     let g = build_or_abort(drawing(vec![
         item(0, line([inf, 0.0]), stroke(10.0)),
-        // 直す前は、この破線を切る計算が終わらなかった。
         item(0, line([inf, 0.0]), dashed()),
         item(
             0,
@@ -400,7 +383,6 @@ fn items_with_non_finite_numbers_are_not_drawn() {
                 ..fill()
             },
         ),
-        // 見た目の数が数でないものも描かない。
         item(0, line([50.0, 0.0]), stroke(nan)),
         item(
             0,
@@ -417,7 +399,6 @@ fn items_with_non_finite_numbers_are_not_drawn() {
     assert!(g.texts.is_empty());
     assert!(g.fill_indices.is_empty());
 
-    // 図の大きさが数でないときは、背景も塗らない。
     let unsized_drawing = Drawing {
         size: [inf, 8_000.0],
         items: vec![item(0, Shape::Background, fill())],
@@ -427,7 +408,6 @@ fn items_with_non_finite_numbers_are_not_drawn() {
 
 #[test]
 fn a_very_long_dashed_line_is_built_at_once() {
-    // 扱える上限いっぱいの 1,000 km の破線。切ると 300 万本になる。切らずに 1 本で描く。
     let limit = cad_render::scene::MAX_COORDINATE;
     let g = build_or_abort(drawing(vec![item(
         0,
@@ -454,11 +434,9 @@ fn a_path_with_too_many_dashes_is_drawn_solid() {
         from: [0.0, 0.0],
         to: [length, 0.0],
     };
-    // 1 mm の線と 1 mm の空き。上限ちょうどの本数までは破線のまま。
     let limit = cad_render::scene::MAX_DASHES_PER_PATH;
     let at_limit = build_or_abort(drawing(vec![item(0, line(limit as f32 * 2.0), dashed())]));
     assert_eq!(at_limit.lines.len(), limit);
-    // 上限を超えたら、切らずに 1 本の線で描く。
     let over = build_or_abort(drawing(vec![item(
         0,
         line(limit as f32 * 2.0 + 2.0),
@@ -482,21 +460,17 @@ fn numbers_beyond_the_drawable_range_are_not_drawn() {
         dash: pattern,
         ..stroke(10.0)
     };
-    // 上限ちょうどまでは描く。超えたら描かない。
     let g = build_or_abort(drawing(vec![
         item(0, line(limit), stroke(10.0)),
         item(0, line(limit * 2.0), stroke(10.0)),
     ]));
     assert_eq!(g.lines.len(), 1);
     assert_eq!(g.lines[0].to, [limit, 0.0]);
-    // 有限でも、単精度で 2 乗が桁あふれする長さ。本数の見積もりは上限の内側に収まるので、
-    // 直す前は破線に切り始めて終わらなかった（レビューで見つかった 2 つの入力）。
     let g = build_or_abort(drawing(vec![
         item(0, line(2e19), dashed(vec![1e15, 1e15])),
         item(0, line(1e20), dashed(vec![1e17, 1e17])),
     ]));
     assert!(g.lines.is_empty());
-    // 見た目の数も同じ。
     let g = build_or_abort(drawing(vec![
         item(0, line(100.0), stroke(limit * 2.0)),
         item(0, line(100.0), dashed(vec![limit * 2.0, 10.0])),
@@ -506,7 +480,6 @@ fn numbers_beyond_the_drawable_range_are_not_drawn() {
 
 #[test]
 fn an_odd_dash_pattern_is_repeated_twice() {
-    // [30] は、30 の線と 30 の空きの繰り返し（SVG と同じ）。
     let g = build(&drawing(vec![item(
         0,
         Shape::Line {
@@ -520,7 +493,6 @@ fn an_odd_dash_pattern_is_repeated_twice() {
     )]));
     let spans: Vec<(f32, f32)> = g.lines.iter().map(|l| (l.from[0], l.to[0])).collect();
     assert_eq!(spans, vec![(0.0, 30.0), (60.0, 90.0), (120.0, 150.0)]);
-    // [10, 20, 30] は 10 線・20 空き・30 線・10 空き・20 線・30 空き。
     let g = build(&drawing(vec![item(
         0,
         Shape::Line {
@@ -538,7 +510,6 @@ fn an_odd_dash_pattern_is_repeated_twice() {
 
 #[test]
 fn a_negative_dash_value_makes_the_line_solid() {
-    // SVG は、負の値がある破線の指定を丸ごと無視して、実線で描く。
     let g = build(&drawing(vec![item(
         0,
         Shape::Line {
@@ -556,7 +527,6 @@ fn a_negative_dash_value_makes_the_line_solid() {
 
 #[test]
 fn a_self_crossing_polygon_is_filled_where_the_winding_is_not_zero() {
-    // 一筆書きの五芒星。中央の五角形は巻き数が 2。偶奇で塗ると中央が抜けるが、ここは塗る。
     let radius = 100.0_f32;
     let points: Vec<[f32; 2]> = (0..5)
         .map(|k| {
@@ -565,7 +535,6 @@ fn a_self_crossing_polygon_is_filled_where_the_winding_is_not_zero() {
         })
         .collect();
     let g = build(&drawing(vec![item(0, Shape::Polygon { points }, fill())]));
-    // 星の外形（外の半径 R、内の半径 r = R cos72° / cos36°）の面積は 5 R r sin36°。
     let inner = radius * 72.0_f32.to_radians().cos() / 36.0_f32.to_radians().cos();
     let star = 5.0 * radius * inner * 36.0_f32.to_radians().sin();
     let pentagon = 2.5 * inner * inner * 72.0_f32.to_radians().sin();
@@ -579,7 +548,6 @@ fn a_self_crossing_polygon_is_filled_where_the_winding_is_not_zero() {
 
 #[test]
 fn an_arc_with_a_radius_shorter_than_half_the_chord_becomes_a_half_circle() {
-    // 弦 200 に半径 50 は届かない。SVG と同じく、半径を弦の半分まで広げる。
     let g = build(&drawing(vec![item(
         0,
         Shape::Arc {
@@ -604,7 +572,6 @@ fn an_arc_with_a_radius_shorter_than_half_the_chord_becomes_a_half_circle() {
 #[test]
 fn an_edge_without_length_is_not_drawn() {
     let at = [300.0, 300.0];
-    // 始点と終点が同じ線と円弧。SVG は何も描かない。
     let g = build(&drawing(vec![
         item(0, Shape::Line { from: at, to: at }, stroke(10.0)),
         item(
@@ -619,7 +586,6 @@ fn an_edge_without_length_is_not_drawn() {
         ),
     ]));
     assert!(g.lines.is_empty());
-    // 同じ点が続く多角形は、長さのある辺だけが線分になる。
     let g = build(&drawing(vec![item(
         0,
         Shape::Polygon {
@@ -634,7 +600,6 @@ const WHITE: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
 
 #[test]
 fn a_later_fill_that_may_cover_earlier_lines_starts_a_new_batch() {
-    // 白く塗って縁を引いた丸（通り芯の記号と同じ形）。
     let bubble = |x: f32, fill_color: [f32; 4]| {
         item(
             0,
@@ -650,17 +615,14 @@ fn a_later_fill_that_may_cover_earlier_lines_starts_a_new_batch() {
             },
         )
     };
-    // 丸が重なる。後の丸の塗りは、前の丸の縁を隠すはず。まとめて「塗り、線」の順に描くと隠れないので、分ける。
     let g = build(&drawing(vec![bubble(1000.0, WHITE), bubble(1400.0, WHITE)]));
     assert_eq!(g.batches.len(), 2);
     let steps = cad_render::scene::circle_steps(320.0) as u32;
     assert_eq!(g.batches[0].lines, 0..steps);
     assert_eq!(g.batches[1].lines, steps..steps * 2);
     assert!(!g.batches[1].fill_indices.is_empty());
-    // 離れていれば、1 まとまりのまま。
     let g = build(&drawing(vec![bubble(1000.0, WHITE), bubble(5000.0, WHITE)]));
     assert_eq!(g.batches.len(), 1);
-    // 重なっていても、塗りと線が同じ色なら、順が入れ替わっても絵は変わらない。分けない。
     let g = build(&drawing(vec![bubble(1000.0, RED), bubble(1400.0, RED)]));
     assert_eq!(g.batches.len(), 1);
 }
@@ -692,7 +654,6 @@ fn a_later_line_that_may_cross_earlier_text_starts_a_new_batch() {
             },
         )
     };
-    // 文字の上を、後の線が通る。まとめて「線、文字」の順に描くと線が下に回るので、分ける。
     let g = build(&drawing(vec![label.clone(), line(1000.0, RED)]));
     assert_eq!(g.batches.len(), 2);
     assert_eq!(
@@ -703,7 +664,6 @@ fn a_later_line_that_may_cross_earlier_text_starts_a_new_batch() {
         (g.batches[1].texts.clone(), g.batches[1].lines.clone()),
         (1..1, 0..1)
     );
-    // 離れた線、同じ色の線では分けない。
     let g = build(&drawing(vec![label.clone(), line(6000.0, RED)]));
     assert_eq!(g.batches.len(), 1);
     let g = build(&drawing(vec![label, line(1000.0, BLUE)]));
@@ -713,7 +673,6 @@ fn a_later_line_that_may_cross_earlier_text_starts_a_new_batch() {
 #[test]
 fn circles_and_arcs_stay_close_to_the_true_curve() {
     use cad_render::scene::{CURVE_TOLERANCE, circle_steps};
-    // 寸法の点、通り芯の丸、開き戸の軌跡、大きな円弧。
     for radius in [40.0_f32, 320.0, 800.0, 2000.0] {
         let center = [3000.0, 3000.0];
         let g = build(&drawing(vec![
@@ -730,7 +689,6 @@ fn circles_and_arcs_stay_close_to_the_true_curve() {
             ),
         ]));
         assert_eq!(g.batches[0].lines.len(), circle_steps(radius));
-        // 折れ線の辺の中点が、弧からどれだけ内側にあるか。
         for l in &g.lines {
             let middle = [(l.from[0] + l.to[0]) / 2.0, (l.from[1] + l.to[1]) / 2.0];
             let inside = radius - length(middle, center);
@@ -740,7 +698,6 @@ fn circles_and_arcs_stay_close_to_the_true_curve() {
             );
         }
     }
-    // 分割数は半径とともに増え、下限と上限で止まる。
     assert!(circle_steps(320.0) < circle_steps(2000.0));
     assert_eq!(circle_steps(0.5), 16);
     assert_eq!(circle_steps(1.0e6), 720);
@@ -755,7 +712,6 @@ fn open_paths_keep_square_ends_and_only_the_joints_are_rounded() {
             .map(|l| l.round)
             .collect()
     };
-    // 折れ線: 始点と終点は切り落とし、間の継ぎ目だけ丸める（SVG は、開いた端を切り落とす）。
     let polyline = Shape::Polyline {
         points: vec![[0.0, 0.0], [100.0, 0.0], [100.0, 100.0], [200.0, 100.0]],
     };
@@ -763,7 +719,6 @@ fn open_paths_keep_square_ends_and_only_the_joints_are_rounded() {
         rounds(polyline, stroke(10.0)),
         vec![[0.0, 1.0], [1.0, 1.0], [1.0, 0.0]]
     );
-    // 円弧も同じ。
     let arc = rounds(
         Shape::Arc {
             from: [100.0, 0.0],
@@ -776,12 +731,10 @@ fn open_paths_keep_square_ends_and_only_the_joints_are_rounded() {
     assert_eq!(arc.first(), Some(&[0.0, 1.0]));
     assert_eq!(arc.last(), Some(&[1.0, 0.0]));
     assert!(arc[1..arc.len() - 1].iter().all(|r| *r == [1.0, 1.0]));
-    // 閉じた形は、すべての継ぎ目を丸める。
     let polygon = Shape::Polygon {
         points: vec![[0.0, 0.0], [100.0, 0.0], [100.0, 100.0]],
     };
     assert_eq!(rounds(polygon, stroke(10.0)), vec![[1.0, 1.0]; 3]);
-    // 破線は、どの線も両端を切り落とす。
     let dashed = Paint {
         dash: vec![30.0, 30.0],
         ..stroke(10.0)
@@ -794,8 +747,6 @@ fn open_paths_keep_square_ends_and_only_the_joints_are_rounded() {
 
 #[test]
 fn rooms_with_labels_stay_in_one_batch_on_a_large_plan() {
-    // 3 m 角の部屋を 50 × 50 に並べた 150 m 四方の図。部屋ごとに、塗り・名前・面積（色の違う文字）が同じ group に続く。
-    // 文字は自分の部屋の中にあり、隣の部屋の塗りとは重ならない。重なりを粗く見すぎると、部屋ごとにまとまりが分かれる。
     let side = 3000.0_f32;
     let mut items = Vec::new();
     for row in 0..50 {
@@ -838,7 +789,6 @@ fn rooms_with_labels_stay_in_one_batch_on_a_large_plan() {
 
 #[test]
 fn text_is_bounded_by_a_box_that_follows_its_rotation() {
-    // 縦に回した文字（寸法の数字など）。文字の箱は縦に長い。
     let label = |rotation_deg: f32| {
         item(
             0,
@@ -855,15 +805,12 @@ fn text_is_bounded_by_a_box_that_follows_its_rotation() {
         )
     };
     let line = |from: [f32; 2], to: [f32; 2]| item(0, Shape::Line { from, to }, stroke(10.0));
-    // 文字の横 900 mm を通る縦の線。横書きなら箱の外、という距離ではないが、縦書きなら確実に外。
     let beside = || line([5900.0, 3000.0], [5900.0, 5000.0]);
-    // 文字の上 900 mm を通る横の線。縦書きの文字の箱の中を通る。
     let across = || line([4000.0, 3600.0], [6000.0, 3600.0]);
     let g = build(&drawing(vec![label(90.0), beside()]));
     assert_eq!(g.batches.len(), 1, "縦の文字の横を通る線で分かれた");
     let g = build(&drawing(vec![label(90.0), across()]));
     assert_eq!(g.batches.len(), 2, "縦の文字の上を通る線で分かれない");
-    // 横書きでは逆になる。
     let g = build(&drawing(vec![
         label(0.0),
         line([4000.0, 3100.0], [6000.0, 3100.0]),
@@ -873,8 +820,6 @@ fn text_is_bounded_by_a_box_that_follows_its_rotation() {
 
 #[test]
 fn a_very_wide_stroke_is_built() {
-    // 200 m 四方の図に、太さが図よりも大きい折れ線。辺は 2 m ずつ 100 本。重なりの調べ方が、辺ごとに 1 つの矩形で済む形
-    // （数は `src/scene.rs` の中の検査で確かめる）。ここは、素片ができることだけを見る。
     let points: Vec<[f32; 2]> = (0..=100)
         .map(|k| [k as f32 * 2000.0, (k % 2) as f32 * 100.0])
         .collect();
@@ -927,10 +872,8 @@ fn a_later_fill_that_may_cover_earlier_text_starts_a_new_batch() {
             fill(),
         )
     };
-    // 文字の上に、後から色の違う塗りが来る。まとめて描くと塗りが文字の下に回るので、分ける。
     let g = build(&drawing(vec![label.clone(), square(4800.0, 3700.0)]));
     assert_eq!(g.batches.len(), 2);
-    // 離れた塗りでは分けない。
     let g = build(&drawing(vec![label, square(8000.0, 6000.0)]));
     assert_eq!(g.batches.len(), 1);
 }
@@ -947,7 +890,6 @@ fn the_width_of_a_line_counts_when_looking_for_overlap() {
             stroke(width),
         )
     };
-    // 線の中心から 300 mm 離れた塗り。
     let square = || {
         item(
             0,
@@ -962,17 +904,14 @@ fn the_width_of_a_line_counts_when_looking_for_overlap() {
             fill(),
         )
     };
-    // 太さ 800 mm の線は、塗りに掛かる。分ける。
     let g = build(&drawing(vec![line(800.0), square()]));
     assert_eq!(g.batches.len(), 2);
-    // 太さ 10 mm の線は、掛からない。分けない。
     let g = build(&drawing(vec![line(10.0), square()]));
     assert_eq!(g.batches.len(), 1);
 }
 
 #[test]
 fn shapes_of_the_same_color_are_not_split_even_when_their_opacity_differs() {
-    // 色（RGB）が同じなら、不透明度が違っても、どちらを先に描いても同じ絵になる。
     let faint = [RED[0], RED[1], RED[2], 0.5];
     let bubble = |x: f32| {
         item(
@@ -1010,16 +949,13 @@ fn overlapping_texts_of_different_colors_are_drawn_in_input_order_by_layers() {
             },
         )
     };
-    // 赤の文字、その上に重なる白の文字、さらに重なる赤の文字、離れた所の白の文字。
     let g = build(&drawing(vec![
         text(1000.0, 1000.0, RED),
         text(1100.0, 1050.0, WHITE),
         text(1200.0, 1100.0, RED),
         text(7000.0, 6000.0, WHITE),
-        // 同じ色で重なる文字は、段を上げない（どちらを先に描いても同じ絵）。
         text(7050.0, 6050.0, WHITE),
     ]));
-    // 文字どうしの重なりでは、まとまりを分けない。文字に「段」を付け、段の順に描く。
     assert_eq!(g.batches.len(), 1);
     let layers: Vec<u32> = g.texts.iter().map(|t| t.layer).collect();
     assert_eq!(layers, vec![0, 1, 2, 0, 0]);
@@ -1027,8 +963,6 @@ fn overlapping_texts_of_different_colors_are_drawn_in_input_order_by_layers() {
 
 #[test]
 fn ink_left_of_the_anchor_counts_as_part_of_the_text() {
-    // 字の墨は、基準点より左へ出ることがある（Hiragino Sans の「j」で 0.13 em、「‿」で 0.39 em）。
-    // 左ぞろえの文字の、基準点のすぐ左だけを覆う塗りが後から来る。文字の墨に掛かりうるので、分ける。
     let label = item(
         0,
         Shape::Text {
@@ -1060,7 +994,6 @@ fn ink_left_of_the_anchor_counts_as_part_of_the_text() {
 
 #[test]
 fn many_large_overlapping_texts_get_one_layer_each() {
-    // 図よりずっと大きい文字を、同じ場所に、色を変えながら 800 個。どれも図の全体に掛かる。
     let items = (0..800)
         .map(|k| {
             item(
@@ -1080,6 +1013,5 @@ fn many_large_overlapping_texts_get_one_layer_each() {
         .collect();
     let g = build_or_abort(drawing(items));
     assert_eq!(g.batches.len(), 1);
-    // 色の違う文字が重なるたびに、段が 1 つ上がる。
     assert_eq!(g.texts.last().map(|t| t.layer), Some(799));
 }

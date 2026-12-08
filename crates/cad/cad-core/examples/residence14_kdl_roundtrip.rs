@@ -1,17 +1,7 @@
-//! 住宅14 (コンパクト住宅サンプル) を JSON → Rust → KDL → Rust → KDL の round-trip 検証
-//!
-//! 実行:
-//! ```
-//! cargo run -p cad-core --example residence14_kdl_roundtrip
-//! ```
-//!
-//! 前提: `crates/cad/cad-core/examples/residence14.json` (cad-core Building の serde JSON)。
-
 use cad_core::{Building, GdmLlmInterpretation, GdmSite, GdmSource, GdmSourcePdf, GfpProject};
 use std::fs;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    // --- 1. 既存 JSON から Building を読む ---
     let json_path = concat!(env!("CARGO_MANIFEST_DIR"), "/examples/residence14.json");
     let raw = fs::read_to_string(json_path)?;
     let building: Building = serde_json::from_str(&raw)?;
@@ -23,8 +13,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         building.floors.first().map(|f| f.spaces.len()).unwrap_or(0)
     );
 
-    // --- 2. GfpProject に包む (source/llm-interpretation/site を付加) ---
-    // ※ 以下のメタはフィールド保存を検証するためのサンプル値
     let mut project = GfpProject::new("コンパクト住宅 (住宅14)", building);
     project.source = Some(GdmSource {
         pdf: Some(GdmSourcePdf {
@@ -51,12 +39,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
     println!("✅ GfpProject 構築完了");
 
-    // --- 3. KDL にシリアライズ ---
     let kdl_text = club_kdl::to_string_pretty(&project)?;
     let kdl_len = kdl_text.len();
     println!("✅ KDL 書出: {} bytes", kdl_len);
 
-    // --- 4. KDL からデシリアライズ (round-trip) ---
     let restored: GfpProject = club_kdl::from_str(&kdl_text)?;
     println!(
         "✅ KDL 読込: building='{}', floors={}, walls={}, spaces={}",
@@ -76,7 +62,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .unwrap_or(0)
     );
 
-    // --- 5. 重要フィールドの保存検証 ---
     let site = restored.site.as_ref().ok_or("site missing")?;
     assert_eq!(site.usage_zone.as_deref(), Some("第一種低層住居専用地域"));
     assert_eq!(site.coverage_limit_pct, Some(50.0));
@@ -98,12 +83,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         llm.confidence.unwrap_or(0.0)
     );
 
-    // --- 6. ファイル保存 (検証用の一時出力、tracked artifact は増やさない) ---
     let out_path = std::env::temp_dir().join("residence14.kdl");
     fs::write(&out_path, &kdl_text)?;
     println!("✅ 保存: {} ({} bytes)", out_path.display(), kdl_len);
 
-    // --- 7. Sanity check: 再度 load して同じ ---
     let kdl2: GfpProject = club_kdl::from_str(&fs::read_to_string(&out_path)?)?;
     assert_eq!(kdl2.name, restored.name);
     assert_eq!(kdl2.building.floors.len(), restored.building.floors.len());

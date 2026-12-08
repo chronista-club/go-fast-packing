@@ -1,4 +1,3 @@
-//! 開口の追加・削除。対象を構文木で選び、原文の必要な範囲だけを差し替える。
 use kdl::{KdlDocument, KdlEntry, KdlEntryFormat, KdlNode};
 
 use super::node::{choose_name, floor_nodes, quoted_entry};
@@ -17,7 +16,6 @@ pub(super) fn add_opening(
     let nodes = floor_nodes(doc, floor)?;
     unique(nodes, &["wall"], Some(wall))?;
     let name = choose_name(doc, name, kind.prefix())?;
-    // 引用文字や改行も KDL の文字列として符号化する。本文への生の差し込みはしない。
     let mut node = KdlNode::new(kind.code());
     node.set_format(kdl::KdlNodeFormat::default());
     node.push(quoted_entry(None, &name));
@@ -31,7 +29,6 @@ pub(super) fn add_opening(
         });
         node.push(entry);
     }
-    // 開口があれば最後の開口、なければ最後の壁の後ろ。元の行とその終端コメントを保つ。
     let anchor = nodes
         .nodes()
         .iter()

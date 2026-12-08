@@ -1,5 +1,3 @@
-//! C2: 中庭は床を持たない空隙。Creo: 設計記録
-
 use cad_core::{GfpProject, Project};
 use gfp_program::{DesignSpec, Infeasibility};
 

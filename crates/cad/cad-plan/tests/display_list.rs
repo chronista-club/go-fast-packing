@@ -1,4 +1,3 @@
-//! 設計記録 / spec 40: 純粋な表示リスト、未丸めの配置、要素対応。
 #[path = "common/floor_cases.rs"]
 mod floor_cases;
 use cad_plan::display_list::{self, Command, ElementKind, Shape, TextRun};
@@ -28,7 +27,6 @@ fn all_selection_elements_have_a_primary_display_item_with_the_same_shape() {
     for (_, plan, _) in floor_cases::cases() {
         for floor in &plan.building.floors {
             let list = display_list::floor_display_list(&plan, &floor.name, None).unwrap();
-            // 表示リスト・幾何から期待値を作らず、文書の参照を解決して数と名前を確かめる。
             let points = cad_plan::check::points(&plan, floor);
             let walls: Vec<_> = floor
                 .walls
@@ -181,7 +179,6 @@ fn fractional_coordinates_and_dimensions_are_not_rounded_in_the_display_list() {
     assert!((at[1] - 7218.654).abs() < 1e-9);
     assert_ne!(at[0], list.geometry().points[0].x);
     let upper = display_list::floor_display_list(&plan, "2F", None).unwrap();
-    // 寸法 0.5 mm は数値のまま保持。整数の表記への丸めはSVG writerだけが行う。
     let dimensions: Vec<_> = upper
         .commands
         .iter()

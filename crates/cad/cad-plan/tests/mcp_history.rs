@@ -1,4 +1,3 @@
-//! spec 16 REQ-PLAN-019: 文書を書く各MCP toolは同じ履歴に1段ずつ積む。
 use cad_plan::{
     mcp::{PatchInput, PlanMcp, TraceInput, UnfoldInput, WriteInput},
     store::{self, Actor},

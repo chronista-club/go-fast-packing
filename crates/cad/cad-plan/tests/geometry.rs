@@ -1,8 +1,3 @@
-//! spec 16 REQ-PLAN-006: 選択用幾何は描画の viewBox と多角形をそのまま使う。
-//! バブル: 設計記録 / 設計記録
-//! 通り芯の編集位置・線分: 設計記録
-//! 壁の芯: 設計記録
-
 use cad_plan::geometry::floor_geometry;
 use cad_plan::svg::{RenderError, render_floor};
 use cad_plan::{Plan, parse};
@@ -153,7 +148,6 @@ building "斜め" {
     )
     .unwrap();
     let g = assert_matches_svg(&plan, "斜め階");
-    // 旧SVGと一致確認済みの出力を固定し、共有計算が双方で壊れても検出する。
     assert_eq!(
         g["walls"][0]["polygon"],
         json!([
@@ -194,7 +188,7 @@ building "斜め" {
 fn unresolved_walls_rooms_and_their_openings_are_skipped_like_svg() {
     let mut plan = parse(SAMPLE).unwrap();
     let floor = &mut plan.building.floors[0];
-    floor.walls[0].from = "missing".into(); // AW1の親壁
+    floor.walls[0].from = "missing".into();
     floor.doors[0].wall = "missing-wall".into();
     floor.rooms[0].corners[0] = "missing".into();
     let g = assert_matches_svg(&plan, "1F");
@@ -266,7 +260,6 @@ building "片軸" {{
             "{geometry:?}"
         );
         assert_eq!(geometry.view_box, expected_box);
-        // JSON化で非有限値がnullへ落ちる前に点座標も検証する。
         for p in &geometry.points {
             assert!(p.x.is_finite() && p.y.is_finite(), "{p:?}");
             assert_eq!([p.x, p.y], expected_point);
@@ -442,7 +435,6 @@ fn grid_bubbles_follow_source_and_svg_rounding_without_recomputing_placement() {
             draw.shape = Shape::Point { at: [0.0, 0.0] };
         }
     }
-    // 円の配置順ではなくsourceで結び、描画定数や線分から逆算しない。
     list.commands
         .extend(circles.into_iter().rev().map(Command::Draw));
     let g = serde_json::to_value(list.geometry()).unwrap();
@@ -477,7 +469,6 @@ fn grid_lines_remain_when_bubbles_are_absent() {
             )
             && matches!(draw.shape, Shape::Circle { .. })
         {
-            // 命令添字は維持して円を外す。通り芯の主形状の線には触らない。
             draw.shape = Shape::Point { at: [0.0, 0.0] };
         }
     }
@@ -567,7 +558,6 @@ building "斜め" {
             let floor = &plan.building.floors[0];
             let points = cad_plan::check::points(&plan, floor);
             let geometry = floor_geometry(&plan, "1F").unwrap();
-            // 壁を押した座標を from からの距離へ写す入口。頂点0/3がfrom、1/2がtoの端。
             let screen_point = |name: &str| -> [f64; 2] {
                 if let Some(point) = geometry.points.iter().find(|p| p.name == name) {
                     [point.x, point.y]
@@ -603,10 +593,9 @@ building "斜め" {
             for name in ["D1", "AW1"] {
                 let opening = geometry.openings.iter().find(|o| o.name == name).unwrap();
                 let wall = floor.walls.iter().find(|w| w.name == opening.wall).unwrap();
-                // geometry.pointsにはない通り芯の交点も、文書から独立に解決する。
                 let from = points.resolve(&wall.from).unwrap();
                 let to = points.resolve(&wall.to).unwrap();
-                let direction = [to.x - from.x, from.y - to.y]; // SVGはy下向き
+                let direction = [to.x - from.x, from.y - to.y];
                 let length = direction[0].hypot(direction[1]);
                 let unit = direction.map(|v| v / length);
                 let [a, b, _, _] = opening.polygon;
@@ -615,7 +604,6 @@ building "斜め" {
                     edge[0] * unit[0] + edge[1] * unit[1] > 0.0,
                     "{name}: from→toと同じ向き"
                 );
-                // 各頂点を小数1桁に丸める誤差は、辺の垂直成分で最大sqrt(2)*0.1mm。
                 assert!(
                     (edge[0] * unit[1] - edge[1] * unit[0]).abs() < 0.15,
                     "{name}: 壁に平行"
@@ -631,7 +619,6 @@ fn wall_axis_uses_unrounded_display_endpoints_with_svg_rounding() {
     let mut list = floor_display_list(&parse(SAMPLE).unwrap(), "1F", None).unwrap();
     for element in &mut list.elements {
         if let ElementData::Wall { axis, .. } = &mut element.data {
-            // 多角形とは独立した芯を読む。0.25 は format と f64::round の差も見張る。
             *axis = [[-1.25, 320.25], [1.25, -320.25]];
         }
     }
@@ -643,7 +630,6 @@ fn wall_axis_uses_unrounded_display_endpoints_with_svg_rounding() {
 #[test]
 fn origin_maps_svg_and_document_coordinates_without_relying_on_grid_or_points() {
     use cad_plan::display_list::{Command, ElementData, Shape, floor_display_list};
-    // 設計記録: 空・片軸・小数の原点も同じ変換で扱える。
     for (grid, body, expected) in [
         ("", "", [-2600.0, 3600.0]),
         ("grid { x \"X\" 1234.5678; }", "", [-1365.4322, 3600.0]),
@@ -686,7 +672,6 @@ fn origin_maps_svg_and_document_coordinates_without_relying_on_grid_or_points() 
                 assert!((origin[1] - at[1] - doc_y).abs() < 1e-9);
             }
         }
-        // 任意のクリック位置の往復。元文書に point が無くても変換できる。
         let svg = [123.45678, 456.78912];
         let doc = [origin[0] + svg[0], origin[1] - svg[1]];
         assert!((doc[0] - origin[0] - svg[0]).abs() < 1e-9);

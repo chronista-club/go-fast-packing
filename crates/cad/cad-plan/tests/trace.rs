@@ -1,7 +1,3 @@
-//! 下図の取り込み (spec 16 REQ-PLAN-009〜011): `underlay` / `sketch` の型と検証、描画、`plan_trace`。
-//!
-//! 下図 PDF は tests/fixtures/make_house_pdf.py が作る (sample-house.gfp と同じ 7280 × 7280 を 1:100 で)。
-
 use std::path::Path;
 
 use cad_plan::mcp::{PlanMcp, ReadInput, RenderInput, TraceInput, WriteInput};
@@ -22,13 +18,11 @@ const PDF_ROT90: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/tests/fixtures/house-1-100-rot90.pdf"
 );
-/// 同じ家に、青葉邸 2F の南面と同じ窓の寸法の列 (同じ値が離れて並ぶ)
 const PDF_WINDOWS: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/tests/fixtures/house-1-100-windows.pdf"
 );
 
-/// 1F に underlay と sketch (2 本) を足した文書
 const TRACE_BLOCK: &str = r#"underlay "設計図/house.pdf" page=15 mm-per-pt=35.2778 origin-x=100 origin-y=50
 sketch source="設計図/house.pdf" page=15 {
     line x1=0 y1=0 x2=7280 y2=0 thickness=150
@@ -111,8 +105,6 @@ fn sketch_lines_and_underlay_image_are_drawn() {
     assert_eq!(svg.matches("data-kind=\"sketch\"").count(), 2);
     assert!(!svg.contains("<image"), "画像が無ければ下図は描かない");
 
-    // 200 × 100 px、72 dpi → 200 × 100 pt。origin (100, 50) pt、35.2778 → 1 pt = 35.2778 mm
-    // ではなく、テストでは分かりやすく 10 mm/pt の文書にする
     let plan10 = parse(&with_trace(SAMPLE).replace("mm-per-pt=35.2778", "mm-per-pt=10")).unwrap();
     let img = UnderlayImage {
         png: b"\x89PNG\r\n\x1a\n".to_vec(),
@@ -123,13 +115,10 @@ fn sketch_lines_and_underlay_image_are_drawn() {
     let svg = render_floor_with(&plan10, "1F", Some(&img)).unwrap();
     assert!(svg.contains("data-layer=\"underlay\""));
     assert!(svg.contains("href=\"data:image/png;base64,iVBORw0KGgo=\""));
-    // 画像の左端は pt x=0 → mm -1000、上端は pt y=100 → mm (100-50)*10 = 500。
-    // キャンバスは min_x=0 / max_y=7280 に余白 2600: x = -1000 + 2600、y = 7280 - 500 + 2600
     assert!(
         svg.contains(r#"x="1600.0" y="9380.0" width="2000.0" height="1000.0""#),
         "{svg}"
     );
-    // 描く順: 部屋の塗り → 下図 → 通り芯 → sketch → 壁
     let pos = |s: &str| svg.find(s).unwrap_or_else(|| panic!("{s} が無い"));
     assert!(pos("data-layer=\"rooms\"") < pos("data-layer=\"underlay\""));
     assert!(pos("data-layer=\"underlay\"") < pos("data-layer=\"grid\""));
@@ -149,7 +138,6 @@ building "下図だけ" {
 }"#;
     let plan = parse(text).unwrap();
     let svg = render_floor(&plan, "1F").unwrap();
-    // viewBox = 幅 9100 + 余白 2600 × 2
     assert!(svg.contains("viewBox=\"0 0 14300 13390\""), "{svg}");
 }
 
@@ -180,7 +168,6 @@ fn insert_trace_puts_the_block_under_the_floor_and_replaces_old_ones() {
     );
     assert!(once.contains(r#"dim from="X1/Y1" to="X5/Y1" offset=-1200"#));
 
-    // もう一度 (別の内容で) 入れると、前の underlay / sketch は消えて 1 組だけになる
     let twice = insert_trace(
         &once,
         "1F",
@@ -194,15 +181,12 @@ fn insert_trace_puts_the_block_under_the_floor_and_replaces_old_ones() {
     let plan = parse(&twice).unwrap();
     assert_eq!(plan.building.floors[0].sketches[0].lines.len(), 1);
 
-    // 無い階は入らない
     let err = insert_trace(SAMPLE, "2F", TRACE_BLOCK).unwrap_err();
     assert!(err.to_string().contains("2F"));
 }
 
 #[test]
 fn insert_trace_opens_a_floor_written_without_braces() {
-    // 骨だけの文書は子の無い floor を { } 無しで書ける (KDL として正しい)。そこに下図を入れられる
-    // (実機確認 2026-10-26: 「階 1F の floor ノードが文書に無い」で止まっていた)
     let bare = "gfp version=1\nbuilding \"b\" {\n    floor \"1F\" level=0 height=2900\n    floor \"2F\" level=2900 height=2600 // 2 階\n}\n";
     let out = insert_trace(bare, "2F", TRACE_BLOCK).expect("{ } が無い階にも入る");
     let plan = parse(&out).unwrap_or_else(|e| panic!("{e}\n{out}"));
@@ -219,7 +203,6 @@ fn insert_trace_opens_a_floor_written_without_braces() {
         out.contains("    floor \"2F\" level=2900 height=2600 { // 2 階\n        underlay "),
         "{out}"
     );
-    // 1F も (コメントなし) 入る
     let out = insert_trace(bare, "1F", TRACE_BLOCK).unwrap();
     assert!(
         parse(&out).unwrap().building.floors[0].underlay.is_some(),
@@ -242,7 +225,6 @@ fn parse_scale_accepts_ratio_forms() {
 
 #[test]
 fn rotation_maps_into_the_displayed_frame() {
-    // 回転前 595 × 842 (縦)、/Rotate 90 → 表示 842 × 595 (横)
     let (w, h) = (595.0, 842.0);
     let at = |x: f64, y: f64, rot: i32| to_displayed((x, y), w, h, rot);
     assert_eq!(at(10.0, 20.0, 0), (10.0, 20.0));
@@ -254,7 +236,6 @@ fn rotation_maps_into_the_displayed_frame() {
     assert_eq!(at(595.0, 842.0, 270), (0.0, 595.0));
 }
 
-/// 水平・垂直の壁候補 (x1,y1,x2,y2,t) から、芯が (ax,ay)-(bx,by) に近い線を探す
 fn has_line(lines: &[cad_plan::SketchLine], a: (f64, f64), b: (f64, f64), tol: f64) -> bool {
     lines.iter().any(|l| {
         let p = (l.x1.0, l.y1.0);
@@ -285,7 +266,6 @@ fn trace_pdf_finds_the_walls_and_scale() {
         "外壁 4 + 間仕切 2 (今 {})",
         t.lines.len()
     );
-    // 原点は候補の左下。南の外壁 (0,0)-(7280,0) 厚 150、間仕切 (3640,0)-(3640,4550) 厚 120
     assert!(
         has_line(&t.lines, (0.0, 0.0), (7280.0, 0.0), 80.0),
         "{:?}",
@@ -344,9 +324,6 @@ fn trace_pdf_handles_rotated_pages() {
 
 #[test]
 fn the_scale_comes_from_the_dimension_chain_when_repeated_values_mislead() {
-    // 青葉邸 2F (実機確認 2026-10-26): 窓の 1,650 が離れて 3 つ並ぶと、同じ値が等間隔に並ぶとみなす推定が
-    // 1:12.3 を返し、寸法の列も通り芯の候補も出なかった。寸法の列の隣り合う文字の間隔は 2 つの値の平均に
-    // 当たる (各文字は区間の中点) ので、そこから縮尺を出す
     let t = trace_pdf(Path::new(PDF_WINDOWS), 1, &TraceOptions::default()).unwrap();
     let expect = parse_scale("1:100").unwrap();
     assert!(
@@ -368,7 +345,6 @@ fn the_scale_comes_from_the_dimension_chain_when_repeated_values_mislead() {
         ]
     );
 
-    // 渡した縮尺が一番強い。寸法の列は等間隔の 1,820 でも 1:100
     let given = TraceOptions {
         scale: Some(parse_scale("1:50").unwrap()),
         ..TraceOptions::default()
@@ -384,14 +360,13 @@ fn the_scale_comes_from_the_dimension_chain_when_repeated_values_mislead() {
 #[test]
 fn scale_from_dimensions_reads_rows_and_columns_and_needs_agreement() {
     use cad_plan::trace::{PageWord, scale_from_dimensions};
-    let k = 72.0 / 25.4 / 50.0; // pt / mm (1:50)
+    let k = 72.0 / 25.4 / 50.0;
     let word = |x: f64, y: f64, vertical: bool, v: &str| PageWord {
         x,
         y,
         vertical,
         text: v.into(),
     };
-    // 縦の列 (縦書き): 3,640 / 1,820 / 3,640 の中点に文字
     let mut words = Vec::new();
     let mut at = 0.0;
     for v in [3640.0, 1820.0, 3640.0] {
@@ -403,7 +378,6 @@ fn scale_from_dimensions_reads_rows_and_columns_and_needs_agreement() {
         ));
         at += v;
     }
-    // 横の列: 910 / 910 / 2,730
     let mut at = 0.0;
     for v in [910.0, 910.0, 2730.0] {
         words.push(word(
@@ -414,7 +388,6 @@ fn scale_from_dimensions_reads_rows_and_columns_and_needs_agreement() {
         ));
         at += v;
     }
-    // 寸法でない数字 (面積の表) は外れ値
     words.push(word(500.0, 500.0, false, "12.5"));
     words.push(word(520.0, 500.0, false, "36.32"));
     let (mm_per_pt, votes) = scale_from_dimensions(&words).expect("4 組がそろう");
@@ -424,13 +397,11 @@ fn scale_from_dimensions_reads_rows_and_columns_and_needs_agreement() {
     );
     assert_eq!(votes, 4);
 
-    // そろう組が 3 つに満たなければ出さない (推測しない)
     assert!(scale_from_dimensions(&words[..3]).is_none());
 }
 
 #[test]
 fn trace_pdf_without_a_detectable_scale_asks_for_one() {
-    // 文字を消した PDF は作れないので、region で寸法文字の無い範囲 (建物の上半分だけ) に絞る
     let opts = TraceOptions {
         region: Some(cad_plan::trace::Region {
             x0: 0.0,
@@ -570,11 +541,8 @@ async fn plan_trace_refuses_pdfs_outside_the_case_and_unknown_floors() {
     );
 }
 
-// ---- 範囲 3.5: 下図の磨き (寸法文字の位置・原点の指定・断片の結合) ----
-
 #[test]
 fn trace_pdf_reports_dimension_texts_in_mm() {
-    // 寸法文字 "1820" が 4 つ、1,820 mm 間隔で建物の南 (y < 0) に並ぶ。文字の中心の mm を返す
     let t = trace_pdf(Path::new(PDF), 1, &TraceOptions::default()).unwrap();
     let mut xs: Vec<f64> = t
         .texts
@@ -620,8 +588,7 @@ fn rotated_pages_report_texts_in_the_displayed_frame() {
 
 #[test]
 fn an_origin_can_be_given() {
-    // 前回の origin_pt を補正して渡すと、候補も文字もその原点基準の mm になる (外壁芯に合わせる等)
-    let k = 72.0 / 25.4 / 100.0; // pt / mm (1:100)
+    let k = 72.0 / 25.4 / 100.0;
     let origin = (200.0 - 1000.0 * k, 150.0 - 1000.0 * k);
     let opts = TraceOptions {
         origin_pt: Some(origin),
@@ -659,11 +626,11 @@ fn collinear_fragments_are_joined() {
     let merged = merge_collinear(
         vec![
             l(0.0, 0.0, 3000.0, 0.0, 150.0),
-            l(3200.0, 10.0, 7000.0, 10.0, 120.0), // 隙間 200、ずれ 10 → 繋ぐ
-            l(8000.0, 0.0, 9000.0, 0.0, 150.0),   // 隙間 1000 → 繋がない
-            l(5000.0, 2000.0, 5000.0, 6000.0, 120.0), // 縦
-            l(5000.0, 6100.0, 5000.0, 7000.0, 120.0), // 隙間 100 → 繋ぐ
-            l(0.0, 3000.0, 4000.0, 3000.0, 120.0), // 別の高さ → 別
+            l(3200.0, 10.0, 7000.0, 10.0, 120.0),
+            l(8000.0, 0.0, 9000.0, 0.0, 150.0),
+            l(5000.0, 2000.0, 5000.0, 6000.0, 120.0),
+            l(5000.0, 6100.0, 5000.0, 7000.0, 120.0),
+            l(0.0, 3000.0, 4000.0, 3000.0, 120.0),
         ],
         300.0,
     );
@@ -675,7 +642,6 @@ fn collinear_fragments_are_joined() {
     assert!(has_line(&merged, (8000.0, 0.0), (9000.0, 0.0), 1.0));
     assert!(has_line(&merged, (5000.0, 2000.0), (5000.0, 7000.0), 1.0));
     assert!(has_line(&merged, (0.0, 3000.0), (4000.0, 3000.0), 1.0));
-    // 繋いだ線の厚さは長い方の断片のもの
     let long = merged.iter().find(|m| (m.x2.0 - m.x1.0) > 6000.0).unwrap();
     assert_eq!(long.thickness.map(|t| t.0), Some(120.0));
 }
@@ -712,7 +678,6 @@ async fn plan_trace_returns_texts_and_takes_an_origin() {
         v["origin_pt"][0].as_f64().unwrap(),
         v["origin_pt"][1].as_f64().unwrap(),
     );
-    // 原点を 1,000 mm 南西へ: underlay にその原点が書かれ、候補と文字がその分ずれる
     let k = 1.0 / v["mm_per_pt"].as_f64().unwrap();
     let origin = [ox - 1000.0 * k, oy - 1000.0 * k];
     let r = m
@@ -751,8 +716,6 @@ async fn plan_trace_returns_texts_and_takes_an_origin() {
     assert!(row.iter().all(|y| *y > -400.0 && *y < 400.0), "{row:?}");
 }
 
-// ---- 段 12: 寸法の列 (チェーン) から通り芯の候補 ----
-
 fn tt(x: f64, y: f64, text: &str, vertical: bool) -> TraceText {
     TraceText {
         x,
@@ -762,10 +725,8 @@ fn tt(x: f64, y: f64, text: &str, vertical: bool) -> TraceText {
     }
 }
 
-/// 青葉邸 1F (p.15、1:50、原点を外壁の芯に補正) の寸法文字の一部 (2026-10-26 の plan_trace の texts)
 fn honda_1f_texts() -> Vec<TraceText> {
     vec![
-        // 北: 全体 → 通り芯 → 内側の小割 → 開口の端
         tt(4095.0, 11106.0, "8,190", false),
         tt(909.0, 10507.0, "1,820", false),
         tt(2729.0, 10507.0, "1,820", false),
@@ -781,9 +742,7 @@ fn honda_1f_texts() -> Vec<TraceText> {
         tt(3597.0, 10122.0, "85", false),
         tt(4592.0, 10122.0, "85", false),
         tt(5004.0, 10122.0, "740", false),
-        // 部屋の中の寸法 (1 つだけ。列にならない)
         tt(5248.0, 6721.0, "1,400", false),
-        // 南: 開口の端 → 通り芯 → 全体
         tt(515.0, -683.0, "1,030", false),
         tt(2194.0, -683.0, "2,330", false),
         tt(4095.0, -683.0, "1,470", false),
@@ -793,9 +752,7 @@ fn honda_1f_texts() -> Vec<TraceText> {
         tt(5992.0, -1099.0, "2,890", false),
         tt(7813.0, -1099.0, "750", false),
         tt(4095.0, -1675.0, "8,190", false),
-        // 図枠 (日付)
         tt(12579.0, -2335.0, "2026", false),
-        // 西と東 (縦書き)
         tt(-1848.0, 4548.0, "9,100", true),
         tt(-1246.0, 2729.0, "5,460", true),
         tt(-1260.0, 6139.0, "1,365", true),
@@ -817,7 +774,6 @@ fn numbers_at_the_midpoints_of_their_spans_make_a_chain() {
         .expect("北の通り芯の列");
     assert_eq!(north.ticks, [0.0, 1820.0, 3640.0, 5460.0, 8190.0]);
     assert!(north.residual < 5.0, "{north:?}");
-    // 開口の端の列: 間が抜けた (85 と 85 の間の 910 は別の行) 所で 2 つに切れる
     let opening = chains
         .iter()
         .find(|c| c.axis == "x" && (c.at - 10122.0).abs() < 1.0 && c.values.len() == 6)
@@ -831,7 +787,6 @@ fn numbers_at_the_midpoints_of_their_spans_make_a_chain() {
         .find(|c| c.axis == "y" && (c.at - 11037.0).abs() < 1.0)
         .expect("東の列");
     assert_eq!(east.ticks, [0.0, 1820.0, 5460.0, 7280.0, 9100.0]);
-    // 1 つだけの数字 (全体の 8,190・部屋の中の 1,400・図枠の 2026) は列にしない
     assert!(chains.iter().all(|c| c.values.len() >= 2));
     assert!(!chains.iter().any(|c| c.values.contains(&2026.0)));
 }
@@ -840,9 +795,7 @@ fn numbers_at_the_midpoints_of_their_spans_make_a_chain() {
 fn the_outermost_chains_become_the_grid_candidate() {
     let chains = dimension_chains(&honda_1f_texts(), 17.6389);
     let g = grid_candidate(&chains).expect("候補");
-    // 北の 1,820 / 1,820 / 1,820 / 2,730 と 南の 4,550 / 2,890 / 750 (開口の列は内側なので入らない)
     assert_eq!(g.x, [0.0, 1820.0, 3640.0, 4550.0, 5460.0, 7440.0, 8190.0]);
-    // 西の 5,460 / 1,365 / 2,275 と 東の 1,820 / 3,640 / 1,820 / 1,820
     assert_eq!(g.y, [0.0, 1820.0, 5460.0, 6825.0, 7280.0, 9100.0]);
     assert!(
         g.from.iter().any(|f| f.starts_with("北の列")),
@@ -859,7 +812,6 @@ fn the_outermost_chains_become_the_grid_candidate() {
     assert!(g.notes.is_empty(), "原点が芯に合っている: {:?}", g.notes);
     assert!(grid_candidate(&[]).is_none());
 
-    // 青葉邸 2F: 北と南の列がそろって 50 から始まる → 原点が西の通り芯から 50 mm ずれている
     let shifted: Vec<TraceText> = [(1870.0, "3,640"), (5055.0, "2,730"), (7785.0, "2,730")]
         .iter()
         .map(|(x, v)| tt(*x, -1537.0, v, false))
@@ -872,8 +824,6 @@ fn the_outermost_chains_become_the_grid_candidate() {
         g.notes
     );
 
-    // 青葉邸 2F を範囲なしで: 頁のほかの図の線が候補に入り、原点 (候補の左下) が建物から 2,715 mm 離れた
-    // (実機確認 2026-10-26)。芯のずれとは言わず、範囲を絞るよう知らせる
     let far: Vec<TraceText> = [(4535.0, "3,640"), (7265.0, "1,820"), (9995.0, "3,640")]
         .iter()
         .map(|(y, v)| tt(-1592.0, *y, v, true))
@@ -910,7 +860,6 @@ async fn plan_trace_returns_chains_and_a_grid_candidate_without_writing_it() {
         .await;
     assert!(r.is_success(), "{r}");
     let v = json(&r);
-    // 南の "1820" × 4 → 刻み 5 つ、1,820 おき
     let xs: Vec<f64> = v["grid_candidate"]["x"]
         .as_array()
         .expect("grid_candidate.x")
@@ -922,7 +871,6 @@ async fn plan_trace_returns_chains_and_a_grid_candidate_without_writing_it() {
         assert!((w[1] - w[0] - 1820.0).abs() < 1.0, "{xs:?}");
     }
     assert!(v["chains"].as_array().is_some_and(|c| !c.is_empty()));
-    // 候補は文書に入れない (Agent が下図と見比べて書く)
     let text = std::fs::read_to_string(case.path().join("GFP/plan.gfp")).unwrap();
     assert_eq!(text.matches("grid {").count(), 1, "{text}");
 }

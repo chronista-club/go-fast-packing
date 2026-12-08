@@ -1,30 +1,14 @@
-//! 壁検出
-//!
-//! PDF の平行線ペアから壁芯・壁厚を推定する。
-//!
-//! アルゴリズム:
-//! 1. 線分を水平/垂直に分類
-//! 2. 水平線を Y 座標でクラスタリング (eps 3pt 以内)
-//! 3. 各クラスタ内で距離 50〜300mm の線ペア = 壁
-//! 4. 線幅で外壁/内壁を判定 (>=0.5pt → 外壁)
-
 use cad_core::{Point2D, Wall, WallKind};
 
 use crate::extract::{ExtractedLine, ExtractedPaths};
 use crate::scale::ScaleInfo;
 
-/// 壁検出の設定
 #[derive(Debug, Clone, Copy)]
 pub struct WallDetectConfig {
-    /// 外壁と判定する最小線幅 (pt)
     pub exterior_linewidth_threshold: f64,
-    /// 内壁の最小線幅 (pt)
     pub interior_linewidth_threshold: f64,
-    /// 壁厚の最小値 (mm)
     pub min_wall_thickness_mm: f64,
-    /// 壁厚の最大値 (mm)
     pub max_wall_thickness_mm: f64,
-    /// 線ペアの角度許容差 (度)
     pub parallel_tolerance_deg: f64,
 }
 
@@ -40,7 +24,6 @@ impl Default for WallDetectConfig {
     }
 }
 
-/// 平行線ペアから壁を検出
 pub fn detect_walls(paths: &ExtractedPaths, scale: &ScaleInfo) -> Vec<Wall> {
     detect_walls_with_config(paths, scale, WallDetectConfig::default())
 }
@@ -52,7 +35,6 @@ pub fn detect_walls_with_config(
 ) -> Vec<Wall> {
     let mut walls = Vec::new();
 
-    // 対象線を抽出（内壁以上の線幅）
     let candidates: Vec<&ExtractedLine> = paths
         .lines
         .iter()
@@ -60,9 +42,7 @@ pub fn detect_walls_with_config(
         .filter(|l| scale.length_mm(l.length()) > config.min_wall_thickness_mm)
         .collect();
 
-    // 水平壁ペア
     detect_parallel_pairs(&candidates, scale, &config, &mut walls, true);
-    // 垂直壁ペア
     detect_parallel_pairs(&candidates, scale, &config, &mut walls, false);
 
     tracing::debug!("壁検出: {} walls", walls.len());
@@ -87,7 +67,6 @@ fn detect_parallel_pairs(
         })
         .collect();
 
-    // 使用済みマーキング
     let mut used = vec![false; dir_lines.len()];
 
     for i in 0..dir_lines.len() {
@@ -97,7 +76,7 @@ fn detect_parallel_pairs(
         let a = dir_lines[i];
         let a_pos = if horizontal { a.start.y } else { a.start.x };
 
-        let mut best_pair: Option<(usize, f64)> = None; // (index, thickness_mm)
+        let mut best_pair: Option<(usize, f64)> = None;
 
         for j in (i + 1)..dir_lines.len() {
             if used[j] {
@@ -114,12 +93,10 @@ fn detect_parallel_pairs(
                 continue;
             }
 
-            // 同じ方向に重なっているか
             if !overlaps_along(a, b, horizontal) {
                 continue;
             }
 
-            // 最も近いペアを選ぶ
             match best_pair {
                 Some((_, best_t)) if thickness_mm >= best_t => {}
                 _ => best_pair = Some((j, thickness_mm)),
@@ -133,15 +110,12 @@ fn detect_parallel_pairs(
             let a = dir_lines[i];
             let b = dir_lines[j];
 
-            // 壁芯 = 2本の平均
             let center_start = midpoint(a.start, b.start);
             let center_end = midpoint(a.end, b.end);
 
-            // PDF 座標 → mm 座標
             let start_mm = scale.to_mm(center_start);
             let end_mm = scale.to_mm(center_end);
 
-            // 外壁 / 内壁の判定
             let lw_max = a.linewidth.max(b.linewidth);
             let kind = if lw_max >= config.exterior_linewidth_threshold {
                 WallKind::Exterior
@@ -151,7 +125,6 @@ fn detect_parallel_pairs(
 
             let new_wall = Wall::new("W", start_mm, end_mm, thickness_mm, kind);
 
-            // 重複壁の排除: 既存壁と同方向・近傍・重複があるならスキップ
             if !is_duplicate_wall(&new_wall, walls, 50.0) {
                 walls.push(new_wall);
             }
@@ -159,7 +132,6 @@ fn detect_parallel_pairs(
     }
 }
 
-/// 既存の壁リスト内に「同方向かつ壁芯が threshold_mm 以内、かつ延長方向に重複」する壁があるか
 fn is_duplicate_wall(new_wall: &Wall, existing: &[Wall], threshold_mm: f64) -> bool {
     let new_dx = (new_wall.end.x - new_wall.start.x).abs();
     let new_dy = (new_wall.end.y - new_wall.start.y).abs();
@@ -172,12 +144,10 @@ fn is_duplicate_wall(new_wall: &Wall, existing: &[Wall], threshold_mm: f64) -> b
         let is_h = dy < 1.0;
         let is_v = dx < 1.0;
 
-        // 同方向でなければ重複ではない
         if new_is_h != is_h || new_is_v != is_v {
             continue;
         }
 
-        // 壁芯 Y/X の距離
         let core_dist = if new_is_h {
             ((new_wall.start.y + new_wall.end.y) / 2.0 - (w.start.y + w.end.y) / 2.0).abs()
         } else if new_is_v {
@@ -190,7 +160,6 @@ fn is_duplicate_wall(new_wall: &Wall, existing: &[Wall], threshold_mm: f64) -> b
             continue;
         }
 
-        // 延長方向で重複しているか
         let (new_a, new_b, ex_a, ex_b) = if new_is_h {
             (
                 new_wall.start.x.min(new_wall.end.x),
@@ -215,7 +184,6 @@ fn is_duplicate_wall(new_wall: &Wall, existing: &[Wall], threshold_mm: f64) -> b
     false
 }
 
-/// 2つの同方向線が重なっているか
 fn overlaps_along(a: &ExtractedLine, b: &ExtractedLine, horizontal: bool) -> bool {
     let (a1, a2, b1, b2) = if horizontal {
         (
@@ -235,7 +203,6 @@ fn overlaps_along(a: &ExtractedLine, b: &ExtractedLine, horizontal: bool) -> boo
     let overlap = (a2.min(b2) - a1.max(b1)).max(0.0);
     let len_a = a2 - a1;
     let len_b = b2 - b1;
-    // 30% 以上重なれば壁と見なす
     overlap > len_a.min(len_b) * 0.3
 }
 
@@ -275,7 +242,6 @@ mod tests {
 
     #[test]
     fn test_detect_simple_wall_pair() {
-        // 1pt = 10mm のスケールで、Y=0 と Y=15 の2本の線 (厚さ 150mm)
         let paths = make_paths(vec![
             line(0.0, 0.0, 100.0, 0.0, 0.6),
             line(0.0, 15.0, 100.0, 15.0, 0.6),
@@ -299,13 +265,8 @@ mod tests {
         assert_eq!(walls.len(), 0);
     }
 
-    /// 壁の内面 + 外面 + 仕上げ線 (3本) から、最近接ペア1本だけ抽出されるべき
     #[test]
     fn test_prefers_nearest_pair_among_three_lines() {
-        // Y=0 (外面), Y=15 (内面), Y=17 (仕上げ線)
-        //   外面-内面: 150mm (壁)
-        //   内面-仕上: 20mm  (壁未満 → 除外)
-        //   外面-仕上: 170mm (壁範囲内、でも最近接ではない)
         let paths = make_paths(vec![
             line(0.0, 0.0, 100.0, 0.0, 0.6),
             line(0.0, 15.0, 100.0, 15.0, 0.6),
@@ -318,7 +279,6 @@ mod tests {
             "最近接ペア1本のみ (3本全部で2組の壁を作るのは誤検出)"
         );
         let w = &walls[0];
-        // 最近接ペア = Y=0 と Y=15 (厚さ 150mm)
         assert!(
             (w.thickness - 150.0).abs() < 0.1,
             "最近接ペアの厚さになるべき: got {}mm",
@@ -326,11 +286,8 @@ mod tests {
         );
     }
 
-    /// 同じ位置に重複した壁ペアがあっても、1つしか検出されない
     #[test]
     fn test_no_duplicate_walls_same_location() {
-        // 壁A: Y=0〜15
-        // 壁B: ほぼ同じ位置 Y=0.5〜15.5 (重複線)
         let paths = make_paths(vec![
             line(0.0, 0.0, 100.0, 0.0, 0.6),
             line(0.0, 15.0, 100.0, 15.0, 0.6),
@@ -348,7 +305,6 @@ mod tests {
 
     #[test]
     fn test_detects_multiple_distinct_walls() {
-        // Y=0〜15 に壁、 Y=50〜65 にも壁 (500mm 離れてる)
         let paths = make_paths(vec![
             line(0.0, 0.0, 100.0, 0.0, 0.6),
             line(0.0, 15.0, 100.0, 15.0, 0.6),

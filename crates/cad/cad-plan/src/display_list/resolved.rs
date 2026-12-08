@@ -1,9 +1,6 @@
-//! groupの見た目を解決する描画先向けの入口。SVGの保持形式は変更しない。
-
 use super::{Command, DisplayList, Layer, Length, Shape, Style, TextRun};
 use std::fmt::Write as _;
 
-/// 色はsRGBの8bit RGB。Noneは塗り/線なし。長さの単位は変換しない。
 #[derive(Debug, Clone, PartialEq)]
 pub struct ResolvedStyle {
     pub fill: Option<[u8; 3]>,
@@ -11,14 +8,11 @@ pub struct ResolvedStyle {
     pub stroke: Option<[u8; 3]>,
     pub stroke_width: Length,
     pub dash: Vec<Length>,
-    /// 祖先groupと当該項目のopacityの積。groupを一度合成するSVGの近似。
     pub opacity: f64,
-    /// 未指定はNone。文字に至ってもNoneならMissingFontSizeを返す。
     pub font_size: Option<Length>,
     pub text_anchor_middle: bool,
 }
 
-/// 描く順に返す項目。形と画像bytesは借用し、複製しない。Pointは返さない。
 #[derive(Debug, Clone, PartialEq)]
 pub struct ResolvedItem<'a> {
     pub command_index: usize,
@@ -26,7 +20,6 @@ pub struct ResolvedItem<'a> {
     pub source: Option<usize>,
     pub shape: &'a Shape,
     pub style: ResolvedStyle,
-    /// 最上位BeginGroupを0から数える（空groupも数える）。group外はNone。
     pub top_level_group: Option<usize>,
 }
 
@@ -58,7 +51,6 @@ impl Default for ResolvedStyle {
 }
 
 impl DisplayList {
-    /// 継承と上書きを解き、Point以外を元の描画順で返す。誤った色・group・未指定文字サイズはエラー。
     pub fn resolved_items(&self) -> Result<Vec<ResolvedItem<'_>>, ResolveError> {
         let mut stack = vec![(ResolvedStyle::default(), None)];
         let mut next_group = 0;
@@ -120,7 +112,6 @@ fn apply_style(
     command: usize,
 ) -> Result<ResolvedStyle, ResolveError> {
     let mut style = parent.clone();
-    // Opacityは継承値ではない。同じ要素の最後の指定を、祖先の積へ一度だけ掛ける。
     let mut opacity = 1.0;
     for property in properties {
         match property {
@@ -174,7 +165,6 @@ fn color(value: &str, command: usize) -> Result<[u8; 3], ResolveError> {
     }
 }
 
-/// 面積・寸法・リテラルを描画用の文字列にする。XMLエスケープは描画先の責務。
 pub fn format_text_runs(runs: &[TextRun]) -> String {
     let mut text = String::new();
     for run in runs {

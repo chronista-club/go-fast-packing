@@ -1,4 +1,3 @@
-//! spec 16 REQ-PLAN-012: 文書から選択用の3D形状を返す。
 use base64::Engine as _;
 use cad_plan::axo::{ViewFrom, render_axo, wall_boxes};
 use cad_plan::{Plan, parse};
@@ -56,7 +55,6 @@ fn opening<'a>(scene: &'a Value, name: &str) -> &'a Value {
 fn metadata_adds_floors_and_preserves_every_legacy_value() {
     let plan = parse(SAMPLE).unwrap();
     let scene = scene_data(&plan, "1F");
-    // ad1b62eのrender_axoで採取。公開API追加前の全メッシュと既存キーを固定する。
     let legacy: Value =
         serde_json::from_str(include_str!("fixtures/sample-orbit-v1.json")).unwrap();
     for (key, value) in legacy.as_object().unwrap() {

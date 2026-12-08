@@ -1,29 +1,3 @@
-//! # cad-pdf
-//!
-//! PDF 図面から `cad-core` の `Project` モデルを抽出するパイプライン。
-//!
-//! ## 使い方
-//!
-//! ```no_run
-//! use cad_pdf::parse_pdf;
-//! use std::path::Path;
-//!
-//! let project = parse_pdf(Path::new("floor_plan.pdf")).expect("parse");
-//! let site = project.primary_site().expect("site");
-//! let area = site.buildings[0].total_floor_area();
-//! println!("延べ面積: {:.1} sqm", area);
-//! ```
-//!
-//! ## パイプライン
-//!
-//! ```text
-//! PDF
-//!  → extract_paths          ベクトル・テキスト抽出 (pt 座標)
-//!  → detect_scale           寸法テキストから mm/pt 算出
-//!  → detect_walls           平行線ペア → Wall (mm 座標)
-//!  → build_project          Project 組み立て
-//! ```
-
 pub mod accuracy;
 pub mod builder;
 pub mod check_dsl;
@@ -85,17 +59,14 @@ use std::path::Path;
 use cad_core::Project;
 
 thread_local! {
-    /// 直近の parse_pdf_* 呼び出しの正規化統計を保持 (accuracy.rs で参照)
     pub static LAST_NORMALIZATION_STATS: RefCell<Option<normalize::NormalizationStats>> =
         const { RefCell::new(None) };
 }
 
-/// デフォルト設定でPDFを解析し、`Project` を返す
 pub fn parse_pdf(pdf_path: &Path) -> Result<Project> {
     parse_pdf_with_options(pdf_path, 0, &BuildOptions::default())
 }
 
-/// オプション付きでPDFを解析
 pub fn parse_pdf_with_options(
     pdf_path: &Path,
     page_index: usize,
@@ -117,8 +88,6 @@ pub fn parse_pdf_with_options(
     let walls = detect_walls(&paths, &scale);
     tracing::info!("壁検出: {} walls", walls.len());
 
-    // 幾何正規化 (grid snap + 角度補正 + モジュール推定)
-    // 入力 PDF 以上に正確な内部モデルを構築する
     let (walls, norm_stats) =
         normalize::normalize_walls_with_stats(&walls, &normalize::NormalizeConfig::default());
     tracing::info!(
@@ -127,7 +96,6 @@ pub fn parse_pdf_with_options(
         norm_stats.max_gap_mm,
         norm_stats.avg_gap_mm
     );
-    // thread-local で stats を一時保持 (accuracy.rs で参照)
     LAST_NORMALIZATION_STATS.with(|c| *c.borrow_mut() = Some(norm_stats));
 
     let project = build_project(&paths, &scale, walls, options);

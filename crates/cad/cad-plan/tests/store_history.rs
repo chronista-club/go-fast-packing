@@ -1,5 +1,3 @@
-//! 設計記録 / spec 16 REQ-PLAN-019: 本文の版を共通履歴で戻す。
-//! 初期見出しの日本語化: 設計記録
 use cad_plan::store::{self, Actor, Change, StoreError, UpdateError};
 use std::{fs, path::Path};
 
@@ -62,7 +60,6 @@ fn baseline_undo_redo_and_branch_are_byte_exact() {
         store::history(&doc).unwrap().entries[0].label,
         "履歴を取り始める前の文書"
     );
-    // 旧版の索引も読める。閲覧でも後続の保存でも見出しを移行しない。
     let legacy = fs::read_to_string(&index)
         .unwrap()
         .replace("履歴を取り始める前の文書", "baseline");
@@ -83,7 +80,6 @@ fn baseline_undo_redo_and_branch_are_byte_exact() {
     assert!(matches!(store::redo(&doc, None), Err(StoreError::NoRedo)));
     assert_eq!(store::undo(&doc, None).unwrap().text, baseline);
     assert!(matches!(store::undo(&doc, None), Err(StoreError::NoUndo)));
-    // 古いsnapshotはGCしない。
     assert!(
         doc.with_extension("history")
             .join("snapshots")
@@ -164,7 +160,6 @@ fn interrupted_snapshot_or_document_publish_recovers_from_current_text_only() {
     assert!(!store::history(&doc).unwrap().external_change);
     let next = save(&doc, "next");
     assert_eq!(next.history.entries.len(), 2);
-    // 文書まで公開され、索引は古いまま停止した状態。
     fs::write(
         snapshots.join(format!("{}.gfp", store::version_of("interrupted"))),
         "interrupted",
@@ -216,7 +211,6 @@ fn independent_writers_lock_before_reading_and_one_stale_writer_conflicts() {
                 barrier.wait();
                 store::update(&path, Some(&version), change("write"), |current| {
                     assert_eq!(current, "first");
-                    // 別openのOS lockが取得できない = fの実行中も排他を維持。
                     let independent = fs::OpenOptions::new()
                         .read(true)
                         .write(true)
@@ -381,7 +375,6 @@ fn history_lists_metadata_without_opening_snapshots_but_writers_verify_contents(
     let last = save(&doc, "second");
     let dir = doc.with_extension("history");
     let before = fs::read(dir.join("index.kdl")).unwrap();
-    // 実体を読む経路なら必ず失敗する状態。閲覧でsnapshotを開かないことを検査する。
     fs::rename(dir.join("snapshots"), dir.join("parked-snapshots")).unwrap();
     let h = store::history(&doc).expect("閲覧は索引だけで履歴を返す");
     assert_eq!(h.head, 1);

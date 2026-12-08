@@ -1,5 +1,3 @@
-//! 表示リストを描画の入力に写す部分の性質。GPU は使わない。
-
 use cad_plan::display_list::{
     Command, DisplayList, Draw, Layer, Length, Shape, Style, SvgMetadata, floor_display_list,
 };
@@ -17,7 +15,6 @@ fn sample() -> DisplayList {
     floor_display_list(&plan, "1F", None).unwrap()
 }
 
-/// 最初の線の終点の x を書き換える。書き換えた描画命令の番号を返す。
 fn set_first_line_end(list: &mut DisplayList, x: f64) -> usize {
     for (index, command) in list.commands.iter_mut().enumerate() {
         if let Command::Draw(draw) = command
@@ -34,8 +31,6 @@ fn set_first_line_end(list: &mut DisplayList, x: f64) -> usize {
 fn a_display_list_with_a_non_finite_number_is_refused() {
     assert!(adapter::drawing(&sample()).is_ok());
 
-    // 無限大、NaN、単精度に収まらない大きさ、扱える上限（1,000 km）を超える大きさ。
-    // どれも、何番目の描画かを添えて断る。
     for x in [f64::INFINITY, f64::NAN, 1e300, 2e9] {
         let mut list = sample();
         let index = set_first_line_end(&mut list, x);
@@ -45,7 +40,6 @@ fn a_display_list_with_a_non_finite_number_is_refused() {
         }
     }
 
-    // 表示範囲が数でないとき、大きすぎるとき、大きさが負のときも断る。
     for (index, value) in [(2, f64::INFINITY), (3, 2e9), (0, f64::NAN), (2, -100.0)] {
         let mut list = sample();
         list.view_box[index] = value;
@@ -53,7 +47,6 @@ fn a_display_list_with_a_non_finite_number_is_refused() {
     }
 }
 
-/// 表示リストの終わりに、描画を 1 つ足す。
 fn push(list: &mut DisplayList, shape: Shape, style: Vec<Style>) {
     list.commands.push(Command::Draw(Draw {
         layer: Layer::Sketch,
@@ -66,7 +59,6 @@ fn push(list: &mut DisplayList, shape: Shape, style: Vec<Style>) {
 
 #[test]
 fn shapes_and_lengths_that_cannot_be_drawn_yet_are_refused() {
-    // 下図の画像。
     let mut list = sample();
     push(
         &mut list,
@@ -79,7 +71,6 @@ fn shapes_and_lengths_that_cannot_be_drawn_yet_are_refused() {
     );
     assert!(matches!(adapter::drawing(&list), Err(Unsupported::Image)));
 
-    // 図面 mm 以外の長さ（線の太さ、破線、文字の大きさ）。
     let line = || Shape::Line {
         from: [0.0, 0.0],
         to: [100.0, 0.0],
@@ -131,17 +122,14 @@ fn colors_opacity_and_arc_direction_are_carried_over() {
     let [polygon, first, second] = &drawing.items[drawing.items.len() - 3..] else {
         panic!("足した 3 つが無い");
     };
-    // 塗りの不透明度は、塗りの不透明度 × 要素の不透明度。線は要素の不透明度。
     assert_eq!(polygon.paint.fill, Some([0.2, 0.4, 0.6, 0.25]));
     assert_eq!(polygon.paint.stroke, Some([1.0, 0.0, 0.0, 0.5]));
-    // 座標は、表示範囲の左上を原点にする。
     assert_eq!(
         polygon.shape,
         scene::Shape::Polygon {
             points: vec![[0.0, 0.0], [100.0, 0.0], [100.0, 100.0]]
         }
     );
-    // 円弧の回る向きは、そのまま渡す。
     let direction = |item: &scene::Item| match item.shape {
         scene::Shape::Arc { clockwise, .. } => clockwise,
         _ => panic!("円弧でない"),
@@ -152,11 +140,9 @@ fn colors_opacity_and_arc_direction_are_carried_over() {
 
 #[test]
 fn a_plan_with_an_infinite_coordinate_is_refused_before_any_geometry_is_built() {
-    // 通り芯の位置に無限大を書いた図面文書。通り芯は破線なので、直す前は素片を作る計算が終わらなかった。
     let text = fixture().replace(r#"x "X5" 7280"#, r#"x "X5" #inf"#);
     assert!(text.contains("#inf"), "fixture の書き換えが効いていない");
     let Ok(plan) = cad_plan::parse(&text) else {
-        // 図面文書の側で断るようになったら、ここまで届かない。
         return;
     };
     let Ok(list) = floor_display_list(&plan, "1F", None) else {

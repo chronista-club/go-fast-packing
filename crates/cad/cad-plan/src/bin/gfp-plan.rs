@@ -1,9 +1,3 @@
-//! `gfp-plan --mcp-stdio` — 図面文書の MCP をローカル (stdio) で serve する。
-//!
-//! gfp-app が claude / codex に `--mcp-config` で注入する (積算 MCP `gfp-estimate --mcp-stdio` と同じ形)。
-//! 案件フォルダは env `GFP_CASE_DIR` (gfp-app が渡す) か `--case <dir>`。
-//! stdout は JSON-RPC 専用線なのでログは stderr。
-
 use std::path::PathBuf;
 
 use tracing_subscriber::EnvFilter;

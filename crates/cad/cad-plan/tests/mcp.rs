@@ -1,5 +1,3 @@
-//! stdio MCP の 5 tool を、プロセスを立てずに直接呼ぶ。パスは `<案件>/GFP/` の中だけ。
-
 use cad_plan::mcp::{ExportInput, PatchInput, PlanMcp, ReadInput, RenderInput, WriteInput};
 use cad_plan::text::Edit;
 use rmcp::handler::server::wrapper::Parameters;

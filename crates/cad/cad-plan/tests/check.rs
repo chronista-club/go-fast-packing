@@ -1,9 +1,5 @@
-//! 型と検証の契約 (docs/spec/16-cad-plan.md)。
-//! 文書を読む → 参照を解決する → 不変条件を検証する → 面積を報告する。
-
 use cad_plan::{Edit, check, parse, patch};
 
-/// 設計の例: 910 モジュール、7280 × 7280 の平屋、3 室。
 const SAMPLE: &str = include_str!("fixtures/sample-house.gfp");
 
 fn room_area(report: &cad_plan::Report, floor: &str, room: &str) -> f64 {
@@ -42,15 +38,12 @@ fn sample_house_parses_and_reports_areas() {
         messages(&report.warnings)
     );
 
-    // 芯面積: 3.64 × 4.55 / 3.64 × 4.55 / 7.28 × 2.73
     assert!((room_area(&report, "1F", "LDK") - 16.562).abs() < 1e-6);
     assert!((room_area(&report, "1F", "和室") - 16.562).abs() < 1e-6);
     assert!((room_area(&report, "1F", "水回り") - 19.8744).abs() < 1e-6);
-    // 床面積 = 外壁の輪 (7.28 × 7.28) = Σ部屋
     let floor = &report.floors[0];
     assert!((floor.floor_area_m2.expect("外壁の輪が閉じている") - 52.9984).abs() < 1e-6);
     assert!((floor.rooms_area_m2 - 52.9984).abs() < 1e-6);
-    // 通り芯のスパン
     assert_eq!(floor.spans_x.len(), 4);
     assert!((floor.spans_x[0].1 - 1820.0).abs() < 1e-9);
 }
@@ -68,7 +61,6 @@ fn unknown_point_reference_names_wall_and_point() {
 
 #[test]
 fn opening_outside_wall_is_an_error() {
-    // W1 は 4550 mm。at=100 width=780 は from 側にはみ出す
     let text = SAMPLE.replace("at=1365 width=780", "at=100 width=780");
     let report = check(&parse(&text).unwrap());
     let msg = messages(&report.errors);
@@ -163,7 +155,6 @@ fn patch_keeps_comments_and_moves_everything_sharing_a_grid_line() {
     );
     let report = check(&parse(&text).unwrap());
     assert!(report.errors.is_empty(), "{}", messages(&report.errors));
-    // 壁 W1 と部屋の角が X3 を共有しているので一緒に動く
     assert!((room_area(&report, "1F", "LDK") - 2.73 * 4.55).abs() < 1e-6);
     assert!((room_area(&report, "1F", "和室") - 4.55 * 4.55).abs() < 1e-6);
     assert!((report.floors[0].floor_area_m2.unwrap() - 52.9984).abs() < 1e-6);
@@ -185,7 +176,6 @@ fn patch_refuses_ambiguous_or_missing_snippets() {
 
 #[test]
 fn wall_end_inside_another_walls_opening_is_a_warning() {
-    // X2 (1820) に間仕切りを立てると、南壁の窓 AW1 (995〜2645) の真ん中に端が当たる
     let text = SAMPLE.replace(
         r#"        wall "W2"   from="X1/Y3" to="X5/Y3" kind="partition" thickness=120"#,
         r#"        wall "W2"   from="X1/Y3" to="X5/Y3" kind="partition" thickness=120
@@ -202,7 +192,6 @@ fn wall_end_inside_another_walls_opening_is_a_warning() {
 
 #[test]
 fn balcony_is_not_floor_area() {
-    // 外壁の輪の外のバルコニー (use="balcony") は部屋として面積が出るが、Σ部屋 (床面積の内訳) には入らない
     let text = SAMPLE.replace(
         r#"        point "P1" x=4550 y=2730
 "#,
@@ -236,7 +225,6 @@ fn balcony_is_not_floor_area() {
 
 #[test]
 fn partially_covered_room_edge_is_said_so() {
-    // W2 (X1/Y3 → X5/Y3) を 2 本に割って真ん中を空ける → LDK の北辺の下に壁が「一部しかない」
     let text = SAMPLE.replace(
         r#"        wall "W2"   from="X1/Y3" to="X5/Y3" kind="partition" thickness=120
 "#,

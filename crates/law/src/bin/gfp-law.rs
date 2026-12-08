@@ -1,8 +1,3 @@
-//! `gfp-law --mcp-stdio` — 日本法令コーパス（houritsu）の PageIndex 階層ツリー探索 MCP をローカル (stdio) で serve する。
-//!
-//! gfp-app が Claude / Codex / Gemini にローカル注入する。
-//! コーパス置き場は env `GFP_HOURITSU_DIR` または `--dir <path>`（省略時は `GFP_APP_SUPPORT_DIR/houritsu` → `~/.gfp/houritsu`）。
-
 use std::path::PathBuf;
 
 use tracing_subscriber::EnvFilter;

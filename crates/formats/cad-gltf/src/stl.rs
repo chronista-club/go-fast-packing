@@ -1,47 +1,22 @@
-//! cad-core Building → バイナリ STL（3Dプリンタ/製作出力 v0）
-//!
-//! `mesh::build_meshes` が作る `Mesh` 列（`glb.rs` と同じ SSOT）を **バイナリ STL**
-//! へ変換する。glTF 出力の兄弟 serializer で、source（Building / 将来の USD）から
-//! 疎結合 — `&[Mesh]` だけに依存する。
-//!
-//! ## 座標・尺度
-//! - `Mesh` は glTF 準拠で **Y-up・メートル**（`build_meshes` が cad-core mm を 1/1000）。
-//!   STL は慣習上 **Z-up**（高さ = z）なので `(x, y, z)_gltf → (x, z, y)_stl` と y↔z を
-//!   入替える。反射で反転する巻き順を戻すため、三角形の頂点順も反転する（全三角形へ
-//!   同一変換なので巻き順のグローバルな一貫性は保たれ、スライサが中実を正しく判定できる）。
-//! - `scale`: 全頂点に掛ける係数。縮尺 1:`ratio` の模型を **mm** で出すには
-//!   [`scale_for_ratio`]（= 1000/ratio、例 1:200 → 5.0）を渡す。
-
 use super::mesh::Mesh;
 
-/// ヘッダ(80) + 三角形数(u32, 4)
 const HEADER_BYTES: usize = 84;
-/// バイナリ STL の 1 三角形あたりのバイト数（面法線12 + 頂点36 + 属性2）
 const TRIANGLE_BYTES: usize = 50;
 
-/// 縮尺 1:`ratio` の模型を **mm** で出すための座標スケール係数を返す（= 1000/ratio）。
-///
-/// `Mesh` はメートル。mm へ = ×1000、縮尺 = ÷ratio。例: 1:200 → 5.0。
 pub fn scale_for_ratio(ratio: f32) -> f32 {
     1000.0 / ratio
 }
 
-/// `Mesh` 列をバイナリ STL のバイト列へ変換する（全メッシュを 1 ソリッド集合として結合）。
-///
-/// 面法線は頂点ジオメトリから算出（保存済み法線に依存しない）。退化三角形は法線
-/// (0,0,0) とし、スライサが巻き順から再計算する（STL 規約）。
 pub fn meshes_to_stl_binary(meshes: &[Mesh], scale: f32) -> Vec<u8> {
     let tri_count: usize = meshes.iter().map(|m| m.indices.len() / 3).sum();
     let mut buf = Vec::with_capacity(HEADER_BYTES + tri_count * TRIANGLE_BYTES);
 
-    // 80 バイトヘッダ（ASCII ラベルを 0 埋め）。先頭が "solid" だと ASCII STL と
-    // 誤認されうるので、バイナリと分かる文言で始める。
+    // 先頭が "solid" だと ASCII STL と誤認されうるため別文言で始める。
     let mut header = [0u8; 80];
     let label = b"GFP binary STL (fabrication export)";
     header[..label.len()].copy_from_slice(label);
     buf.extend_from_slice(&header);
 
-    // 三角形数（u32 LE）
     buf.extend_from_slice(&(tri_count as u32).to_le_bytes());
 
     for mesh in meshes {
@@ -55,14 +30,13 @@ pub fn meshes_to_stl_binary(meshes: &[Mesh], scale: f32) -> Vec<u8> {
             push3(&mut buf, a);
             push3(&mut buf, b);
             push3(&mut buf, c);
-            buf.extend_from_slice(&0u16.to_le_bytes()); // 属性バイト数 = 0
+            buf.extend_from_slice(&0u16.to_le_bytes());
         }
     }
 
     buf
 }
 
-/// Building を STL バイトへ変換する（glTF の [`super::export_building`] 兄弟）。
 pub fn export_building_stl(bldg: &cad_core::Building, scale: f32) -> Vec<u8> {
     meshes_to_stl_binary(&super::build_meshes(bldg), scale)
 }
@@ -71,13 +45,11 @@ pub fn export_building_stl(bldg: &cad_core::Building, scale: f32) -> Vec<u8> {
 fn to_stl(mesh: &Mesh, idx: u32, scale: f32) -> [f32; 3] {
     let i = idx as usize * 3;
     let gx = mesh.positions[i];
-    let gy = mesh.positions[i + 1]; // glTF の高さ
+    let gy = mesh.positions[i + 1];
     let gz = mesh.positions[i + 2];
-    // (x, y_height, z)_gltf → (x, z, y_height)_stl
     [gx * scale, gz * scale, gy * scale]
 }
 
-/// 3 頂点から正規化した面法線を算出（退化三角形は (0,0,0)）。
 fn facet_normal(a: [f32; 3], b: [f32; 3], c: [f32; 3]) -> [f32; 3] {
     let u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
     let v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
@@ -106,7 +78,6 @@ mod tests {
     use crate::mesh::{Mesh, MeshKind};
     use uuid::Uuid;
 
-    /// glTF Y-up の単一三角形。v2 の高さ(y)=2.0 を軸入替の確認に使う。
     fn tri_mesh() -> Mesh {
         Mesh {
             name: "t".into(),
@@ -116,11 +87,7 @@ mod tests {
                 is_habitable: false,
                 area: 0.0,
             },
-            positions: vec![
-                0.0, 0.0, 0.0, // v0
-                1.0, 0.0, 0.0, // v1
-                0.0, 2.0, 0.0, // v2 (y = 高さ 2.0)
-            ],
+            positions: vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 2.0, 0.0],
             indices: vec![0, 1, 2],
             color: [1.0; 4],
         }
@@ -139,7 +106,7 @@ mod tests {
     #[test]
     fn binary_stl_has_correct_length_and_triangle_count() {
         let stl = meshes_to_stl_binary(&[tri_mesh()], 1.0);
-        assert_eq!(stl.len(), 84 + 50); // 1 三角形
+        assert_eq!(stl.len(), 84 + 50);
         let count = u32::from_le_bytes([stl[80], stl[81], stl[82], stl[83]]);
         assert_eq!(count, 1);
     }
@@ -160,9 +127,6 @@ mod tests {
 
     #[test]
     fn gltf_height_y_maps_to_stl_z() {
-        // v2 の高さ y=2.0 が STL では z=2.0 に来ること（Y-up→Z-up 入替の検証）。
-        // 出力順は反転で b = to_stl(v2)。record: 法線12 + 頂点a12 + 頂点b12。
-        // b の z は offset 84 + 12 + 12 + 8。
         let stl = meshes_to_stl_binary(&[tri_mesh()], 1.0);
         let bz = read_f32(&stl, 84 + 12 + 12 + 8);
         assert!(
@@ -175,7 +139,7 @@ mod tests {
     fn scale_multiplies_coordinates() {
         let s1 = meshes_to_stl_binary(&[tri_mesh()], 1.0);
         let s5 = meshes_to_stl_binary(&[tri_mesh()], 5.0);
-        let off = 84 + 12 + 12 + 8; // b の z
+        let off = 84 + 12 + 12 + 8;
         let z1 = read_f32(&s1, off);
         let z5 = read_f32(&s5, off);
         assert!(z1.abs() > 1e-3);
@@ -190,8 +154,6 @@ mod tests {
         assert_eq!(count, 0);
     }
 
-    /// 実 Building → build_meshes → STL の実フロー検証（手組み Mesh ではなく本物の
-    /// ジオメトリ）。バイト長・三角形数が build_meshes の出力と一致すること。
     #[test]
     fn real_building_exports_wellformed_stl() {
         use cad_core::{Building, Floor, Point2D, Space, SpaceUseType, Wall, WallKind};
@@ -221,7 +183,6 @@ mod tests {
         let expected_tris: usize = meshes.iter().map(|m| m.indices.len() / 3).sum();
         assert!(expected_tris > 0, "実 Building から三角形が出ること");
 
-        // 1:200 の mm 出力
         let stl = export_building_stl(&b, scale_for_ratio(200.0));
         assert_eq!(stl.len(), 84 + 50 * expected_tris);
         let count = u32::from_le_bytes([stl[80], stl[81], stl[82], stl[83]]);

@@ -1,7 +1,3 @@
-//! Agent のテキスト編集。`before` を `after` に置き換える (ちょうど 1 箇所に当たる時だけ)。
-//!
-//! 型から文書を書き直さないので、コメントも整形もそのまま残る。
-
 use std::borrow::Cow;
 
 use rmcp::schemars;
@@ -32,7 +28,6 @@ pub enum PatchError {
     Empty { index: usize },
 }
 
-/// 編集を順に当てた新しいテキストを返す。どれか 1 つでも当たらなければ何も変えない。
 pub fn patch(text: &str, edits: &[Edit]) -> Result<String, PatchError> {
     let mut out = text.to_string();
     for (index, e) in edits.iter().enumerate() {
@@ -70,10 +65,6 @@ pub enum TraceTextError {
     Unbalanced(String),
 }
 
-/// floor ブロックの直下に `block` (`underlay` / `sketch` のテキスト、字下げ無し) を入れる。
-/// その階にある既存の `underlay` / `sketch` ノードは外す (下図の取り直し)。他の子とコメントはそのまま。
-///
-/// 字下げは既存の子に合わせる (子が無ければ floor の字下げ + 4)。
 pub fn insert_trace(text: &str, floor: &str, block: &str) -> Result<String, TraceTextError> {
     let fb = floor_block(text, floor)?;
     let text = fb.text.as_ref();
@@ -90,7 +81,6 @@ pub fn insert_trace(text: &str, floor: &str, block: &str) -> Result<String, Trac
     if body.trim().is_empty() {
         out.push_str(&fb.indent);
     } else {
-        // 既存の子は 1 行空けて続ける (先頭の空行は 1 つにまとめる)
         out.push('\n');
         out.push_str(body.trim_start_matches('\n'));
     }
@@ -108,8 +98,6 @@ pub enum ElevationTextError {
     Exists { floor: String, name: String },
 }
 
-/// floor ブロックの最後に展開図 `block` (`elevation` のテキスト、字下げ無し) を入れる。
-/// 同じ名前の展開図があれば、`replace` なら外して入れ直し、でなければ止める。他の子とコメントはそのまま。
 pub fn insert_elevation(
     text: &str,
     floor: &str,
@@ -142,7 +130,6 @@ pub fn insert_elevation(
         out.push('\n');
     }
     if !kept.trim().is_empty() {
-        // 既存の子の後ろに 1 行空けて
         out.push_str(kept);
         out.push_str("\n\n");
     }
@@ -153,7 +140,6 @@ pub fn insert_elevation(
     Ok(out)
 }
 
-/// 既存の子の字下げ (子が無ければ floor の字下げ + 4)
 fn child_indent(body: &str, floor_indent: &str) -> String {
     body.lines()
         .find(|l| !l.trim().is_empty())
@@ -165,7 +151,6 @@ fn child_indent(body: &str, floor_indent: &str) -> String {
         .unwrap_or_else(|| format!("{floor_indent}    "))
 }
 
-/// 各行に字下げを付ける (空行は空のまま)
 fn indent(block: &str, by: &str) -> String {
     block
         .lines()
@@ -180,20 +165,13 @@ fn indent(block: &str, by: &str) -> String {
         .join("\n")
 }
 
-/// 階の floor ブロック (子を入れる場所)
 struct FloorBlock<'a> {
-    /// 文書 (`{ }` の無い floor には足したもの)
     text: Cow<'a, str>,
-    /// 子の始まり: `{` の行の終わり (`{` の後ろが空白か行末コメントだけなら改行の次、でなければ `{` の次)
     head_end: usize,
-    /// 対応する `}` の位置
     close: usize,
-    /// floor の行の字下げ
     indent: String,
 }
 
-/// `floor "<name>" …` の行を探して、子を入れる場所を返す。子の無い floor (`floor "1F" level=0 height=2900`、
-/// KDL では `{ }` を省ける) には、行末 (コメントの手前) に ` {` を、次の行に閉じの `}` を足す
 fn floor_block<'a>(text: &'a str, floor: &str) -> Result<FloorBlock<'a>, TraceTextError> {
     let no_floor = || TraceTextError::NoSuchFloor(floor.into());
     let quoted = format!("\"{}\"", floor.replace('\\', "\\\\").replace('"', "\\\""));
@@ -219,7 +197,6 @@ fn floor_block<'a>(text: &'a str, floor: &str) -> Result<FloorBlock<'a>, TraceTe
     let (text, open) = match brace {
         Some(b) => (Cow::Borrowed(text), line_start + b),
         None => {
-            // 行の続き (`\`) で次の行へ続く floor は扱わない
             if line[..end].ends_with('\\') {
                 return Err(no_floor());
             }
@@ -245,7 +222,6 @@ fn floor_block<'a>(text: &'a str, floor: &str) -> Result<FloorBlock<'a>, TraceTe
     };
     let close =
         matching_brace(&text, open).ok_or_else(|| TraceTextError::Unbalanced(floor.into()))?;
-    // `{` の後ろが空白か行末コメントだけなら、子はその行の次から (行末コメントを floor の行に残す)
     let after = &text[open + 1..close];
     let line_rest = after.split_inclusive('\n').next().unwrap_or("");
     let rest_trim = line_rest.trim();
@@ -263,8 +239,6 @@ fn floor_block<'a>(text: &'a str, floor: &str) -> Result<FloorBlock<'a>, TraceTe
     })
 }
 
-/// 行の中の、文字列とコメントの外にある最初の `{` の位置と、ノードの中身の終わり
-/// (行末コメント・`;`・改行の手前。末尾の空白は含めない)
 fn scan_line(line: &str) -> (Option<usize>, usize) {
     let b = line.as_bytes();
     let mut i = 0;
@@ -272,7 +246,6 @@ fn scan_line(line: &str) -> (Option<usize>, usize) {
     while i < b.len() {
         match b[i] {
             b'"' => {
-                // 文字列 (\" はエスケープ)
                 i += 1;
                 while i < b.len() && b[i] != b'"' {
                     if b[i] == b'\\' {
@@ -295,7 +268,6 @@ fn scan_line(line: &str) -> (Option<usize>, usize) {
     (None, end)
 }
 
-/// `open` (`{` の位置) に対応する `}` の位置。文字列とコメントの中の括弧は数えない
 fn matching_brace(text: &str, open: usize) -> Option<usize> {
     let bytes = text.as_bytes();
     debug_assert_eq!(bytes.get(open), Some(&b'{'));
@@ -304,7 +276,6 @@ fn matching_brace(text: &str, open: usize) -> Option<usize> {
     while i < bytes.len() {
         match bytes[i] {
             b'"' => {
-                // 文字列 (\" はエスケープ)
                 i += 1;
                 while i < bytes.len() && bytes[i] != b'"' {
                     if bytes[i] == b'\\' {
@@ -340,7 +311,6 @@ fn matching_brace(text: &str, open: usize) -> Option<usize> {
     None
 }
 
-/// `names` のノード (行頭がその名前で始まる行。`{` があれば対応する `}` の行まで) を body から外す
 fn strip_nodes(body: &str, names: &[&str]) -> String {
     strip_matching(body, |trimmed| {
         names.iter().any(|n| {
@@ -351,7 +321,6 @@ fn strip_nodes(body: &str, names: &[&str]) -> String {
     })
 }
 
-/// 字下げを除いた行が `is_node` に当たるノード (`{` があれば対応する `}` の行まで) を body から外す
 fn strip_matching(body: &str, is_node: impl Fn(&str) -> bool) -> String {
     let mut spans: Vec<(usize, usize)> = Vec::new();
     let mut offset = 0;

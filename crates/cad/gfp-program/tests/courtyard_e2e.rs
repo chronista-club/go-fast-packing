@@ -1,9 +1,3 @@
-//! P6.5: 中庭スタジオ住宅サンプル (`sample/courtyard-house/design-spec.kdl`) の E2E 受け入れテスト。
-//!
-//! `sample/courtyard-house/design-spec.kdl` を parse → translate (P6 solver) し、
-//! P6 で確立した invariant を固定する。sample か solver を変えてこれが壊れたら、
-//! 期待値の更新は意図的な判断として行うこと。
-
 use gfp_program::{Infeasibility, SolverReport};
 
 fn load() -> (gfp_program::DesignSpec, cad_core::Project, SolverReport) {
@@ -74,7 +68,6 @@ fn courtyard_ldk_fits_north_strip() {
         .iter()
         .find(|p| p.space == "ldk")
         .expect("ldk placement");
-    // region-fit 矩形: ≈11.02m × 6.0m、north strip (y 12000-18000) 内
     assert!(
         (ldk.rect.w() - 11_019.28).abs() < 1.0,
         "w = {}",
@@ -87,7 +80,6 @@ fn courtyard_ldk_fits_north_strip() {
 
 #[test]
 fn courtyard_bcr_infeasibility_minus_26_43() {
-    // spec 自体が 1F で BCR 超過 (188.43 > 162 m²) — これがちょうど 1 件だけ出る
     let (_, _, report) = load();
     assert_eq!(
         report.infeasibilities.len(),
@@ -109,7 +101,6 @@ fn courtyard_bcr_infeasibility_minus_26_43() {
 
 #[test]
 fn courtyard_three_axes_pass() {
-    // axis 整列の soft 化 (P6.1) 後も「軸が遮られない」本来の要件は維持される
     let (spec, project, _) = load();
     let va = gfp_program::check_visual_axes(&spec, &project);
     assert_eq!(va.axes.len(), 3);
@@ -118,8 +109,6 @@ fn courtyard_three_axes_pass() {
 
 #[test]
 fn courtyard_intent_no_penalty_and_aesthetics_noted() {
-    // P5.2: 測定可能な intent (transitional / isolation high / quiet-zone) は全充足、
-    // 美学的宣言 (alien-insertion 等 4 件) は Noted として記録される
     use gfp_program::IntentStatus;
     let (_, _, report) = load();
     let intent = report.intent.expect("courtyard には A2 宣言がある");
@@ -141,7 +130,6 @@ fn courtyard_intent_no_penalty_and_aesthetics_noted() {
 
 #[test]
 fn courtyard_candidates_ranked_with_area_desc_selected() {
-    // P5.3: 4 候補が評価され、courtyard では AreaDesc (rank 0) が採用される
     use gfp_program::OrderStrategy;
     let (_, _, report) = load();
     assert_eq!(report.candidates.len(), 4);
@@ -152,7 +140,6 @@ fn courtyard_candidates_ranked_with_area_desc_selected() {
 
 #[test]
 fn courtyard_design_intent_persisted() {
-    // P5.1: A9 principles 10 + references が Project metadata に乗る
     let (_, project, _) = load();
     let di = project.design_intent.expect("design_intent");
     assert_eq!(di.principles.len(), 10);
@@ -169,7 +156,6 @@ fn courtyard_design_intent_persisted() {
 fn courtyard_adjacency_pairs_satisfied() {
     let (_, _, report) = load();
     let adj = report.adjacency.expect("courtyard には pair がある");
-    // genkan–ldk (adjacent-to) / ldk–courtyard (facing) とも gap 0
     assert_eq!(adj.pairs.len(), 2, "{:?}", adj.pairs);
     for pair in &adj.pairs {
         assert!(

@@ -1,6 +1,3 @@
-//! plan 経路の吹抜を再現する（wire 01a1aba2-9261-77ba-b39f-4e57ba2fbf28）。
-//! C2 の design-spec/program 経路とは分け、親床の穴切抜きや外壁輪の控除は扱わない。
-
 use base64::Engine as _;
 use cad_core::SpaceUseType;
 use cad_plan::axo::{ViewFrom, render_axo};
@@ -16,7 +13,6 @@ fn room(use_: &str) -> Plan {
     let plan = parse(&FIXTURE.replace("use=\"void\"", &format!("use=\"{use_}\""))).unwrap();
     let report = check(&plan);
     assert!(report.errors.is_empty(), "{use_}: {:?}", report.errors);
-    // 壁の無い輪郭の注意は許す。外壁輪による床面積をこの試験の判定に使わない。
     assert_eq!(report.floors[0].rooms[0].area_m2, 6.0);
     plan
 }
@@ -122,7 +118,6 @@ fn mixed_static_keeps_normal_room_label_and_only_its_floor_pixels() {
     assert!(pixels < painted_pixels(&all_svg));
 }
 
-// 文字・題はSVG側なので含まない。壁も無いfixtureでは着色画素は床そのもの。
 fn painted_pixels(svg: &str) -> usize {
     let encoded = svg
         .split_once("data:image/png;base64,")
@@ -232,7 +227,6 @@ fn unknown_balcony_and_porch_keep_physical_floors() {
             assert!(matches!(space.use_type, SpaceUseType::Unknown));
         }
         assert_eq!(space.area(), 6.0, "{use_}");
-        // cad-coreでの現行室集計。planのΣ部屋への不算入と床実体の有無は別の判定。
         assert_eq!(space.floor_area(), 6.0, "{use_}");
         assert_eq!(glb_mesh_names(&plan), ["Space_Patch"], "{use_}");
         for encoding in ["autocad", "jwcad"] {

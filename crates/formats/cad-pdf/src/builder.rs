@@ -1,7 +1,3 @@
-//! Building 組み立て
-//!
-//! extract → scale → detect の結果を cad-core の階層構造 (Project/Site/Building/Floor) にまとめる。
-
 use cad_core::{
     AreaZone, AreaZoneKind, Building, Floor, GridAxis, Point2D, Project, Site, Space, SpaceUseType,
     Wall,
@@ -10,20 +6,13 @@ use cad_core::{
 use crate::extract::{ExtractedPaths, ExtractedText};
 use crate::scale::ScaleInfo;
 
-/// 構築オプション
 #[derive(Debug, Clone)]
 pub struct BuildOptions {
     pub project_name: String,
     pub site_name: String,
     pub building_name: String,
     pub floor_name: String,
-    /// 階高 (mm) — デフォルト 2900
     pub floor_height_mm: f64,
-    /// 建築面積のターゲットヒント (m²)
-    ///
-    /// 敷地図等から推論された建築面積を指定すると、壁クラスタ選択時に
-    /// この値に最も近い Hull を採用する (±30% 以内に収まる候補優先)。
-    /// `None` の場合は「最大クラスタ」ヒューリスティックを使用。
     pub target_building_area_sqm: Option<f64>,
 }
 
@@ -40,7 +29,6 @@ impl Default for BuildOptions {
     }
 }
 
-/// 検出結果から Project を組み立て
 pub fn build_project(
     paths: &ExtractedPaths,
     scale: &ScaleInfo,
@@ -52,16 +40,12 @@ pub fn build_project(
     let mut building = Building::new(&options.building_name);
     let mut floor = Floor::new(&options.floor_name, 0.0, options.floor_height_mm);
 
-    // 壁を配置
     floor.walls = walls;
 
-    // 開口部検出 (D1, W1 等のマーカーから、近傍壁に紐付け)
     floor.openings = crate::opening_detect::detect_openings(&paths.texts, scale, &floor.walls);
 
-    // テキストから室名らしきものを Space として登録（フォーラム 1 を基本とした簡易版）
     place_spaces_from_text(&paths.texts, scale, &mut floor);
 
-    // 床面積求積領域: 全壁から外接矩形
     if let Some(area_zone) = make_area_zone_from_walls_with_target(
         &floor.walls,
         AreaZoneKind::FloorArea,
@@ -71,8 +55,6 @@ pub fn build_project(
         floor.area_zones.push(area_zone);
     }
 
-    // 建築面積求積領域: 外壁のみから外接矩形
-    // フォールバック: 外壁判定が失敗する PDF もあるため、全壁の外接矩形を近似として使う
     let building_area_zone = make_building_area_zone(&floor.walls).or_else(|| {
         make_area_zone_from_walls_with_target(
             &floor.walls,
@@ -85,14 +67,11 @@ pub fn build_project(
         building.building_area_zones.push(area_zone);
     }
 
-    // 通り芯（簡易版: なし、将来 detect_grid で）
     building.grid.x_axes = Vec::<GridAxis>::new();
     building.grid.y_axes = Vec::<GridAxis>::new();
 
-    // Space の boundary を壁から精緻化 (仮の 2m×2m 矩形 → 実際の部屋矩形)
     refine_space_boundaries_from_walls(&mut floor);
 
-    // Space と壁の紐付け (wall_ids を埋める) — 開口部経由の採光計算に必要
     attach_walls_to_spaces(&mut floor);
 
     building.add_floor(floor);
@@ -101,25 +80,17 @@ pub fn build_project(
     project
 }
 
-/// 室名ラベルの正規化:
-/// - `売場FL=172.23` → `売場` (床レベル注記除去)
-/// - `888.39㎡売場面積` → `売場面積` (先頭の面積数値除去)
-/// - `Cm売場Cm売場` → `Cm売場` (同一文字列の重複除去)
 fn normalize_space_label(s: &str) -> String {
     let mut s = s.trim().to_string();
 
-    // 1. 床レベル表記除去: "FL=123.45" / "FL＝123.45"
     let re_fl = regex::Regex::new(r"(?i)FL[=＝]\s*\d+\.?\d*").unwrap();
     s = re_fl.replace_all(&s, "").to_string();
 
-    // 2. 面積注記 (先頭/末尾の数値+㎡)
     let re_area_prefix = regex::Regex::new(r"^[\d,]+\.?\d*\s*㎡").unwrap();
     s = re_area_prefix.replace(&s, "").to_string();
     let re_area_suffix = regex::Regex::new(r"[\d,]+\.?\d*\s*㎡$").unwrap();
     s = re_area_suffix.replace(&s, "").to_string();
 
-    // 3. 重複検出: "Cm売場Cm売場" → "Cm売場"
-    //    文字数が偶数で、前半と後半が一致する場合
     let chars: Vec<char> = s.chars().collect();
     let n = chars.len();
     if n >= 4 && n.is_multiple_of(2) {
@@ -133,33 +104,26 @@ fn normalize_space_label(s: &str) -> String {
     s.trim().to_string()
 }
 
-/// ノイズラベル判定: Space として登録すべきでない
-/// (面積ラベルや単なる注記、短すぎる数字のみ等)
 fn is_noise_label(s: &str) -> bool {
     let trimmed = s.trim();
-    // 空文字
     if trimmed.is_empty() {
         return true;
     }
-    // 「〜面積」「〜寸法」等は面積/寸法ラベル
     if trimmed.ends_with("面積") || trimmed.ends_with("寸法") {
         return true;
     }
-    // 純粋な数字のみ or 数字+記号
     if trimmed
         .chars()
         .all(|c| c.is_ascii_digit() || c == ',' || c == '.' || c == '㎡')
     {
         return true;
     }
-    // 2文字未満
     if trimmed.chars().count() < 2 {
         return true;
     }
     false
 }
 
-/// 室名テキストから Space を生成（輪郭は未確定、位置のみ）
 fn place_spaces_from_text(texts: &[ExtractedText], scale: &ScaleInfo, floor: &mut Floor) {
     let known_names = [
         ("LDK", SpaceUseType::LivingRoom),
@@ -186,14 +150,12 @@ fn place_spaces_from_text(texts: &[ExtractedText], scale: &ScaleInfo, floor: &mu
     ];
 
     for t in texts {
-        // 正規化 + ノイズフィルタ
         let normalized = normalize_space_label(&t.content);
         if is_noise_label(&normalized) {
             continue;
         }
         for (pattern, use_type) in &known_names {
             if normalized.contains(pattern) {
-                // 位置のみ、境界は簡易矩形 (2m x 2m)
                 let center_mm = scale.to_mm(t.origin);
                 let half = 1000.0;
                 let boundary = vec![
@@ -211,7 +173,6 @@ fn place_spaces_from_text(texts: &[ExtractedText], scale: &ScaleInfo, floor: &mu
     }
 }
 
-/// 各 Space について、boundary の辺の中点に最も近い壁を探し wall_ids に追加
 fn attach_walls_to_spaces(floor: &mut Floor) {
     let walls = floor.walls.clone();
     for space in &mut floor.spaces {
@@ -256,15 +217,6 @@ fn point_to_segment_distance(p: &Point2D, a: &Point2D, b: &Point2D) -> f64 {
     p.distance_to(&proj)
 }
 
-/// 各 Space の anchor 位置を起点に、周囲の水平/垂直壁から最内接矩形を構築し
-/// boundary を置き換える。
-///
-/// アルゴリズム:
-/// 1. 現 boundary の重心を anchor として扱う
-/// 2. 壁を水平/垂直に分類 (±100mm の許容)
-/// 3. anchor の Y 範囲を跨ぐ垂直壁から、左右の最近接 X を取る
-/// 4. anchor の X 範囲を跨ぐ水平壁から、上下の最近接 Y を取る
-/// 5. 4方向揃えば矩形 boundary を構築、いずれか欠ければ既存 boundary を保持
 fn refine_space_boundaries_from_walls(floor: &mut Floor) {
     let walls = floor.walls.clone();
     for space in &mut floor.spaces {
@@ -288,7 +240,6 @@ fn centroid(pts: &[Point2D]) -> Point2D {
     Point2D::new(sx / n, sy / n)
 }
 
-/// 壁群から、anchor を囲む最内接矩形を見つける
 fn find_enclosing_rectangle(anchor: &Point2D, walls: &[Wall]) -> Option<Vec<Point2D>> {
     let mut right_x = f64::INFINITY;
     let mut left_x = f64::NEG_INFINITY;
@@ -299,7 +250,6 @@ fn find_enclosing_rectangle(anchor: &Point2D, walls: &[Wall]) -> Option<Vec<Poin
         let dx = (w.end.x - w.start.x).abs();
         let dy = (w.end.y - w.start.y).abs();
 
-        // 垂直壁: X 方向の幅が小さく、Y 方向が大きい (廊下等の短い壁も拾う)
         if dx < 200.0 && dy > 300.0 {
             let y_min = w.start.y.min(w.end.y);
             let y_max = w.start.y.max(w.end.y);
@@ -311,9 +261,7 @@ fn find_enclosing_rectangle(anchor: &Point2D, walls: &[Wall]) -> Option<Vec<Poin
                     left_x = wall_x;
                 }
             }
-        }
-        // 水平壁: Y 方向の幅が小さく、X 方向が大きい
-        else if dy < 200.0 && dx > 300.0 {
+        } else if dy < 200.0 && dx > 300.0 {
             let x_min = w.start.x.min(w.end.x);
             let x_max = w.start.x.max(w.end.x);
             if anchor.x >= x_min && anchor.x <= x_max {
@@ -330,7 +278,6 @@ fn find_enclosing_rectangle(anchor: &Point2D, walls: &[Wall]) -> Option<Vec<Poin
     if left_x.is_finite() && right_x.is_finite() && top_y.is_finite() && bottom_y.is_finite() {
         let w = right_x - left_x;
         let h = top_y - bottom_y;
-        // 部屋として非現実的なサイズは却下 (廊下最小幅 600mm を想定)
         if !(300.0..=30_000.0).contains(&w) || !(300.0..=30_000.0).contains(&h) {
             return None;
         }
@@ -344,19 +291,10 @@ fn find_enclosing_rectangle(anchor: &Point2D, walls: &[Wall]) -> Option<Vec<Poin
     None
 }
 
-/// 壁の端点から凸包 (Convex Hull) を作り、指定種別の AreaZone とする
-///
-/// アルゴリズム:
-/// 1. 全壁からの凸包 (`hull_all`) と、最大連結成分からの凸包 (`hull_cluster`) を両方作る
-/// 2. `hull_cluster` が `hull_all` の 30% 以上なら採用 (敷地境界除外が効いている)
-/// 3. そうでなければ `hull_all` を採用 (壁検出が断片化しすぎた)
 fn make_area_zone_from_walls(walls: &[Wall], kind: AreaZoneKind, symbol: &str) -> Option<AreaZone> {
     make_area_zone_from_walls_with_target(walls, kind, symbol, None)
 }
 
-/// target_area_sqm が指定されている場合、クラスタ群から
-/// target に最も近い Hull を採用する (±50% 以内)。
-/// なければ従来のヒューリスティック。
 fn make_area_zone_from_walls_with_target(
     walls: &[Wall],
     kind: AreaZoneKind,
@@ -367,17 +305,12 @@ fn make_area_zone_from_walls_with_target(
         return None;
     }
 
-    // 全壁の凸包
     let all_points: Vec<Point2D> = walls.iter().flat_map(|w| [w.start, w.end]).collect();
-    // 凹型建物で Convex Hull が膨らむのを軽減: concave_hull_simple で外れ値トリミング
-    // threshold 3000mm: 建築モジュール (910/1820) を超える離れた頂点を削除
     let hull_all = concave_hull_simple(&all_points, 3000.0)?;
     let area_all = polygon_area_sqm_hull(&hull_all);
 
-    // クラスタを生成
     let clusters = cluster_walls_by_connectivity(walls, 5_000.0);
 
-    // 各クラスタの Hull と面積を先に計算
     let cluster_hulls: Vec<(usize, Vec<Point2D>, f64, usize)> = clusters
         .iter()
         .enumerate()
@@ -390,7 +323,6 @@ fn make_area_zone_from_walls_with_target(
         })
         .collect();
 
-    // target ヒントがあれば、target に最も近く、かつ絶対誤差 50% 以内のクラスタを採用
     if let Some(target) = target_area_sqm
         && target > 0.0
     {
@@ -408,10 +340,8 @@ fn make_area_zone_from_walls_with_target(
         if let Some((_, hull, _, _)) = best {
             return Some(AreaZone::new(symbol, kind, hull.clone()));
         }
-        // target に合う候補なし → 従来ヒューリスティックへフォールバック
     }
 
-    // 従来ロジック: 最大クラスタ
     let largest = cluster_hulls
         .iter()
         .max_by_key(|(_, _, _, n_walls)| *n_walls);
@@ -425,20 +355,14 @@ fn make_area_zone_from_walls_with_target(
         }
     }
 
-    // フォールバック: 全壁の凸包
     Some(AreaZone::new(symbol, kind, hull_all))
 }
 
-/// 凸包 (mm座標の頂点列) の面積 (sqm)
 fn polygon_area_sqm_hull(hull: &[Point2D]) -> f64 {
     use cad_core::polygon_area_sqm;
     polygon_area_sqm(hull)
 }
 
-/// 壁を連結成分に分ける
-///
-/// 端点が `threshold_mm` 以内で近接している壁は同じクラスタとみなす。
-/// Union-Find で O(N² α(N)) 程度。
 pub fn cluster_walls_by_connectivity(walls: &[Wall], threshold_mm: f64) -> Vec<Vec<Wall>> {
     let n = walls.len();
     if n == 0 {
@@ -460,7 +384,6 @@ pub fn cluster_walls_by_connectivity(walls: &[Wall], threshold_mm: f64) -> Vec<V
         }
     }
 
-    // 各壁のペアを比較し、端点が threshold 以内なら union
     for i in 0..n {
         for j in (i + 1)..n {
             let a = &walls[i];
@@ -477,7 +400,6 @@ pub fn cluster_walls_by_connectivity(walls: &[Wall], threshold_mm: f64) -> Vec<V
         }
     }
 
-    // 代表 → 壁リスト にグループ化
     let mut groups: std::collections::HashMap<usize, Vec<Wall>> = std::collections::HashMap::new();
     for (i, w) in walls.iter().enumerate() {
         let root = find(&mut parent, i);
@@ -486,26 +408,12 @@ pub fn cluster_walls_by_connectivity(walls: &[Wall], threshold_mm: f64) -> Vec<V
     groups.into_values().collect()
 }
 
-/// Andrew's monotone chain による 2D 凸包
-///
-/// 入力点集合の凸包を反時計回りで返す。点数 < 3 なら None。
-/// 凹型建物 (L字・コの字) で Convex Hull が膨らむ問題を軽減する簡易 Concave Hull。
-///
-/// アプローチ:
-/// 1. 普通の Convex Hull を計算
-/// 2. 各 Hull 頂点について、近傍 (threshold_mm 以内) に点集合の他の点があるかチェック
-/// 3. 無い頂点 (=「凹角の外側」の可能性大) は削除候補
-/// 4. 結果が 3 点以上あれば返す
-///
-/// これは真の α-shape ではないが、建築 PDF の L字建物で凸包が入り込む「空白コーナー」を
-/// 実用的に削減できる。誤削減のリスクを避けるため、threshold は大きめ (5000mm)。
 pub fn concave_hull_simple(points: &[Point2D], threshold_mm: f64) -> Option<Vec<Point2D>> {
     let hull = convex_hull(points)?;
     if hull.len() < 4 {
         return Some(hull);
     }
 
-    // 各 Hull 頂点について、points の中で「Hull 頂点以外」との最近接距離を取る
     let is_hull = |p: &Point2D| {
         hull.iter()
             .any(|h| (h.x - p.x).abs() < 1e-6 && (h.y - p.y).abs() < 1e-6)
@@ -518,7 +426,6 @@ pub fn concave_hull_simple(points: &[Point2D], threshold_mm: f64) -> Option<Vec<
             .filter(|p| !is_hull(p))
             .map(|p| v.distance_to(p))
             .fold(f64::INFINITY, f64::min);
-        // 近傍に他の点があれば採用 (この頂点は建物本体に接している)
         if nearest_non_hull <= threshold_mm || !nearest_non_hull.is_finite() {
             kept.push(*v);
         }
@@ -535,7 +442,6 @@ pub fn convex_hull(points: &[Point2D]) -> Option<Vec<Point2D>> {
     if points.len() < 3 {
         return None;
     }
-    // 重複除去 + ソート (x 昇順, y 昇順)
     let mut pts: Vec<Point2D> = points.to_vec();
     pts.sort_by(|a, b| {
         a.x.partial_cmp(&b.x)
@@ -552,7 +458,6 @@ pub fn convex_hull(points: &[Point2D]) -> Option<Vec<Point2D>> {
         (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x)
     };
 
-    // 下半分
     let mut lower: Vec<Point2D> = Vec::new();
     for &p in &pts {
         while lower.len() >= 2 && cross(lower[lower.len() - 2], lower[lower.len() - 1], p) <= 0.0 {
@@ -561,7 +466,6 @@ pub fn convex_hull(points: &[Point2D]) -> Option<Vec<Point2D>> {
         lower.push(p);
     }
 
-    // 上半分
     let mut upper: Vec<Point2D> = Vec::new();
     for &p in pts.iter().rev() {
         while upper.len() >= 2 && cross(upper[upper.len() - 2], upper[upper.len() - 1], p) <= 0.0 {
@@ -570,7 +474,6 @@ pub fn convex_hull(points: &[Point2D]) -> Option<Vec<Point2D>> {
         upper.push(p);
     }
 
-    // 連結 (終点と始点は重複するので削除)
     lower.pop();
     upper.pop();
     lower.extend(upper);
@@ -580,10 +483,6 @@ pub fn convex_hull(points: &[Point2D]) -> Option<Vec<Point2D>> {
     Some(lower)
 }
 
-/// 外壁のみから建築面積求積領域を推定
-///
-/// BIM図面審査入出力基準 意-013 の「建築物の外壁又はこれに代わる柱の中心線」
-/// に相当する領域を、現時点では外壁の端点からの外接矩形で近似する。
 pub fn make_building_area_zone(walls: &[Wall]) -> Option<AreaZone> {
     let exteriors: Vec<Wall> = walls
         .iter()
@@ -604,7 +503,6 @@ mod tests {
 
     #[test]
     fn test_cluster_single_connected_group() {
-        // 矩形: 全4壁が連結
         let walls = vec![
             rect_wall(
                 "W1",
@@ -638,7 +536,6 @@ mod tests {
 
     #[test]
     fn test_cluster_two_separate_groups() {
-        // 建物本体 (4壁) と遠く離れた塀 (2本) → 2 クラスタ
         let walls = vec![
             rect_wall(
                 "B1",
@@ -664,7 +561,6 @@ mod tests {
                 Point2D::new(0.0, 0.0),
                 WallKind::Exterior,
             ),
-            // 敷地の塀: 30m 以上離れた場所 (閾値 2000 より大)
             rect_wall(
                 "F1",
                 Point2D::new(50_000.0, 0.0),
@@ -687,7 +583,6 @@ mod tests {
 
     #[test]
     fn test_cluster_threshold_separates_far_walls() {
-        // 閾値によってグループ化の粒度が変わる
         let walls = vec![
             rect_wall(
                 "A",
@@ -702,18 +597,15 @@ mod tests {
                 WallKind::Exterior,
             ),
         ];
-        // 閾値 500mm なら、3000mm 離れた壁は別クラスタ
         let clusters = cluster_walls_by_connectivity(&walls, 500.0);
         assert_eq!(clusters.len(), 2);
 
-        // 閾値 3500 なら同じクラスタに
         let clusters_wide = cluster_walls_by_connectivity(&walls, 3_500.0);
         assert_eq!(clusters_wide.len(), 1);
     }
 
     #[test]
     fn test_area_zone_uses_largest_cluster_only() {
-        // 建物 (10×8) + 離れた小さい塀 → 建物の面積 80 sqm が採用される
         let walls = vec![
             rect_wall(
                 "B1",
@@ -739,7 +631,6 @@ mod tests {
                 Point2D::new(0.0, 0.0),
                 WallKind::Exterior,
             ),
-            // 敷地端の塀 (遠い)
             rect_wall(
                 "F1",
                 Point2D::new(50_000.0, 50_000.0),
@@ -749,7 +640,6 @@ mod tests {
         ];
         let zone = make_area_zone_from_walls(&walls, AreaZoneKind::FloorArea, "FA-1").unwrap();
         let area = zone.area();
-        // 建物のみ採用で 80 sqm (もし塀を含めたら 5000 sqm 近くになる)
         assert!(
             (area - 80.0).abs() < 1.0,
             "建物の面積 80 sqm が採用されるべき (塀除外): got {}",
@@ -770,13 +660,11 @@ mod tests {
 
     #[test]
     fn test_convex_hull_rectangle() {
-        // 矩形 10×10
         let pts = vec![
             Point2D::new(0.0, 0.0),
             Point2D::new(10.0, 0.0),
             Point2D::new(10.0, 10.0),
             Point2D::new(0.0, 10.0),
-            // 内部点は除外される
             Point2D::new(5.0, 5.0),
         ];
         let hull = convex_hull(&pts).unwrap();
@@ -793,15 +681,8 @@ mod tests {
         assert!(convex_hull(&pts).is_none());
     }
 
-    /// L字型の壁配置: 凸包は外接矩形より小さいはず
     #[test]
     fn test_hull_smaller_than_bbox_for_l_shape() {
-        // L字型の建物形状
-        //   (0,10)---(5,10)
-        //     |        |
-        //     |     (5,5)---(10,5)
-        //     |                |
-        //   (0,0)-----------(10,0)
         let walls = vec![
             rect_wall(
                 "W",
@@ -842,10 +723,6 @@ mod tests {
         ];
         let zone = make_building_area_zone(&walls).unwrap();
         let area = zone.area();
-        // 外接矩形: 10m × 10m = 100 sqm
-        // 凸包: (0,0)-(10,0)-(10,5)-(5,10)-(0,10) の五角形 (凹点 (5,5) は除外)
-        //   Shoelace で 87.5 sqm
-        // 真の L字面積は 75 sqm (凹点を正確に反映するには concave hull 必要)
         assert!(
             area < 100.0,
             "凸包は外接矩形より小さくなるべき: got {} sqm",
@@ -860,7 +737,6 @@ mod tests {
 
     #[test]
     fn test_make_floor_area_zone_rectangular() {
-        // 10m × 8m の完全な矩形（4辺揃える）
         let walls = vec![
             rect_wall(
                 "W1",
@@ -889,13 +765,11 @@ mod tests {
         ];
         let zone = make_area_zone_from_walls(&walls, AreaZoneKind::FloorArea, "①").unwrap();
         assert_eq!(zone.boundary.len(), 4);
-        // 10m × 8m = 80 sqm (凸包は矩形で外接矩形と同じ)
         assert!((zone.area() - 80.0).abs() < 1e-6);
     }
 
     #[test]
     fn test_make_building_area_zone_with_only_exteriors() {
-        // 10m × 8m の外壁4本 + 中央に間仕切壁1本
         let walls = vec![
             rect_wall(
                 "EW-S",
@@ -921,7 +795,6 @@ mod tests {
                 Point2D::new(0.0, 0.0),
                 WallKind::Exterior,
             ),
-            // 間仕切は含まれない
             rect_wall(
                 "IW-1",
                 Point2D::new(5_000.0, 0.0),
@@ -931,13 +804,11 @@ mod tests {
         ];
         let zone = make_building_area_zone(&walls).unwrap();
         assert!(matches!(zone.kind, AreaZoneKind::BuildingArea));
-        // 外壁の外接矩形 = 10 × 8 = 80 sqm（間仕切も同じ範囲内なので結果は同じ）
         assert!((zone.area() - 80.0).abs() < 1e-6);
     }
 
     #[test]
     fn test_make_building_area_zone_ignores_interior_only() {
-        // 間仕切のみ → None
         let walls = vec![
             rect_wall(
                 "IW-1",
@@ -964,7 +835,6 @@ mod tests {
     fn test_normalize_removes_duplication() {
         assert_eq!(normalize_space_label("Cm売場Cm売場"), "Cm売場");
         assert_eq!(normalize_space_label("Sm売場Sm売場"), "Sm売場");
-        // 重複していない場合はそのまま
         assert_eq!(normalize_space_label("事務室"), "事務室");
     }
 
@@ -982,7 +852,6 @@ mod tests {
 
     #[test]
     fn test_normalize_combined() {
-        // 重複 + FL注記
         assert_eq!(normalize_space_label("売場FL=172.23売場FL=172.23"), "売場");
     }
 
@@ -993,8 +862,7 @@ mod tests {
         assert!(is_noise_label("123"));
         assert!(is_noise_label("1,234.56㎡"));
         assert!(is_noise_label(""));
-        assert!(is_noise_label("A")); // 1文字
-        // 通常ラベルはノイズでない
+        assert!(is_noise_label("A"));
         assert!(!is_noise_label("売場"));
         assert!(!is_noise_label("事務室"));
         assert!(!is_noise_label("Cm売場"));
@@ -1002,10 +870,6 @@ mod tests {
 
     #[test]
     fn test_concave_hull_trims_l_shape_corner() {
-        // L字型: (0,0)-(10,0)-(10,5)-(5,5)-(5,10)-(0,10)
-        //  凸包頂点: (0,0), (10,0), (10,5), (5,10), (0,10) → 5角形
-        //  (5,5) は凹角。concave_hull_simple は 5角形を残す可能性 & すべての頂点に近い
-        //  点がある場合は削除されない。
         let pts = vec![
             Point2D::new(0.0, 0.0),
             Point2D::new(10_000.0, 0.0),
@@ -1014,26 +878,22 @@ mod tests {
             Point2D::new(5_000.0, 10_000.0),
             Point2D::new(0.0, 10_000.0),
         ];
-        // threshold 5000mm: 全頂点 5000mm 以内に他の点があるので削除されない
         let hull = concave_hull_simple(&pts, 5_000.0).unwrap();
         assert!(hull.len() >= 3);
     }
 
     #[test]
     fn test_concave_hull_removes_isolated_outlier() {
-        // 本体の矩形 + 内部点 + 遠くの外れ値
         let pts = vec![
             Point2D::new(0.0, 0.0),
             Point2D::new(10_000.0, 0.0),
             Point2D::new(10_000.0, 10_000.0),
             Point2D::new(0.0, 10_000.0),
-            Point2D::new(5_000.0, 5_000.0),     // 本体内部点
-            Point2D::new(2_000.0, 2_000.0),     // 本体内部点
-            Point2D::new(8_000.0, 8_000.0),     // 本体内部点
-            Point2D::new(100_000.0, 100_000.0), // 外れ値
+            Point2D::new(5_000.0, 5_000.0),
+            Point2D::new(2_000.0, 2_000.0),
+            Point2D::new(8_000.0, 8_000.0),
+            Point2D::new(100_000.0, 100_000.0),
         ];
-        // threshold 10000mm: 本体頂点は 7000mm 以内に内部点がある。
-        // 外れ値 (100,100) の最近接は (10000, 10000) まで 127,279mm → 閾値超で削除
         let hull = concave_hull_simple(&pts, 10_000.0).unwrap();
         let max_x = hull.iter().map(|p| p.x).fold(0.0_f64, f64::max);
         assert!(
@@ -1046,7 +906,6 @@ mod tests {
     #[test]
     fn test_find_enclosing_rectangle_simple() {
         use cad_core::WallKind;
-        // 4 辺の壁で囲まれた 5m × 4m の部屋
         let walls = vec![
             rect_wall(
                 "W1",
@@ -1078,7 +937,6 @@ mod tests {
         assert_eq!(rect.len(), 4);
         use cad_core::polygon_area_sqm;
         let area = polygon_area_sqm(&rect);
-        // 5m × 4m = 20 m²
         assert!((area - 20.0).abs() < 0.1);
     }
 
@@ -1111,7 +969,6 @@ mod tests {
                 WallKind::Partition,
             ),
         ];
-        // anchor が壁の外側 (壁の右方向に何も無い)
         let anchor = Point2D::new(10_000.0, 2_000.0);
         let rect = find_enclosing_rectangle(&anchor, &walls);
         assert!(rect.is_none(), "外側 anchor では None になるべき");
@@ -1120,9 +977,7 @@ mod tests {
     #[test]
     fn test_find_enclosing_rectangle_picks_nearest_walls() {
         use cad_core::WallKind;
-        // 大矩形 (10m × 10m) の中に小矩形 (4m × 4m) が入れ子
         let walls = vec![
-            // 外側
             rect_wall(
                 "OUT-S",
                 Point2D::new(0.0, 0.0),
@@ -1147,7 +1002,6 @@ mod tests {
                 Point2D::new(0.0, 10_000.0),
                 WallKind::Exterior,
             ),
-            // 内側
             rect_wall(
                 "IN-S",
                 Point2D::new(3_000.0, 3_000.0),
@@ -1177,13 +1031,11 @@ mod tests {
         let rect = find_enclosing_rectangle(&anchor, &walls).expect("rect");
         use cad_core::polygon_area_sqm;
         let area = polygon_area_sqm(&rect);
-        // 小矩形 4m × 4m = 16 m² (最内接)
         assert!((area - 16.0).abs() < 0.1, "got {}", area);
     }
 
     #[test]
     fn test_make_building_area_zone_excludes_outlying_interior() {
-        // 外壁は 4 辺揃う連結した矩形。間仕切は建物から離れた位置に (クラスタリングで除外)
         let walls = vec![
             rect_wall(
                 "EW-S",
@@ -1209,7 +1061,6 @@ mod tests {
                 Point2D::new(0.0, 0.0),
                 WallKind::Exterior,
             ),
-            // 間仕切は建物から遠く離れた位置
             rect_wall(
                 "IW-outside",
                 Point2D::new(-50_000.0, -50_000.0),
@@ -1218,7 +1069,6 @@ mod tests {
             ),
         ];
         let zone = make_building_area_zone(&walls).unwrap();
-        // 外壁のみで建物: 10m × 10m = 100 sqm。間仕切は別クラスタなので無視
         assert!((zone.area() - 100.0).abs() < 1e-6);
     }
 }

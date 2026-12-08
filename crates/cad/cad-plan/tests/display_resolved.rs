@@ -1,4 +1,3 @@
-//! 設計記録 / spec 40: 描画先によらない見た目の解決と文字の書式。
 #[path = "common/floor_cases.rs"]
 mod floor_cases;
 use cad_plan::display_list::{
@@ -122,7 +121,6 @@ fn inheritance_overrides_nested_groups_and_siblings_resolve_without_leaking() {
             Style::Opacity(0.4),
             Style::StrokeWidth(mm(18.0)),
         ]),
-        // 同じ属性の最後の指定を使うのはresolverの約束。重複属性のSVGは不正なXMLになる。
         line(vec![
             fill("white"),
             Style::Opacity(0.9),

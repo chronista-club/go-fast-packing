@@ -1,9 +1,3 @@
-//! P6.4: adjacency / facing の soft constraint スコア。
-//!
-//! score = 解決済み pair の **rect 間 gap 距離 (mm) の総和**。接していれば 0。
-//! centroid 距離ではなく gap を使う — adjacent/facing の意味論は「接していれば
-//! 満点」であり、centroid 距離は部屋サイズに不当に依存するため。
-
 use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
@@ -11,12 +5,9 @@ use serde::{Deserialize, Serialize};
 use super::Rect;
 use crate::spec::DesignSpec;
 
-/// adjacency 改善の結果報告。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AdjacencyReport {
-    /// 解決済み pair と最終 layout での gap
     pub pairs: Vec<AdjacencyPair>,
-    /// target が program / courtyard のどれにも解決できなかった宣言 ("a→target")
     pub unresolved: Vec<String>,
     pub initial_score: f64,
     pub final_score: f64,
@@ -28,7 +19,6 @@ pub struct AdjacencyPair {
     pub a: String,
     pub b: String,
     pub kind: AdjacencyKind,
-    /// 最終 layout での rect 間 gap (mm)。接触 = 0
     pub gap_mm: f64,
 }
 
@@ -38,10 +28,6 @@ pub enum AdjacencyKind {
     Facing,
 }
 
-/// spec から adjacency pair を収集する。
-///
-/// target は program 名 → "courtyard" (spec.courtyard がある場合) の順で解決。
-/// 解決できないものは unresolved ("a→target") に積む。(a, b) は正規化して dedup。
 pub fn collect_pairs(spec: &DesignSpec) -> (Vec<(String, String, AdjacencyKind)>, Vec<String>) {
     let known: std::collections::HashSet<&str> =
         spec.programs.iter().map(|p| p.name.as_str()).collect();
@@ -57,7 +43,6 @@ pub fn collect_pairs(spec: &DesignSpec) -> (Vec<(String, String, AdjacencyKind)>
             unresolved.push(format!("{a}→{b}"));
             return;
         }
-        // (a, b) を辞書順に正規化して dedup (kind は最初の宣言を採用)
         let key = if a <= b {
             (a.to_string(), b.to_string())
         } else {
@@ -85,14 +70,12 @@ pub fn collect_pairs(spec: &DesignSpec) -> (Vec<(String, String, AdjacencyKind)>
     (pairs, unresolved)
 }
 
-/// 2 矩形間の gap 距離 (mm)。交差・接触は 0。
 pub fn rect_gap_mm(a: &Rect, b: &Rect) -> f64 {
     let dx = (a.x0 - b.x1).max(b.x0 - a.x1).max(0.0);
     let dy = (a.y0 - b.y1).max(b.y0 - a.y1).max(0.0);
     (dx * dx + dy * dy).sqrt()
 }
 
-/// 解決済み pair の gap 総和。rect が見つからない側がある pair は skip。
 pub fn adjacency_score(
     pairs: &[(String, String, AdjacencyKind)],
     placed: &HashMap<&str, Rect>,
@@ -125,7 +108,6 @@ mod tests {
                 },
                 ProgramSpec {
                     name: "ldk".into(),
-                    // 逆向き宣言 (dedup される) + courtyard facing
                     adjacent_to: vec!["genkan".into()],
                     facing: Some("courtyard".into()),
                     ..Default::default()
@@ -168,10 +150,10 @@ mod tests {
     #[test]
     fn gap_zero_when_rects_touch() {
         let a = Rect::new(0.0, 0.0, 3_000.0, 3_000.0);
-        let b = Rect::new(3_000.0, 0.0, 6_000.0, 3_000.0); // 辺で接触
+        let b = Rect::new(3_000.0, 0.0, 6_000.0, 3_000.0);
         assert_eq!(rect_gap_mm(&a, &b), 0.0);
 
-        let c = Rect::new(5_000.0, 4_000.0, 8_000.0, 7_000.0); // 斜め gap
+        let c = Rect::new(5_000.0, 4_000.0, 8_000.0, 7_000.0);
         let gap = rect_gap_mm(&a, &c);
         let expect = ((2_000.0_f64).powi(2) + (1_000.0_f64).powi(2)).sqrt();
         assert!((gap - expect).abs() < 1e-9);

@@ -1,5 +1,3 @@
-//! wgpu で描く。描画先（窓の面）は呼び出し側が用意し、ここは render pass の中に描くだけ。
-
 use std::ops::Range;
 
 use wgpu::util::DeviceExt;
@@ -8,10 +6,8 @@ use crate::camera::Camera;
 use crate::scene::{FillVertex, Geometry, LineSegment};
 use crate::text::{Font, GlyphInstance, GlyphMeshes};
 
-/// 塗りと文字の縁を整えるための多サンプルの数。
 pub const SAMPLE_COUNT: u32 = 4;
 
-/// 表示域（描画先の中の矩形、物理 px、左上原点）。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Viewport {
     pub x: u32,
@@ -20,23 +16,19 @@ pub struct Viewport {
     pub height: u32,
 }
 
-/// まとめて描く単位。`glyph_draws` は (輪郭の index の範囲, 置き場所の範囲)。
 struct Batch {
     fill_indices: Range<u32>,
     lines: Range<u32>,
     glyph_draws: Vec<(Range<u32>, Range<u32>)>,
 }
 
-/// 1 枚の図の GPU 資源。図面が変わったら作り直す。カメラが変わっても作り直さない。
 pub struct Uploaded {
     fill_vertices: wgpu::Buffer,
     fill_indices: wgpu::Buffer,
     lines: wgpu::Buffer,
     glyphs: wgpu::Buffer,
     batches: Vec<Batch>,
-    /// 送ったときのフォントの番号。フォントが替わったあとは、この図の文字を描かない。
     font_generation: u64,
-    /// 図の大きさ (mm)。
     pub size: [f32; 2],
 }
 
@@ -52,9 +44,7 @@ pub struct Renderer {
     meshes: GlyphMeshes,
     glyph_vertices: wgpu::Buffer,
     glyph_indices: wgpu::Buffer,
-    /// GPU に送り済みの輪郭の index の数。増えたら送り直す。
     uploaded_glyph_indices: usize,
-    /// フォントを替えるたびに増える番号。送った図が、今のフォントで作ったものかを見分ける。
     font_generation: u64,
 }
 
@@ -64,7 +54,7 @@ fn buffer<T: bytemuck::NoUninit>(
     data: &[T],
     usage: wgpu::BufferUsages,
 ) -> wgpu::Buffer {
-    // 空の buffer は作れないので、空のときは 1 要素ぶんの大きさだけ確保する。
+    // wgpu はサイズ 0 のバッファを作れないため最小 1 要素分を確保する。
     if data.is_empty() {
         return device.create_buffer(&wgpu::BufferDescriptor {
             label: Some(label),
@@ -81,7 +71,6 @@ fn buffer<T: bytemuck::NoUninit>(
 }
 
 impl Renderer {
-    /// `format` は描画先の形式。sRGB の値をそのまま書くので、sRGB 変換をしない形式を渡す。
     pub fn new(device: wgpu::Device, queue: wgpu::Queue, format: wgpu::TextureFormat) -> Self {
         let camera = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("camera"),
@@ -208,14 +197,9 @@ impl Renderer {
         }
     }
 
-    /// 文字に使うフォント。渡すまで、文字は描かない。
-    ///
-    /// 文字の輪郭はフォントごとに違うので、前のフォントで作った控えは捨てる。すでに送った図（`Uploaded`）の文字は、
-    /// 前のフォントの輪郭を指したままなので、描かない（塗りと線は描く）。文字を出すには、図を送り直す。
     pub fn set_font(&mut self, font: Font) {
         self.font = Some(font);
         self.meshes = GlyphMeshes::default();
-        // 次に図を送るとき、輪郭の buffer を必ず作り直す。
         self.uploaded_glyph_indices = usize::MAX;
         self.font_generation += 1;
     }
@@ -228,13 +212,10 @@ impl Renderer {
         &self.queue
     }
 
-    /// 図の素片を GPU に送る。
     pub fn upload(&mut self, geometry: &Geometry) -> Uploaded {
         let mut glyphs: Vec<GlyphInstance> = Vec::new();
         let mut batches = Vec::with_capacity(geometry.batches.len());
         for batch in &geometry.batches {
-            // 文字を段ごと、その中を種類ごとに並べ、種類の数だけ描画命令を出す。
-            // 段は、色の違う文字が重なる所で、後の文字を上に描くための順（`scene` が付ける）。ふつうは 1 段だけ。
             let mut placed: Vec<(u32, u32, GlyphInstance)> = Vec::new();
             if let Some(font) = &self.font {
                 for run in &geometry.texts[batch.texts.start as usize..batch.texts.end as usize] {
@@ -256,7 +237,6 @@ impl Renderer {
                     Some((_, instances)) if last == Some((layer, glyph)) => instances.end = at + 1,
                     _ => {
                         let indices = self.meshes.range(glyph);
-                        // 空白のように輪郭の無い文字は描かない。
                         if !indices.is_empty() {
                             glyph_draws.push((indices, at..at + 1));
                             last = Some((layer, glyph));
@@ -313,11 +293,7 @@ impl Renderer {
         }
     }
 
-    /// render pass の中に図を描く。pass は `SAMPLE_COUNT` の多サンプルで、形式は `new` に渡したもの。
-    /// 表示域の外には描かない。
-    ///
-    /// カメラは 1 つの uniform に書き、書いた値は submit のときに効く。1 回の submit の中で、カメラを変えて
-    /// 2 回描くと、どちらも最後のカメラで描かれる。カメラの違う絵は、submit を分けて描くこと。
+    // 共有 camera uniform は submit 時に反映されるため、異なるカメラで複数回描く場合は submit を分ける。
     pub fn draw(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
@@ -359,7 +335,6 @@ impl Renderer {
                 pass.set_vertex_buffer(0, uploaded.lines.slice(..));
                 pass.draw(0..6, batch.lines.clone());
             }
-            // フォントを替える前に送った図の文字は、今の輪郭の buffer と合わない。描かない。
             if !batch.glyph_draws.is_empty() && uploaded.font_generation == self.font_generation {
                 pass.set_pipeline(&self.glyph);
                 pass.set_vertex_buffer(0, self.glyph_vertices.slice(..));
@@ -373,9 +348,7 @@ impl Renderer {
     }
 }
 
-/// 画面に出さずに描くための GPU の準備。GPU が無い環境（CI など）では None。
 pub fn headless() -> Option<(wgpu::Device, wgpu::Queue)> {
-    // この OS 向けの GPU の入口を組み込んでいなければ、作ろうとせずに諦める（今は Mac の Metal だけ）。
     if wgpu::Instance::enabled_backend_features().is_empty() {
         return None;
     }
@@ -398,11 +371,8 @@ pub fn headless() -> Option<(wgpu::Device, wgpu::Queue)> {
     .ok()
 }
 
-/// 画面に出さない描画先の形式（読み戻しやすい並び）。
 pub const OFFSCREEN_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
-/// 図を画像に描き、RGBA 8 bit の並びで返す（行は上から、余白なし）。検査と見比べに使う。
-/// `renderer` は `OFFSCREEN_FORMAT` で作ったもの。
 pub fn render_to_rgba(
     renderer: &Renderer,
     uploaded: &Uploaded,
@@ -438,7 +408,6 @@ pub fn render_to_rgba(
     let msaa_view = msaa.create_view(&wgpu::TextureViewDescriptor::default());
     let resolved_view = resolved.create_view(&wgpu::TextureViewDescriptor::default());
 
-    // 読み戻しの 1 行は 256 byte の倍数にそろえる決まり。
     let row = width * 4;
     let padded =
         row.div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
