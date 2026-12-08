@@ -1,8 +1,3 @@
-//! 積算正本。通常の読取・保存はKDLのみ。旧JSONの読取・変換は行わない。
-//! 変更は同じ旧JSON側のidentityでflock → 読取 → 更新 → 原子的保存。
-//! 起動・読取は破損の退避や形式移行を行わず、失敗をlast_read_errorで返す。
-//! gfp-case-storeがKDL正本の検証・原子的保存を担う。バックアップは変更しない。
-
 use anyhow::{anyhow, bail};
 use chrono::Utc;
 use sha2::{Digest, Sha256};
@@ -26,33 +21,17 @@ mod reconciliation_tests;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RemovedDocument {
     pub revision: u64,
-    /// 刈られた出典の数 (資料 id は束ね直すたびに新規発番されるので**復元できない**)
     pub pruned_sources: usize,
-    /// 出典が刈られた明細の行数
     pub affected_items: usize,
-    /// 参照切れを再確認する照合記録の件数。記録自体は残す。
     pub affected_reconciliation: usize,
 }
 
-/// 積算schema版とセッションmapの書き込み用。
 #[derive(serde::Serialize)]
 struct SessionsFileRef<'a> {
     version: u32,
     sessions: &'a Sessions,
 }
 
-/// `sessions.json` の schema 版 (L-6、LOCAL-FIRST §4 の決着)。**永続化される型 (`EstimateSession` /
-/// `SessionDocument` / `SessionItem` / `CrossCheckFlag`) にキーを足したら上げる** — 旧版の gfp-estimate は
-/// 未知キーを黙って落として書き戻す (`deny_unknown_fields` は無い) ので、版で止める。テスト
-/// `sessions_key_set_is_pinned` が鍵集合を固定していて、足すと落ちる (上げ忘れを機械で捕まえる)。
-/// enum の variant 追加は旧版が読めず「形が読めない」で拒否するので版上げは不要。8/31 以前の版は
-/// `version` 付きの形を読めず**起動しない** (`from_str(..)?`)、L-3 以降は「読みは空・書きは拒否」で、
-/// どちらもファイルを壊さない。
-/// - v2 (2026-09-04、L-6): `{"version", "sessions"}` の包み + `snapshot_id` / `source_path`
-/// - v3 (2026-09-04、S3 後続): `SessionItem.sources` (出典の構造化)。v2 のファイルは読め、lock が取れた
-///   起動時に v3 へ書き直す
-/// - v4 (2026-09-04、B-4): `EstimateSession.use_type` / `structure` (用途・構造の明示。None は省略)。
-///   v3 以前のファイルは読め、lock が取れた起動時に v4 へ書き直す
 pub use gfp_estimate_core::storage::SESSIONS_VERSION;
 
 pub struct EstimateSessionStore {
@@ -63,22 +42,15 @@ pub struct EstimateSessionStore {
     /// プロセス内の書き込み直列化。flock はプロセス間用 (同一プロセスの別 open 同士でも排他に
     /// なるが、blocking thread を積み上げないよう先に Mutex で並べる)。
     write_gate: Arc<tokio::sync::Mutex<()>>,
-    /// 直近の読み取り (`read_all`) の失敗理由 (L-6)。読めない store は「0 件」と区別がつかないので、
-    /// tool 応答に載せて「新規に作ってよい」と誤解させない (レビュー指摘)。
     last_read_error: Arc<std::sync::Mutex<Option<String>>>,
 }
 
 impl EstimateSessionStore {
-    /// 親ディレクトリを作り、ファイルを 1 度読んで件数をログに出す。壊れていれば退避して空で始める
-    /// (Err にしない — 積算 MCP ごと起動不能になる方が害が大きい)。
     #[cfg(test)]
     pub async fn open(path: PathBuf) -> anyhow::Result<Self> {
         Self::open_with_locks(path, None).await
     }
 
-    /// lock ファイルの置き場 (`lock_dir`) 付きで開く。stdio (gfp-app 注入 / Desktop) は app support の
-    /// `locks/` を渡す — `$TMPDIR` は起動元 (sandbox / launchd) で変わり得て、揃わない 2 プロセスが
-    /// 別 lock を掴んで両方成功するため (レビュー指摘)。None なら OS temp dir (テスト)。
     #[cfg(test)]
     pub async fn open_with_locks(path: PathBuf, lock_dir: Option<PathBuf>) -> anyhow::Result<Self> {
         Self::open_scoped(path, lock_dir, None).await
@@ -108,8 +80,7 @@ impl EstimateSessionStore {
             write_gate: Arc::new(tokio::sync::Mutex::new(())),
             last_read_error: Arc::new(std::sync::Mutex::new(None)),
         };
-        // 起動時はlockを待たずに検証する。破損・未知版は保存や自動退避をせず、
-        // 以後の読取でもlast_read_errorに載せる。変更操作はエラーで止まる。
+        // File::lock にはタイムアウトが無く、起動時に他プロセス待ちで MCP handshake が詰まるのを防ぐため wait=false で読む。
         let count = match store
             .locked(false, |path, has_lock, root| {
                 open_load(path, has_lock, root)
@@ -131,8 +102,6 @@ impl EstimateSessionStore {
         self
     }
 
-    /// 全セッションを共通読取lockの下で読む（退避・書戻しなし）。破損・形違い・I/Oエラーは
-    /// warn + 空 (読めない store で tool 呼び出しを落とさない。書き込み側は `with_write` で別途 Err にする)。
     async fn read_all(&self) -> Sessions {
         let path = self.path.clone();
         let root = self.case_root.clone();
@@ -152,8 +121,6 @@ impl EstimateSessionStore {
         sessions
     }
 
-    /// 直近の読み取り (`list` / `get`) が失敗していればその理由 (L-6)。版が新しい / 形が違う store は
-    /// 「0 件」に見えるので、tool は応答にこれを載せてユーザーに版を揃えてもらう。
     pub fn last_read_error(&self) -> Option<String> {
         self.last_read_error
             .lock()
@@ -161,11 +128,6 @@ impl EstimateSessionStore {
             .clone()
     }
 
-    /// プロセス内 Mutex + flock を取って f を実行する (blocking pool)。lock は File の drop で外れる。
-    ///
-    /// `wait = false` は起動時用: 他プロセスが lock を握っていても**待たない** (`try_lock`)。
-    /// `File::lock` にはタイムアウトが無く、相手がハングしていると MCP サーバが handshake を返せなく
-    /// なる (レビュー指摘)。取れなければ f に `has_lock = false` を渡し、f は退避しない読みに倒す。
     async fn locked<R, F>(&self, wait: bool, f: F) -> anyhow::Result<R>
     where
         F: FnOnce(&Path, bool, Option<&Path>) -> anyhow::Result<R> + Send + 'static,
@@ -274,7 +236,6 @@ impl EstimateSessionStore {
                     for id in ids {
                         let old = before_values.get(&id);
                         let new = value["sessions"].get(&id);
-                        // 導出flagsだけの再計算で他案の履歴を作らない。
                         if let (Some(old_val), Some(new_val)) = (old, new)
                             && old_val["revision"] == new_val["revision"]
                         {
@@ -294,7 +255,7 @@ impl EstimateSessionStore {
                                 let doc: SessionDocument = serde_json::from_value(doc.clone())?;
                                 let temporary =
                                     super::originals::snapshot_original(Some(&case), &docs, &doc)?;
-                                // 開いたfdを保持するので、tempfileがunlinkされても同じbytesを読む。
+                                // 開いた fd を保持するため temporary が drop で unlink された後も同じ bytes を読める。
                                 Ok(std::fs::File::open(temporary.as_ref())?)
                             })?;
                         history.insert(id, state);
@@ -312,9 +273,6 @@ impl EstimateSessionStore {
         .await
     }
 
-    /// 案件を作成する。documents は空 (空案件) も可。主図面 (床面積最大) は
-    /// ここで再計算するので、呼び出し側は is_primary を設定しなくてよい。
-    /// flags は初期積算時の決定論クロスチェック検出 (spec §5)。
     #[cfg(test)]
     pub async fn create(
         &self,
@@ -334,10 +292,6 @@ impl EstimateSessionStore {
         .await
     }
 
-    /// 案件を作成する（受領スナップショットの pin L-3 = R3 + 用途・構造の明示 B-4、v4）。
-    /// `snapshot_id` は案件フォルダの台帳の最新スナップショット id (ローカル stdio +
-    /// 案件フォルダのときだけ取れる。Desktop 未紐付けは None)。`attrs` の None は案件名から
-    /// 推定される (`recompute_derived_flags` が `resolved_use` / `resolved_structure` で解決する)。
     pub async fn create_full(
         &self,
         project_name: &str,
@@ -370,8 +324,6 @@ impl EstimateSessionStore {
             review_versions: vec![],
             restorations: vec![],
         };
-        // 導出 flag (坪単価 / 工事種別チェックリスト / 用途プリセット / 資料カバレッジ) は確定した
-        // documents + items から引き直す。呼び出し側 (REST / stdio MCP) に依存しない。
         recompute_derived_flags(&mut session);
         let out = session.clone();
         self.with_write(move |all| {
@@ -382,7 +334,6 @@ impl EstimateSessionStore {
         Ok(out)
     }
 
-    /// updated_at 降順の一覧
     pub async fn list(&self) -> Vec<SessionMeta> {
         let mut metas: Vec<SessionMeta> = self
             .read_all()
@@ -552,7 +503,6 @@ impl EstimateSessionStore {
         .await?
     }
 
-    /// 変更系の共通形: セッションを引いて f を適用し、revision を進めて書く
     pub async fn query_review(
         &self,
         session_id: &str,
@@ -691,12 +641,11 @@ impl EstimateSessionStore {
             item.normalize_confidence();
             // 桁の検証 (overflow → panic → MCP 無応答の再発防止)
             super::model::validate_item_numbers(item.quantity, item.unit_price, item.base_price)?;
-            // 出典 (S3 後続) はセッションの資料を指していなければならない (嘘の出典を書き込まない)
             for r in &item.sources {
                 r.validate(s)?;
             }
             s.items.push(item);
-            recompute_derived_flags(s); // 明細変化 → 坪単価・工事種別チェックリストを再計算
+            recompute_derived_flags(s);
             Ok(())
         })
         .await
@@ -720,19 +669,15 @@ impl EstimateSessionStore {
                         "item not found: {item_id} — GetSession で有効な item id を確認してください"
                     )
                 })?;
-            // 写しに当ててから検証し、通ったら差し替える (sources の資料 id が無い等で途中まで
-            // 変わった行を残さない)
             let mut item = s.items[idx].clone();
             apply_patch(&mut item, &patch)?;
-            // 検証は patch が sources を持つときだけ — 元から持っていた出典 (手で編集されたファイル等で
-            // 資料 id が無い) を理由に、無関係な単価の patch まで落とさない (レビュー指摘)
             if patch.get("sources").is_some() {
                 for r in &item.sources {
                     r.validate(s)?;
                 }
             }
             s.items[idx] = item;
-            recompute_derived_flags(s); // 明細変化 → 坪単価・工事種別チェックリストを再計算
+            recompute_derived_flags(s);
             Ok(())
         })
         .await
@@ -746,16 +691,12 @@ impl EstimateSessionStore {
             if s.items.len() == before {
                 bail!("item not found: {item_id} — GetSession で有効な item id を確認してください");
             }
-            recompute_derived_flags(s); // 明細変化 → 坪単価・工事種別チェックリストを再計算
+            recompute_derived_flags(s);
             Ok(())
         })
         .await
     }
 
-    /// 既存案件に資料を1枚追加する。主図面を再計算し revision を進める。
-    /// `initial_estimate` (明細 + クロスチェック検出) を渡すと、まだ明細が無い
-    /// 案件 (空案件への初回資料) に限り初期積算として取り込む。
-    /// 既に明細がある案件では捨てる (編集を潰さない)。
     #[cfg(test)]
     pub async fn add_document(
         &self,
@@ -767,9 +708,6 @@ impl EstimateSessionStore {
             .await
     }
 
-    /// 既存案件に資料を1枚追加し、必要なら pin を付け替える (L-3 = R3)。`snapshot_id` が Some なら、
-    /// セッションの `snapshot_id` をそれに**更新**する — pin は「最後に案件フォルダの PDF を束ねた
-    /// ときの受領セット」を指す。None なら既存の pin を保つ (base64 / 案件外 / 台帳に無い PDF)。
     pub async fn add_document_with_pin(
         &self,
         session_id: &str,
@@ -789,22 +727,12 @@ impl EstimateSessionStore {
             if let Some(pin) = snapshot_id {
                 s.snapshot_id = Some(pin);
             }
-            recompute_derived_flags(s); // 資料構成の変化 → 資料カバレッジ (I4) を再計算
+            recompute_derived_flags(s);
             Ok(())
         })
         .await
     }
 
-    /// セッションを丸ごと削除する (B-10)。戻りは**消したセッション**で、呼び出し側が
-    /// 「何を消したか」(案件名・明細数・合計) を報告できる。
-    ///
-    /// 切り分け用に作った空セッションが溜まって掃除できない、という実運用の詰まりが動機
-    /// (答え合わせ #1 の B-10)。**破壊的で元に戻せない**ので、MCP 側は `confirm` の二段構えにする。
-    /// `expected_revision` を渡すと、**プレビュー時から変わっていたら削除しない**。
-    /// confirm の 2 段は別トランザクション (別 tool 呼び出し) なので、その間に別プロセスが
-    /// `AddItem` できる — 「明細 0 件」と見せて了承を得たセッションを 28 行入った状態で消す、
-    /// という取り違えを止める (`revision` は model.rs が「LLM の confirm に使う」と定めている値。
-    /// レビュー指摘)。
     pub async fn delete_session(
         &self,
         session_id: &str,
@@ -829,12 +757,6 @@ impl EstimateSessionStore {
         .await
     }
 
-    /// 案件から資料を1枚削除する。主図面を再計算し revision を進める。
-    /// 明細 (items) は触らない (= 人が保証した積算を勝手に壊さない)。
-    ///
-    /// ⚠ **刈られた出典 (`sources`) は復元できない** — 資料 id は束ねるたびに新規発番されるので、
-    /// 同じ PDF を束ね直しても元の doc_id には戻らない。呼び出し側が「何が失われたか」を言えるよう、
-    /// 刈った出典数と影響した明細数を [`RemovedDocument`] で返す (レビュー指摘)。
     pub async fn remove_document(
         &self,
         session_id: &str,
@@ -852,7 +774,6 @@ impl EstimateSessionStore {
                         "document not found: {doc_id} — GetSession の documents で有効な id を確認してください"
                     );
                 }
-                // 消えた資料を指す出典 (S3.1) も刈る — 残すと以後の UpdateItem が検証で落ちる
                 let (mut sources, mut items) = (0usize, 0usize);
                 for it in &mut s.items {
                     let n = it.sources.len();
@@ -865,7 +786,7 @@ impl EstimateSessionStore {
                 let affected = s.reconciliation.iter().filter(|e| e.references_document(&doc_id)).count();
                 *sink.lock().expect("poisoned") = (sources, items, affected);
                 recompute_primary(&mut s.documents);
-                recompute_derived_flags(s); // 資料構成の変化 → 資料カバレッジ (I4) を再計算
+                recompute_derived_flags(s);
                 Ok(())
             })
             .await?;
@@ -879,12 +800,6 @@ impl EstimateSessionStore {
         })
     }
 
-    /// 資料の抽出 digest (extract JSON) の数値フィールドを人が補正する。
-    ///
-    /// ラスタ図面の幾何抽出バグで floor_area_m2 等が異常値 (例: 1.44e74) になった document を
-    /// MCP から直す口。主図面 (床面積最大) と坪単価 flag を再計算するので、
-    /// 「明細は健全なのに坪単価 critical が永久に灯る」誤検出が解消する。
-    /// 明細 (items) は触らない。
     pub async fn update_document(
         &self,
         session_id: &str,
@@ -902,9 +817,8 @@ impl EstimateSessionStore {
                     .ok_or_else(|| anyhow!("document not found: {doc_id} — GetSession の documents で有効な id を確認してください"))?;
                 apply_document_patch(doc, &patch)?;
             }
-            recompute_primary(&mut s.documents); // 床面積が変われば主図面も変わりうる
-            recompute_derived_flags(s); // 床面積変化 → 坪単価 flag 再計算 (誤 critical 解消)
-            // 人が floor_area_m2 を確定したら bbox 推定の warn (extraction_source) は役目を終える
+            recompute_primary(&mut s.documents);
+            recompute_derived_flags(s);
             if patch.get("floor_area_m2").is_some() {
                 s.flags.retain(|f| f.check != "extraction_source");
             }
@@ -913,9 +827,6 @@ impl EstimateSessionStore {
         .await
     }
 
-    /// セッション自体の属性を補正する (B-4、v4)。許可キーは [`SESSION_PATCH_KEYS`]。
-    /// `use_type` / `structure` に null を渡すと明示を消して案件名からの推定に戻る。
-    /// 用途・構造が変わると用途プリセット / チェックリスト / 坪単価レンジが引き直される。
     pub async fn update_session(
         &self,
         session_id: &str,
@@ -948,7 +859,6 @@ fn load(path: &Path, _may_quarantine: bool, root: Option<&Path>) -> anyhow::Resu
     };
     let mut sessions: Sessions =
         gfp_estimate_core::storage::decode_sessions(&raw).map_err(anyhow::Error::msg)?;
-    // 導出値は読取結果へ投影し、正本を読んだだけでは書き換えない。
     for session in sessions.values_mut() {
         recompute_derived_flags(session);
     }
@@ -959,12 +869,7 @@ fn open_load(path: &Path, _has_lock: bool, root: Option<&Path>) -> anyhow::Resul
     load(path, false, root)
 }
 
-/// lock ファイルの置き場 = `lock_dir` (app support の `locks/`) か OS temp dir。名前は store の
-/// 絶対パスの sha256 (先頭 16 桁)。
-///
-/// 同じ store を開く 2 プロセスが同じ lock に揃うよう、親ディレクトリを canonicalize してから
-/// ハッシュする (symlink / `..` 違いで別 lock にならない)。案件フォルダには置かない
-/// (Box に同期される GFP の都合のファイルを増やさない)。
+// $TMPDIR の起動元差や symlink/..・拡張子差で別 lock に割れないよう正規化してハッシュし、案件フォルダ外に置く。
 fn lock_path_for(store: &Path, lock_dir: Option<&Path>) -> PathBuf {
     let legacy = if store.extension().is_some_and(|e| e == "kdl") {
         store.with_extension("json")
@@ -1038,8 +943,6 @@ fn apply_patch(item: &mut SessionItem, patch: &serde_json::Value) -> anyhow::Res
                     .as_i64()
                     .ok_or_else(|| anyhow!("unit_price must be an integer (円)"))?
             }
-            // null で基本料を外せる (誤って付けた基本料を消す導線)。0 も None に畳んで
-            // 「基本料なし」の表現を 1 つに保つ (CSV の空欄・JSON の欠落と一致させる)
             "base_price" => {
                 item.base_price = match value {
                     serde_json::Value::Null => None,
@@ -1050,15 +953,12 @@ fn apply_patch(item: &mut SessionItem, patch: &serde_json::Value) -> anyhow::Res
                     },
                 }
             }
-            // 確度 (I3)。図面で裏が取れた行を confirmed に上げる / 仮置きを placeholder に落とす
             "confidence" => {
                 item.confidence = serde_json::from_value(value.clone()).map_err(|_| {
                     anyhow!("confidence must be one of: confirmed, assumed, placeholder")
                 })?
             }
-            // 出典 (S3 後続)。配列で**丸ごと置換**、null / [] で消す (部分更新はしない — 先頭が主出典の
-            // 順序を持つ配列なので、足す / 消すは呼ぶ側が全体を渡す方が誤りが少ない)。資料 id の存在は
-            // セッションを知る呼び出し側 (`update_item`) が検証する
+            // 出典は配列で丸ごと置換し、null / [] で消す（先頭が主出典の順序を持つ配列のため部分更新はしない）。
             "sources" => {
                 item.sources = match value {
                     serde_json::Value::Null => Vec::new(),
@@ -1088,7 +988,6 @@ fn require_string(value: &serde_json::Value, key: &str) -> anyhow::Result<String
         .ok_or_else(|| anyhow!("'{key}' must be a string"))
 }
 
-/// UpdateDocument で補正できる幾何フィールド (すべて数値)。抽出 digest の一部。
 const DOC_PATCH_KEYS: &str = "floor_area_m2, width_mm, depth_mm, height_mm";
 
 /// 資料の extract JSON に幾何フィールドの補正をマージする。
@@ -1103,7 +1002,6 @@ fn apply_document_patch(
     if obj.is_empty() {
         bail!("patch is empty — 許可キー: {DOC_PATCH_KEYS}");
     }
-    // extract が object でない旧データは object に作り直してからマージする
     let extract = doc
         .extract
         .as_object_mut()
@@ -1130,15 +1028,8 @@ fn apply_document_patch(
     Ok(())
 }
 
-/// `UpdateSession` の許可キー (B-4)。
 const SESSION_PATCH_KEYS: &str = "project_name, use_type, structure, reconciliation";
 
-/// セッション属性の patch を検証して適用する (store の書き込み経路の唯一の入口)。
-/// - `project_name`: 空でない文字列
-/// - `use_type`: `BuildingUse` の英語名 (factory / warehouse / commercial / retail / office / residence /
-///   medical) か null (明示を消す)
-/// - `structure`: `StructureType` の英語名 (steel / rc / wood) か null
-/// - `reconciliation`: expected_revision付きの一件の編集 (design 18)
 fn apply_session_patch(s: &mut EstimateSession, patch: &serde_json::Value) -> anyhow::Result<()> {
     let obj = patch
         .as_object()
@@ -1222,7 +1113,6 @@ mod tests {
     use serde_json::json;
     use tempfile::tempdir;
 
-    // 設計記録: 初回更新前の版と採用原本を保管する。
     #[tokio::test]
     async fn scoped_update_archives_baseline_and_pdf_without_touching_on_read() {
         let dir = tempdir().unwrap();
@@ -1243,7 +1133,6 @@ mod tests {
         doc.sha256 = Some(sha.clone());
         doc.size = Some(bytes.len() as u64);
         doc.source_path = Some("drawing.pdf".into());
-        // 既存案を履歴なしの旧schemaとして用意する。
         let legacy = EstimateSessionStore::open(path.clone()).await.unwrap();
         let session = seed(&legacy, "履歴検証", vec![doc], vec![sample_item()]).await;
         let before = std::fs::read(&path).unwrap();
@@ -1520,9 +1409,6 @@ mod tests {
         }
     }
 
-    /// 抽出 source 由来の flag (= 導出 flag の再計算で温存される側)。
-    /// tsubo_rate / category_checklist / document_coverage は
-    /// `recompute_derived_flags` が状態から引き直すので、渡した値は残らない。
     fn sample_flag() -> CrossCheckFlag {
         CrossCheckFlag {
             check: "area_consistency".into(),
@@ -1533,13 +1419,10 @@ mod tests {
         }
     }
 
-    /// 指定 check の flag 件数
     fn count_check(session: &EstimateSession, check: &str) -> usize {
         session.flags.iter().filter(|f| f.check == check).count()
     }
 
-    /// create のテスト用ショートハンド (flags なしの典型ケース)。
-    /// create の API が伸びたときの既存テストへの波及をここ1箇所で吸収する。
     async fn seed(
         store: &EstimateSessionStore,
         name: &str,
@@ -1565,10 +1448,8 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(s.revision, 1);
-        // create 時に主図面が確定する
         assert!(s.documents[0].is_primary);
 
-        // 再オープンして永続化確認 (flags も JSON roundtrip で残る)
         let reopened = EstimateSessionStore::open(path).await.unwrap();
         let got = reopened.get(&s.id).await.unwrap();
         assert_eq!(got.project_name, "テスト案件");
@@ -1579,7 +1460,6 @@ mod tests {
             1,
             "source 由来 flag は温存 + 永続化"
         );
-        // create が導出 flag を引き直す (B8: 必須工事種別の欠落)
         assert!(
             count_check(&got, "category_checklist") > 0,
             "工事種別チェックリストが走る"
@@ -1587,9 +1467,6 @@ mod tests {
         assert_eq!(reopened.list().await.len(), 1);
     }
 
-    /// §8-3: 同じ `sessions.json` を 2 プロセス (= 2 store) が開いても、相手が作ったセッションは
-    /// 消えない。以前はメモリ上の全件を書き戻していたので、A が UpdateItem した瞬間に B の
-    /// セッションがレコードごと消えた。ファイルが真値なので、B の作ったものは A からも見える。
     #[tokio::test]
     async fn two_stores_on_one_file_keep_each_others_sessions() {
         let dir = tempdir().unwrap();
@@ -1599,11 +1476,9 @@ mod tests {
 
         let sa = seed(&a, "A の案件", vec![], vec![sample_item()]).await;
         let sb = seed(&b, "B の案件", vec![], vec![]).await;
-        // A が明細を触る → 以前ならここで B の案件が消えた
         a.add_item(&sa.id, sample_item()).await.unwrap();
         assert_eq!(b.list().await.len(), 2, "B から両方見える");
         assert!(a.get(&sb.id).await.is_some(), "A からも B の案件が見える");
-        // B が自分の案件を触っても A の明細 2 行は残る
         b.add_item(&sb.id, sample_item()).await.unwrap();
         assert_eq!(a.get(&sa.id).await.unwrap().items.len(), 2);
 
@@ -1611,7 +1486,6 @@ mod tests {
         assert_eq!(reopened.list().await.len(), 2, "ファイルにも両方ある");
     }
 
-    /// 起動・読取は壊れた正本を変えず、書込も拒否する。
     #[tokio::test]
     async fn corrupt_file_is_preserved_and_writes_are_refused() {
         let dir = tempdir().unwrap();
@@ -1627,7 +1501,6 @@ mod tests {
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 
-    /// lock は store ごとに一意で、案件フォルダ (store の隣) には置かない。
     #[test]
     fn lock_path_is_per_store_and_outside_the_case_folder() {
         let dir = tempdir().unwrap();
@@ -1645,14 +1518,12 @@ mod tests {
             a.display()
         );
         assert!(!a.starts_with(dir.path()), "案件フォルダには置かない");
-        // stdio は app support の locks/ (起動元で変わる $TMPDIR に依存しない)。名前は store で決まる
         let locks = dir.path().join("support/locks");
         let c = lock_path_for(&dir.path().join("estimate/sessions.json"), Some(&locks));
         assert!(c.starts_with(&locks), "{}", c.display());
         assert_eq!(c.file_name(), a.file_name(), "置き場だけ違う");
     }
 
-    /// KDLの構造がモデルと違う場合も退避・上書きをせず、読みは空、書きはErrで守る。
     #[tokio::test]
     async fn schema_mismatch_is_not_quarantined_and_writes_are_refused() {
         let dir = tempdir().unwrap();
@@ -1683,8 +1554,6 @@ mod tests {
         );
     }
 
-    /// **契約テスト（S2）**: gfp-app `phases.rs` が読む fixture（`sample/fixtures/gfp-sessions/`）は、
-    /// この store が書く v2 の形そのもの。片方の schema を変えたら fixture と両テストを直す。
     #[tokio::test]
     async fn contract_fixture_is_readable_by_this_store() {
         let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -1706,8 +1575,6 @@ mod tests {
         assert_eq!(list.len(), 1);
         let s = store.get(&list[0].id).await.unwrap();
         assert_eq!((s.revision, s.items.len(), s.documents.len()), (3, 2, 1));
-        // S3: gfp-app `estimate.rs` は金額を自前で出す（`amount()` の 2 実装目）。両 crate がこの 2 つの数で
-        // 同じ規則（基本料 + 数量 × 単価の四捨五入）を固定する — どちらかが変わったら fixture と両テストを直す
         assert_eq!(
             (s.items[0].amount(), s.items[1].amount()),
             (236_587, 320_089),
@@ -1729,7 +1596,6 @@ mod tests {
             s.documents[0].source_path.as_deref(),
             Some("01_意匠図/A-01 配置図.pdf")
         );
-        // S3 後続 (v3): 出典の構造化。gfp-app `estimate.rs` も同じ fixture から同じ値を読む
         let src = &s.items[0].sources;
         assert_eq!(src.len(), 1);
         assert_eq!(src[0].document_id, s.documents[0].id);
@@ -1746,8 +1612,6 @@ mod tests {
             s.items[1].sources.is_empty(),
             "出典なしの行は空 (JSON では省略)"
         );
-        // B-4 (v4): 用途・構造の明示。gfp-app は読まずに素通りする (部分集合の serde) — 両 crate が同じ
-        // fixture を読めることがこの契約
         assert_eq!(
             (s.use_type, s.structure),
             (
@@ -1764,7 +1628,6 @@ mod tests {
         assert_eq!(rec.session_id, s.id);
     }
 
-    /// L-6: 書いたファイルは `{"version": N, "sessions": {…}}`。開き直しても読める。
     #[tokio::test]
     async fn saved_file_has_version_wrapper() {
         let dir = tempdir().unwrap();
@@ -1779,7 +1642,6 @@ mod tests {
         assert_eq!(reopened.list().await.len(), 1);
     }
 
-    /// v1は起動・読取ではそのまま。実際の更新時に現行schemaへ揃える。
     #[tokio::test]
     async fn kdl_schema_v1_reads_without_rewrite_then_updates_schema_on_write() {
         let dir = tempdir().unwrap();
@@ -1816,7 +1678,6 @@ mod tests {
         );
     }
 
-    /// L-6: 守りたい当のキー (pin と source_path) が v1 → v2 の移行を越えて残る。
     #[tokio::test]
     async fn kdl_schema_v1_with_pin_keeps_snapshot_id_and_source_path_after_update() {
         let dir = tempdir().unwrap();
@@ -1863,15 +1724,12 @@ mod tests {
         );
     }
 
-    /// L-6: v2 の形は裸の map としては読めない = L-3〜L-5 の旧版は「形が読めない」で止まる (docs の機械化)。
     #[test]
     fn v2_wrapper_is_not_readable_as_bare_map() {
         let v2 = r#"{"version": 2, "sessions": {}}"#;
         assert!(serde_json::from_str::<Sessions>(v2).is_err());
     }
 
-    /// L-6: 変な形 (version が文字列 / sessions 欠落 / sessions が文字列 / 配列) は退避も上書きもしない。
-    /// 明示変換したv1の空mapも読め、読取で書き換えない。
     #[tokio::test]
     async fn odd_shapes_are_refused_without_quarantine() {
         for odd in [
@@ -1923,9 +1781,6 @@ mod tests {
         assert_eq!(v, serde_json::json!({}), "空のv1も読取では変えない");
     }
 
-    /// L-6: 永続化される型の鍵集合を固定する。**キーを足したらこのテストが落ちる** — その commit で
-    /// `SESSIONS_VERSION` を上げ、このリストを更新する (旧版が未知キーを落として書き戻すのを版で止める)。
-    /// enum の variant 追加は旧版が「形が読めない」で拒否するので版上げ不要 (ここでは見ない)。
     #[test]
     fn sessions_key_set_is_pinned() {
         let mut doc = sample_doc("A-01.pdf", 100.0);
@@ -2079,8 +1934,6 @@ mod tests {
         );
     }
 
-    /// S3 後続: `sources` は配列で丸ごと置換、null で消す。資料 id が無い / page 0 / 領域が比率でない
-    /// 出典は拒否され、行は途中まで変わらない (写しに当ててから差し替える)。AddItem も同じ検証。
     #[tokio::test]
     async fn sources_patch_replaces_validates_and_clears() {
         use crate::estimate_session::model::{SourceRef, SourceRegion};
@@ -2110,7 +1963,6 @@ mod tests {
         );
         assert!(src[0].region.is_some() && src[1].region.is_none());
 
-        // 資料 id が無い → Err、名前も変わらない (同じ patch の name が先に当たっていても残らない)
         let bad_doc = json!({ "name": "変わってはいけない", "sources": [ { "document_id": "nope", "page": 1 } ] });
         let err = store
             .update_item(&s.id, &item_id, &bad_doc)
@@ -2124,7 +1976,6 @@ mod tests {
             2,
             "失敗した patch は何も変えない"
         );
-        // page 0 / 比率でない領域 / 形が違う
         for bad in [
             json!({ "sources": [ { "document_id": doc_id, "page": 0 } ] }),
             json!({ "sources": [ { "document_id": doc_id, "page": 1, "region": { "x0": 0.5, "y0": 0.0, "x1": 0.2, "y1": 1.0 } } ] }),
@@ -2137,13 +1988,11 @@ mod tests {
                 "{bad}"
             );
         }
-        // null で消す
         store
             .update_item(&s.id, &item_id, &json!({ "sources": null }))
             .await
             .unwrap();
         assert!(store.get(&s.id).await.unwrap().items[0].sources.is_empty());
-        // AddItem も検証する
         let mut it = sample_item();
         it.sources = vec![SourceRef {
             document_id: "nope".into(),
@@ -2161,7 +2010,6 @@ mod tests {
         assert_eq!(store.get(&s.id).await.unwrap().items.len(), 1);
     }
 
-    /// S3.1: 資料を外すと、それを指していた出典も刈られる。sources を触らない patch は既存の出典を検証しない。
     #[tokio::test]
     async fn remove_document_prunes_sources_and_unrelated_patch_still_works() {
         let dir = tempdir().unwrap();
@@ -2204,7 +2052,6 @@ mod tests {
         assert_eq!(store.get(&s.id).await.unwrap().items[0].unit_price, 180);
     }
 
-    /// 桁違いの数量・単価は AddItem / UpdateItem で弾く (金額の整数和が overflow → panic → MCP 無応答の再発防止)。
     #[tokio::test]
     async fn absurd_numbers_are_rejected_and_amount_saturates() {
         let dir = tempdir().unwrap();
@@ -2233,7 +2080,6 @@ mod tests {
             1,
             "何も変わらない"
         );
-        // amount 自体は saturating (検証をすり抜けた旧データでも落ちない)
         let mut old = sample_item();
         old.quantity = 1.0e300;
         old.unit_price = i64::MAX;
@@ -2241,8 +2087,6 @@ mod tests {
         assert_eq!(old.amount(), i64::MAX);
     }
 
-    /// S3 後続: v2 のファイルは読め、lock が取れた起動時に v3 へ書き直す (v1 → v2 と同じ規律)。
-    /// 中身 (pin / source_path) は無傷、sources は空のまま。
     #[tokio::test]
     async fn v2_file_is_read_without_rewriting() {
         let dir = tempdir().unwrap();
@@ -2275,8 +2119,6 @@ mod tests {
         );
     }
 
-    /// B-4 (v4): v3 のファイルは読め、lock が取れた起動時に v4 へ書き直す。use_type / structure は None の
-    /// まま (書かない)、用途は案件名から推定される。
     #[tokio::test]
     async fn v3_file_is_read_without_rewriting() {
         let dir = tempdir().unwrap();
@@ -2311,8 +2153,6 @@ mod tests {
         );
     }
 
-    /// B-4: UpdateSession — 用途 / 構造 / 案件名の補正。用途を変えるとプリセット flag が引き直され、
-    /// null で明示を消すと推定に戻る。不正な値・未知キー・空 patch は Err で状態を変えない。
     #[tokio::test]
     async fn update_session_patches_building_attrs_and_recomputes_presets() {
         let dir = tempdir().unwrap();
@@ -2359,7 +2199,6 @@ mod tests {
         let stored = read_stored_value(&dir.path().join("sessions.json"));
         assert_eq!(stored["sessions"][&s.id]["use_type"], "retail");
 
-        // null で明示を消す → 案件名 (さくらドラッグ) からの推定 = Retail のまま、でも「推定」に戻る
         store
             .update_session(&s.id, &json!({"use_type": null}))
             .await
@@ -2371,8 +2210,6 @@ mod tests {
             "推定 → 訂正誘導"
         );
 
-        // 不正: 状態を変えない。キーが混在して途中まで当たっても丸ごと捨てる (with_write は毎回ディスク
-        // から読み直し、f が Err なら save に到達しない)
         for bad in [
             json!({"use_type": "castle"}),
             json!({"project_name": "途中まで当たる", "use_type": "castle"}),
@@ -2410,8 +2247,6 @@ mod tests {
         );
     }
 
-    /// B-10: セッションの削除。消したセッションを返し、他のセッションは残る。
-    /// 無い id は Err（何も消さない）。
     #[tokio::test]
     async fn delete_session_removes_only_the_target() {
         let dir = tempdir().unwrap();
@@ -2436,21 +2271,17 @@ mod tests {
         assert!(store.get(&keep.id).await.is_some(), "他は残る");
         assert_eq!(store.list().await.len(), 1);
 
-        // 2 回目は Err（冪等ではない = 消えたことを呼び出し側に伝える）
         let err = store
             .delete_session(&gone.id, None)
             .await
             .unwrap_err()
             .to_string();
         assert!(err.contains("session not found"), "{err}");
-        // ディスクにも反映されている
         let raw: serde_json::Value = read_stored_value(&dir.path().join("sessions.json"));
         assert!(raw["sessions"].get(&gone.id).is_none());
         assert!(raw["sessions"].get(&keep.id).is_some());
     }
 
-    /// B-10: `expected_revision` は confirm 二段の TOCTOU を塞ぐ。
-    /// プレビュー時から変わっていたら削除しない（別プロセスが AddItem した後に消さない）。
     #[tokio::test]
     async fn delete_session_refuses_when_revision_moved() {
         let dir = tempdir().unwrap();
@@ -2461,9 +2292,8 @@ mod tests {
             .create("切り分け用", vec![], vec![], vec![])
             .await
             .unwrap();
-        let seen = s.revision; // プレビュー時に見た revision
+        let seen = s.revision;
 
-        // 確認している間に別経路が明細を足した
         store.add_item(&s.id, sample_item()).await.unwrap();
 
         let err = store
@@ -2474,14 +2304,11 @@ mod tests {
         assert!(err.contains("変更されています"), "{err}");
         assert!(store.get(&s.id).await.is_some(), "消えていない");
 
-        // 今の revision なら消える
         let now = store.get(&s.id).await.unwrap().revision;
         store.delete_session(&s.id, Some(now)).await.unwrap();
         assert!(store.get(&s.id).await.is_none());
     }
 
-    /// B-10: 資料を外しても**明細は残る**（人が保証した積算を壊さない）。
-    /// 外した資料を指す出典だけが刈られ、主図面が再計算される。
     #[tokio::test]
     async fn remove_document_keeps_items_and_prunes_sources() {
         let dir = tempdir().unwrap();
@@ -2489,7 +2316,7 @@ mod tests {
             .await
             .unwrap();
         let d1 = sample_doc("A-01 配置図.pdf", 100.0);
-        let d2 = sample_doc("A-02 平面図.pdf", 300.0); // 床面積が大きい = 主図面
+        let d2 = sample_doc("A-02 平面図.pdf", 300.0);
         let (id1, id2) = (d1.id.clone(), d2.id.clone());
         let mut item = sample_item();
         item.sources = vec![
@@ -2546,7 +2373,6 @@ mod tests {
         assert!(err.contains("document not found"), "{err}");
     }
 
-    /// L-6: 自分より新しい版は触らない — 読みは空、書きは Err、ファイルは無傷 (退避もしない)。
     #[tokio::test]
     async fn newer_version_is_read_as_empty_and_writes_are_refused() {
         let dir = tempdir().unwrap();
@@ -2577,7 +2403,6 @@ mod tests {
         );
     }
 
-    /// L-3 = R3: 作成時の pin と、資料追加時の付け替え (None なら保つ)。
     #[tokio::test]
     async fn pin_is_set_on_create_and_moved_on_add_document() {
         let dir = tempdir().unwrap();
@@ -2597,7 +2422,6 @@ mod tests {
             .unwrap();
         assert_eq!(s.snapshot_id.as_deref(), Some("snap-1"));
 
-        // base64 / REST 経路 (None) は pin を保つ
         store
             .add_document(&s.id, sample_doc("内訳書.pdf", 0.0), None)
             .await
@@ -2607,7 +2431,6 @@ mod tests {
             Some("snap-1")
         );
 
-        // 案件フォルダ経路は最新スナップショットへ付け替える
         store
             .add_document_with_pin(
                 &s.id,
@@ -2622,14 +2445,10 @@ mod tests {
             Some("snap-2")
         );
 
-        // 未 pin (REST) は None のまま
         let plain = seed(&store, "REST", vec![], vec![]).await;
         assert_eq!(plain.snapshot_id, None);
     }
 
-    /// B6: UpdateItem で既存行に基本料を後付けでき、null / 0 で外せる。
-    /// 「基本料 ＋ 従量」型の単価は受変電・仮設電気・揚重など頻出で、
-    /// 単価に丸め込むと数量を動かしたとき基本料まで比例してしまう。
     #[tokio::test]
     async fn update_item_sets_and_clears_base_price() {
         let dir = tempdir().unwrap();
@@ -2643,7 +2462,6 @@ mod tests {
         let s = seed(&store, "テスト案件", vec![], vec![it]).await;
         assert_eq!(s.items[0].amount(), 1_960_000);
 
-        // 基本料を後付け
         store
             .update_item(&s.id, &item_id, &json!({"base_price": 6_000_000}))
             .await
@@ -2652,14 +2470,12 @@ mod tests {
         assert_eq!(got.items[0].base_price, Some(6_000_000));
         assert_eq!(got.items[0].amount(), 7_960_000);
 
-        // null で外す
         store
             .update_item(&s.id, &item_id, &json!({"base_price": null}))
             .await
             .unwrap();
         assert_eq!(store.get(&s.id).await.unwrap().items[0].base_price, None);
 
-        // 0 も「基本料なし」に畳む (表現を 1 つに保つ)
         store
             .update_item(&s.id, &item_id, &json!({"base_price": 6_000_000}))
             .await
@@ -2672,7 +2488,6 @@ mod tests {
         assert_eq!(got.items[0].base_price, None);
         assert_eq!(got.items[0].amount(), 1_960_000);
 
-        // 型が違えば弾く
         assert!(
             store
                 .update_item(&s.id, &item_id, &json!({"base_price": "6000000"}))
@@ -2687,13 +2502,11 @@ mod tests {
         let store = EstimateSessionStore::open(dir.path().join("s.json"))
             .await
             .unwrap();
-        // 空案件
         let s = seed(&store, "青葉様邸", vec![], vec![]).await;
         assert_eq!(s.revision, 1);
         assert!(s.documents.is_empty());
         assert!(s.items.is_empty());
 
-        // 初回資料 (小) + 初期積算 → 明細が空なので取り込まれる (flags も同時に)
         let rev = store
             .add_document(
                 &s.id,
@@ -2704,11 +2517,10 @@ mod tests {
             .unwrap();
         assert_eq!(rev, 2);
         let got = store.get(&s.id).await.unwrap();
-        assert_eq!(got.items.len(), 1); // 初期積算が入った
-        assert_eq!(count_check(&got, "area_consistency"), 1); // クロスチェック検出も入った
-        assert!(got.documents[0].is_primary); // 唯一の資料が主図面
+        assert_eq!(got.items.len(), 1);
+        assert_eq!(count_check(&got, "area_consistency"), 1);
+        assert!(got.documents[0].is_primary);
 
-        // 2枚目 (大) 追加 → 主図面が移る。明細は既にあるので initial_estimate は捨てる
         let big = sample_doc("建築図.pdf", 112.6);
         let big_id = big.id.clone();
         let rev = store
@@ -2721,24 +2533,21 @@ mod tests {
             .unwrap();
         assert_eq!(rev, 3);
         let got = store.get(&s.id).await.unwrap();
-        assert_eq!(got.items.len(), 1); // 既存明細は潰さない
-        assert_eq!(count_check(&got, "area_consistency"), 1); // source 由来 flag も潰さない
+        assert_eq!(got.items.len(), 1);
+        assert_eq!(count_check(&got, "area_consistency"), 1);
         let primary = got.primary_document().unwrap();
-        assert_eq!(primary.id, big_id); // 床面積最大に主図面が移った
+        assert_eq!(primary.id, big_id);
 
-        // 主図面を削除 → 残りで再計算
         let rev = store.remove_document(&s.id, &big_id).await.unwrap();
         assert_eq!(rev.revision, 4);
         let got = store.get(&s.id).await.unwrap();
         assert_eq!(got.documents.len(), 1);
-        assert!(got.documents[0].is_primary); // 残った資料が主図面に
+        assert!(got.documents[0].is_primary);
 
-        // 存在しない資料の削除はエラー
         let err = store.remove_document(&s.id, "nope").await.unwrap_err();
         assert!(err.to_string().contains("document not found"));
     }
 
-    /// I3: UpdateItem で確度を上げ下げできる。不正値は弾く。
     #[tokio::test]
     async fn update_item_sets_confidence() {
         let dir = tempdir().unwrap();
@@ -2750,17 +2559,14 @@ mod tests {
         let s = seed(&store, "テスト案件", vec![], vec![it]).await;
         assert_eq!(s.items[0].confidence, ItemConfidence::Assumed, "既定は推定");
 
-        // 図面で裏が取れた → confirmed に上げる
         store
             .update_item(&s.id, &item_id, &json!({"confidence": "confirmed"}))
             .await
             .unwrap();
         let got = store.get(&s.id).await.unwrap();
         assert_eq!(got.items[0].confidence, ItemConfidence::Confirmed);
-        // 全行 confirmed なので確度 flag は消える
         assert_eq!(count_check(&got, "confidence"), 0);
 
-        // 仮置きに落とすと warn が立つ (納品前に潰す対象)
         store
             .update_item(&s.id, &item_id, &json!({"confidence": "placeholder"}))
             .await
@@ -2774,7 +2580,6 @@ mod tests {
             .expect("確度 flag");
         assert!(matches!(flag.severity, crate::estimate::FlagSeverity::Warn));
 
-        // 語彙外は弾く (LLM の綴り間違いを黙って通さない)
         assert!(
             store
                 .update_item(&s.id, &item_id, &json!({"confidence": "maybe"}))
@@ -2783,10 +2588,6 @@ mod tests {
         );
     }
 
-    /// I4 の退行ガード — **最後の 1 枚を消しても警告が消えない**こと。
-    /// `remove_document` は明細を触らない (人が保証した積算を壊さない) ので、
-    /// 「資料ゼロ ∧ 明細あり」に到達できる。ここで document_coverage が沈黙すると
-    /// 「資料の裏づけが最も薄い瞬間に警告が消える」逆転になる。
     #[tokio::test]
     async fn removing_last_document_keeps_coverage_warning() {
         let dir = tempdir().unwrap();
@@ -2796,7 +2597,6 @@ mod tests {
         let doc = sample_doc("建築図.pdf", 100.0);
         let doc_id = doc.id.clone();
         let s = seed(&store, "テスト案件", vec![doc], vec![sample_item()]).await;
-        // 資料 1 点 → info (躯体・仕上げは原単位推定)
         assert_eq!(count_check(&s, "document_coverage"), 1);
 
         store.remove_document(&s.id, &doc_id).await.unwrap();
@@ -2826,7 +2626,6 @@ mod tests {
         let store = EstimateSessionStore::open(dir.path().join("s.json"))
             .await
             .unwrap();
-        // A=ラスタ抽出バグの巨大床面積 (主図面) / B=正常
         let s = seed(
             &store,
             "架空鉄工所 工場新築工事",
@@ -2844,7 +2643,6 @@ mod tests {
             .unwrap()
             .id
             .clone();
-        // ゴミ床面積の A が主図面
         assert!(
             s.documents
                 .iter()
@@ -2853,7 +2651,6 @@ mod tests {
                 .is_primary
         );
 
-        // A の床面積を実値 364 に補正 → extract 反映 + revision + 主図面が B(100) から… A(364) が最大なので A のまま
         let rev = store
             .update_document(&s.id, &a_id, &json!({ "floor_area_m2": 364.0 }))
             .await
@@ -2865,10 +2662,9 @@ mod tests {
             .iter()
             .find(|d| d.filename == "契約図面.pdf")
             .unwrap();
-        assert_eq!(a.floor_area_m2(), 364.0); // extract にマージされた
-        assert!(a.is_primary); // 364 > 100 なので主図面のまま
+        assert_eq!(a.floor_area_m2(), 364.0);
+        assert!(a.is_primary);
 
-        // さらに A を 50 に落とす → B(100) が主図面に移る (recompute_primary)
         store
             .update_document(&s.id, &a_id, &json!({ "floor_area_m2": 50.0 }))
             .await
@@ -2892,35 +2688,30 @@ mod tests {
         let s = seed(&store, "案件", vec![sample_doc("図.pdf", 100.0)], vec![]).await;
         let did = s.documents[0].id.clone();
 
-        // 未知キーは拒否 (digest を壊さない)
         assert!(
             store
                 .update_document(&s.id, &did, &json!({ "note": "x" }))
                 .await
                 .is_err()
         );
-        // 数値でない値は拒否
         assert!(
             store
                 .update_document(&s.id, &did, &json!({ "floor_area_m2": "364" }))
                 .await
                 .is_err()
         );
-        // 空 patch は拒否
         assert!(
             store
                 .update_document(&s.id, &did, &json!({}))
                 .await
                 .is_err()
         );
-        // 存在しない資料は拒否
         assert!(
             store
                 .update_document(&s.id, "nope", &json!({ "floor_area_m2": 1.0 }))
                 .await
                 .is_err()
         );
-        // 元の値は変わっていない
         let got = store.get(&s.id).await.unwrap();
         assert_eq!(got.documents[0].floor_area_m2(), 100.0);
     }
@@ -2981,19 +2772,16 @@ mod tests {
         .await;
         let item_id = s.items[0].id.clone();
 
-        // 存在しないセッション
         let err = store.add_item("nope", sample_item()).await.unwrap_err();
         assert!(err.to_string().contains("session not found"));
 
-        // 不明な patch キー
         let err = store
             .update_item(&s.id, &item_id, &json!({"price": 1}))
             .await
             .unwrap_err();
         assert!(err.to_string().contains("unknown patch key"));
-        assert!(err.to_string().contains("unit_price")); // 許可キー一覧を含む
+        assert!(err.to_string().contains("unit_price"));
 
-        // 空 patch
         let err = store
             .update_item(&s.id, &item_id, &json!({}))
             .await

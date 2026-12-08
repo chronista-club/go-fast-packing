@@ -1,4 +1,3 @@
-//! 条件付き確認版。内容の参照解決はcase-store、同版サマリと復元範囲はcoreが所有する。
 use super::{
     EstimateSession, SessionItem, confirmation::AnswerStatus, costing, premise,
     quantity_calculation, strategy,
@@ -77,7 +76,6 @@ pub struct Restoration {
     pub source: SavedSource,
     pub reason: String,
     pub preview_digest: String,
-    /// 保持した照合・前提が参照していた資料版。復元後に相違がある間は要見直し。
     pub retained_documents: Vec<strategy::Document>,
 }
 
@@ -499,7 +497,6 @@ pub fn summarize(s: &EstimateSession) -> Result<Summary> {
     })
 }
 
-/// 全sessionの巻き戻しではない。保持対象はcurrentから、復元する業務fieldだけsourceから取る。
 pub fn restore_candidate(
     current: &EstimateSession,
     source: &EstimateSession,
@@ -514,7 +511,6 @@ pub fn restore_candidate(
     next.snapshot_id = source.snapshot_id.clone();
     next.use_type = source.use_type;
     next.structure = source.structure;
-    // 後発記録を消す代わりに、参照切れは復元前に拒否する。
     let has_item = |id: &String| next.items.iter().any(|i| &i.id == id);
     for c in &next.confirmations {
         ensure!(
@@ -590,11 +586,8 @@ pub fn retained_documents(s: &EstimateSession) -> Vec<strategy::Document> {
             }
         }
     }
-    // 復元は保持した照合・前提の再確認ではない。直前の資料だけで基準を
-    // 上書きすると、同じ旧版への再復元で未解決の資料版差分が消えてしまう。
-    // 引き続き参照される資料の既知の版を持ち越す。参照自体がなくなった
-    // 資料は除外するが、復元操作だけを根拠に確認済みとは扱わない。
     let mut retained: Vec<strategy::Document> = Vec::new();
+    // 同じ旧版への再復元で未解決の資料版差分が上書き消滅しないよう前回の retained_documents を先に並べる。
     for document in s
         .restorations
         .last()

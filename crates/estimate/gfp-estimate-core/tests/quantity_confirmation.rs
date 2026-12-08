@@ -1,6 +1,3 @@
-//! B1: 一式の仮置きに埋もれる数量確認。
-//! 起票: 設計記録 / docs/design/17-quantity-confirmation.md
-
 use gfp_estimate_core::estimate::{CrossCheckFlag, FlagSeverity};
 use gfp_estimate_core::session::{
     EstimateSession, ItemConfidence, derived_flags, recompute_derived_flags, session_view,
@@ -65,7 +62,6 @@ fn 確認済みの一式は単価が未確定でも数量を聞き直さない()
     let mut s = residence(vec![row("f", "基礎工事", "基礎鉄筋・型枠・アンカー")]);
     assert_eq!(quantity_flags(&s).len(), 1);
 
-    // 数量だけ確認できた。単価は未取得なので行全体は仮置きのまま。
     s.items[0].quantity_confidence = Some(ItemConfidence::Confirmed);
     s.items[0].note = "一式の対象範囲と数量根拠は確認済み。単価回答待ち".into();
     assert_eq!(

@@ -1,6 +1,3 @@
-//! 一式の仮置きが工種チェックを通り抜けても、確認する数量を明細ごとに示す。
-//! spec/design 17。値や範囲は変更せず、既存の数量確度だけで解除する。
-
 use super::{EstimateSession, ItemConfidence, SessionItem};
 use crate::estimate::{BuildingUse, CrossCheckFlag, FlagSeverity, StructureType};
 
@@ -58,8 +55,6 @@ pub(super) fn flags(session: &EstimateSession) -> Vec<CrossCheckFlag> {
         .collect()
 }
 
-/// 具体的な明細は名前で判定する。カテゴリを使うのは工種のまとめ行だけ。
-/// 括弧内の「〜除く」「〜共」などから対象を推測せず、先頭の明細名を見る。
 fn confirmation_points(item: &SessionItem, structure: StructureType) -> Vec<&'static str> {
     let name = item.name.split(['（', '(']).next().unwrap_or("").trim();
     let bare = ["一式", "1式", "１式"]
@@ -72,7 +67,6 @@ fn confirmation_points(item: &SessionItem, structure: StructureType) -> Vec<&'st
     } else {
         bare
     };
-    // 材料名を含むだけの運搬費を、材積の一式と取り違えない。
     if [
         "運搬費",
         "運送費",

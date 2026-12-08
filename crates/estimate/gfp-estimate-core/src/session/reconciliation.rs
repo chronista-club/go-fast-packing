@@ -1,4 +1,3 @@
-//! 図面・範囲表・明細の照合。読取事実と確認後の判断を分ける (design 18)。
 use super::{EstimateSession, SessionItem, SourceRef};
 use crate::estimate::{CrossCheckFlag, FlagSeverity};
 use serde::{Deserialize, Serialize};
@@ -60,7 +59,6 @@ pub struct ScopeDecision {
     pub sources: Vec<SourceRef>,
 }
 
-/// IDが同じでも別の明細へ編集されれば、従前の対応を使わない。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ItemIdentity {

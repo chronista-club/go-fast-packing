@@ -1,4 +1,3 @@
-// 設計記録: 応答終了後、実childを回収して後続PDFの枠を取り戻す。
 use super::*;
 use std::{
     path::{Path, PathBuf},
@@ -22,7 +21,6 @@ impl Fixture {
 
 impl Drop for Fixture {
     fn drop(&mut self) {
-        // REDでもfixtureを残さない。通常の検査はこの協調終了より前に行う。
         let _ = std::fs::write(self.dir.path().join("release"), b"");
         let deadline = std::time::Instant::now() + Duration::from_secs(5);
         while !self.reaped.load(Ordering::SeqCst) && std::time::Instant::now() < deadline {
@@ -179,7 +177,7 @@ async fn all_four_slots_recover_and_cancelled_queued_work_never_starts() {
         !queued.dir.path().join("ready").exists(),
         "待機中の取消でchildを起動しない"
     );
-    queued.reaped.store(true, Ordering::SeqCst); // childは未起動。
+    queued.reaped.store(true, Ordering::SeqCst);
 
     for request in &requests {
         request.abort();

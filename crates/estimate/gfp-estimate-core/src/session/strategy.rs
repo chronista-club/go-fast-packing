@@ -1,4 +1,3 @@
-//! 方針の保存済み下書きと確定基準。確定は未解決事項の解消ではない。
 use super::{EstimateSession, confirmation::Confirmation, premise};
 use anyhow::{Result, bail, ensure};
 use serde::{Deserialize, Serialize};
@@ -14,9 +13,7 @@ pub struct Strategy {
 #[serde(deny_unknown_fields)]
 pub struct Draft {
     pub content: Content,
-    /// 保存操作が読み取った上流の版。
     pub source_revision: u64,
-    /// このsnapshotが履歴へ保存された版。PDF閲覧はこちらへ固定する。
     pub saved_revision: u64,
     pub basis: Basis,
 }
@@ -33,7 +30,6 @@ pub struct Content {
 #[serde(deny_unknown_fields)]
 pub struct Confirmed {
     pub draft: Draft,
-    /// 明示確定の操作が保存された版。根拠はdraft.saved_revisionにある。
     pub revision: u64,
 }
 
@@ -115,7 +111,6 @@ pub struct Difference {
     pub premises_changed: bool,
     pub confirmations_changed: bool,
     pub items_changed: bool,
-    /// metadataも未記録なら、同じNone同士でも一致とは表示しない。
     pub unknown_document_ids: Vec<String>,
 }
 
@@ -188,7 +183,6 @@ fn validate_text(text: &str) -> Result<()> {
     Ok(())
 }
 
-/// 現在版から基準を生成する。clientからsnapshotを受け入れず、失敗時は何も変えない。
 pub fn apply(session: &mut EstimateSession, kind: &str, data: &serde_json::Value) -> Result<()> {
     let next_revision = session
         .revision

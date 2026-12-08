@@ -1,20 +1,9 @@
-//! PDF図面からベクトルデータを抽出し、建物要素を認識する
-//!
-//! 面積・縮尺は「図面に書いてある値」を第一候補にする (I1/B3/B4、MCP-FEEDBACK-2026-08-30):
-//! 1. 面積表のラベルアンカリング (`延べ床面積` → 行末の `＝ N㎡`)
-//! 2. 汎用の `㎡` 表記スキャン
-//! 3. 作図領域 bbox からの推定 (最後の砦。`floor_area_source: "bbox"` で要確認を明示)
-//!
-//! pdf_oxide の extract_words は「1,391.69」と「㎡」を別トークンに割ることがあるため、
-//! 検出はトークン単位ではなく **y 近傍で復元した行テキスト** に対して行う。
-
 use anyhow::Result;
 use pdf_oxide::document::PdfDocument;
 use pdf_oxide::elements::{PathContent, PathOperation};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
-/// PDF図面から抽出した建物データ
 #[derive(Debug, Serialize, Deserialize)]
 pub struct BuildingExtract {
     pub width_mm: f64,
@@ -22,10 +11,7 @@ pub struct BuildingExtract {
     pub floor_area_m2: f64,
     pub scale: f64,
     pub paper_scale: String,
-    /// 面積の出どころ: "area_table" (面積表ラベル) / "text" (㎡ 表記の最大値) /
-    /// "bbox" (作図領域からの推定 = 信頼度低、warn flag の根拠)
     pub floor_area_source: String,
-    /// 縮尺の出どころ: "text" (図面内の 1/N 表記) / "default" (既定 1:50 フォールバック)
     pub scale_source: String,
     pub lines: Vec<ExtractedLine>,
     pub texts: Vec<ExtractedText>,
@@ -50,7 +36,6 @@ pub struct ExtractedText {
     pub height: f64,
 }
 
-/// PathContent から線分（MoveTo→LineTo）を抽出
 fn path_to_lines(path: &PathContent) -> Vec<(f32, f32, f32, f32)> {
     let mut result = Vec::new();
     let mut current_x = 0.0f32;
@@ -68,7 +53,6 @@ fn path_to_lines(path: &PathContent) -> Vec<(f32, f32, f32, f32)> {
                 current_y = *y;
             }
             PathOperation::Rectangle(x, y, w, h) => {
-                // 矩形→4辺の線分に分解
                 result.push((*x, *y, x + w, *y));
                 result.push((x + w, *y, x + w, y + h));
                 result.push((x + w, y + h, *x, y + h));
@@ -80,7 +64,6 @@ fn path_to_lines(path: &PathContent) -> Vec<(f32, f32, f32, f32)> {
     result
 }
 
-/// 行復元用の生トークン (pt 座標のまま)
 struct RawWord {
     x: f64,
     y: f64,
@@ -109,13 +92,12 @@ fn reconstruct_lines(words: &[RawWord]) -> Vec<String> {
             )
     });
 
-    let mut lines: Vec<(f64, Vec<usize>)> = Vec::new(); // (行の y 中心, トークン)
+    let mut lines: Vec<(f64, Vec<usize>)> = Vec::new();
     for &i in &idx {
         let w = &words[i];
-        let tol = w.h.max(3.0) * 0.7; // 文字高さの 7 割以内なら同じ行とみなす
+        let tol = w.h.max(3.0) * 0.7;
         match lines.last_mut() {
             Some((ly, members)) if (w.y - *ly).abs() <= tol => {
-                // 行の y 中心は逐次平均で追従 (僅かな傾き・ベースライン差を吸収)
                 *ly = (*ly * members.len() as f64 + w.y) / (members.len() + 1) as f64;
                 members.push(i);
             }
@@ -141,10 +123,6 @@ fn reconstruct_lines(words: &[RawWord]) -> Vec<String> {
         .collect()
 }
 
-/// 図面内の縮尺表記から分母を検出する (B3)。
-/// `S＝1/200` `縮尺 1/200` `1:200` を受け、日付 (`2026/04/13`) 等の誤検出は
-/// 「'1' の直前が数字でない」「分母が定番値」の 2 条件で防ぐ。
-/// 複数候補は「縮尺 / S を含む行」を優先し、次いで多数決。
 fn detect_scale_denominator(lines: &[String]) -> Option<u32> {
     const KNOWN: [u32; 12] = [10, 20, 30, 50, 60, 100, 120, 150, 200, 250, 300, 500];
     let mut labeled: Vec<u32> = Vec::new();
@@ -198,11 +176,9 @@ fn detect_scale_denominator(lines: &[String]) -> Option<u32> {
     pick_majority(&labeled).or_else(|| pick_majority(&plain))
 }
 
-/// 行テキストから「㎡ / m2 の直前の数値」を全て取り出す (カンマ・全角カンマ除去)
 fn areas_in_line(line: &str) -> Vec<f64> {
     let normalized = line.replace(['，', ','], "");
     let mut out = Vec::new();
-    // "㎡" と "m2" の両表記でスキャン
     for marker in ["㎡", "m2"] {
         let mut rest = normalized.as_str();
         while let Some(pos) = rest.find(marker) {
@@ -224,9 +200,7 @@ fn areas_in_line(line: &str) -> Vec<f64> {
     out
 }
 
-/// 面積表の行にある「W×D」表記 (m) から建物外形を拾う (B5 系)。
-/// 例: `建築面積 55.00×24.00 ＝ 1,320.00㎡` → (55.0, 24.0)。
-/// bbox は作図領域 (複数平面図 + 寸法線) を包むため外周系の数量が狂う — 面積表を優先する。
+/// 面積表の行にある「W×D」表記 (m) から建物外形を拾う（bbox は複数平面図や寸法線を包んで外周が狂うため面積表を優先する）。
 fn detect_dims_from_lines(lines: &[String]) -> Option<(f64, f64)> {
     for label in [
         "建築面積",
@@ -269,8 +243,6 @@ fn detect_dims_from_lines(lines: &[String]) -> Option<(f64, f64)> {
     None
 }
 
-/// 面積表のラベルアンカリング (I1/B4)。`延べ床面積` (優先) / `建築面積` を含む行の
-/// **最後の** ㎡ 値を採用する — `1,320.00㎡ ＋ 71.69㎡ ＝ 1,391.69㎡` の形では合計が行末に来る。
 fn detect_area_from_lines(lines: &[String]) -> Option<f64> {
     for label in ["延べ床面積", "延床面積", "建築面積"] {
         for line in lines {
@@ -312,18 +284,16 @@ pub(crate) fn segments_bbox(
 pub fn extract_drawing(pdf_path: &Path) -> Result<BuildingExtract> {
     let doc = PdfDocument::open(pdf_path.to_str().unwrap())?;
 
-    // パス抽出（全ベクトルデータ）
     let paths = doc.extract_paths(0)?;
     let raw_line_count = paths.len();
     tracing::info!("PDF パス抽出: {} パス", raw_line_count);
 
-    // パスから線分を展開し、stroke_widthでフィルタ
-    let mut all_segments: Vec<(f32, f32, f32, f32, f32)> = Vec::new(); // x0,y0,x1,y1,linewidth
+    let mut all_segments: Vec<(f32, f32, f32, f32, f32)> = Vec::new();
 
     for path in &paths {
         let lw = path.stroke_width;
         if lw < 0.3 {
-            continue; // 細線はスキップ
+            continue;
         }
         for (x0, y0, x1, y1) in path_to_lines(path) {
             let dx = x1 - x0;
@@ -338,9 +308,6 @@ pub fn extract_drawing(pdf_path: &Path) -> Result<BuildingExtract> {
 
     tracing::info!("壁線セグメント: {} 本（lw >= 0.3）", all_segments.len());
 
-    // バウンディングボックス。線分が 1 本も無い (ラスタ図面 / 細線だけ) と min/max が f32::MAX / MIN の
-    // まま残り、幅 -1.2e40 mm・面積 1.44e74 ㎡ の異常値になって初期積算が整数 overflow で panic した
-    // (2026-09-04 架空鉄工所の契約図面 45p、MCP が 30 分無応答)。外形が取れないときは 0 = 「不明」にする
     let has_bbox = segments_bbox(&all_segments).is_some();
     let (min_x, min_y, max_x, max_y) = segments_bbox(&all_segments).unwrap_or((0.0, 0.0, 0.0, 0.0));
 
@@ -360,12 +327,10 @@ pub fn extract_drawing(pdf_path: &Path) -> Result<BuildingExtract> {
     };
     let text_lines = reconstruct_lines(&raw_words);
 
-    // スケール校正 (B3): 図面内の `S＝1/N` / `縮尺 1/N` を第一候補、無ければ既定 1:50
     let (scale_den, scale_source) = match detect_scale_denominator(&text_lines) {
         Some(den) => (den, "text"),
         None => (50, "default"),
     };
-    // 1pt = 25.4/72 mm。紙上 1pt が実寸 (25.4/72)×N mm に相当する
     let scale: f64 = 25.4 / 72.0 * scale_den as f64;
     let paper_scale = format!("1:{scale_den}");
 
@@ -379,7 +344,6 @@ pub fn extract_drawing(pdf_path: &Path) -> Result<BuildingExtract> {
         (x, y)
     };
 
-    // 線分をmm座標に変換
     let mut converted_lines = Vec::new();
     for &(x0, y0, x1, y1, lw) in &all_segments {
         let (mx0, my0) = to_mm(x0 as f64, y0 as f64);
@@ -401,8 +365,7 @@ pub fn extract_drawing(pdf_path: &Path) -> Result<BuildingExtract> {
     let bbox_height_mm = (max_y as f64 - min_y as f64) * scale;
     let bbox_area_m2 = (bbox_width_mm / 1000.0) * (bbox_height_mm / 1000.0);
 
-    // 建物外形 (B5 系): 面積表の「W×D」表記 (m) を優先。bbox は複数平面図 + 寸法線を
-    // 包むため、外周ベースの数量 (外壁・足場) が狂う
+    // bbox は複数平面図や寸法線も包んで外周が狂うため面積表の外形表記を優先する。
     let (width_mm, height_mm) = match detect_dims_from_lines(&text_lines) {
         Some((w, d)) => (w * 1000.0, d * 1000.0),
         None => (bbox_width_mm, bbox_height_mm),
@@ -421,7 +384,6 @@ pub fn extract_drawing(pdf_path: &Path) -> Result<BuildingExtract> {
         })
         .collect();
 
-    // 面積の決定 (I1/B4): ①面積表ラベル → ②汎用 ㎡ スキャン (行単位) → ③bbox
     let (final_area, floor_area_source) = if let Some(a) = detect_area_from_lines(&text_lines) {
         (a, "area_table")
     } else {
@@ -434,7 +396,6 @@ pub fn extract_drawing(pdf_path: &Path) -> Result<BuildingExtract> {
             });
         match generic {
             Some(a) => (a, "text"),
-            // 外形線が無ければ bbox 推定も無い (0 / "none")。初期積算は作らず、積算士が面積表から補正する
             None if has_bbox => (bbox_area_m2, "bbox"),
             None => (0.0, "none"),
         }
@@ -474,7 +435,6 @@ mod tests {
         }
     }
 
-    /// M-003 実測の再現: 「1,391.69」と「㎡」が別トークンでも行復元で拾える (B4)
     #[test]
     fn area_table_wins_over_bbox_even_with_split_tokens() {
         let words = vec![
@@ -499,21 +459,19 @@ mod tests {
         );
     }
 
-    /// 延べ床面積が無ければ建築面積にフォールバック
     #[test]
     fn area_falls_back_to_building_area() {
         let lines = vec!["建築面積 55.00×24.00 ＝ 1,390.00㎡".to_string()];
         assert_eq!(detect_area_from_lines(&lines), Some(1390.00));
     }
 
-    /// M-003 実測の再現: 「S＝」「1/200」分割トークン + 表題欄「縮尺 1/200」から検出 (B3)
     #[test]
     fn scale_detected_from_split_tokens_and_title_block() {
         let words = vec![
             w(10.0, 50.0, "S＝"),
             w(20.0, 50.0, "1/200"),
             w(10.0, 300.0, "設計年月日"),
-            w(60.0, 300.0, "2026/04/13"), // 日付は誤検出しない
+            w(60.0, 300.0, "2026/04/13"),
             w(10.0, 320.0, "縮尺"),
             w(40.0, 320.0, "1/200"),
         ];
@@ -521,24 +479,18 @@ mod tests {
         assert_eq!(detect_scale_denominator(&lines), Some(200));
     }
 
-    /// 日付・分数風の数値だけでは縮尺を誤検出しない
     #[test]
     fn scale_ignores_dates_and_unknown_denominators() {
         let lines = vec![
             "設計年月日 2026/04/13".to_string(),
-            "客席 1/3 程度".to_string(), // 3 は定番分母でない
+            "客席 1/3 程度".to_string(),
         ];
         assert_eq!(detect_scale_denominator(&lines), None);
     }
 
-    /// 行復元: y が近いトークンは同じ行、遠いものは別の行
     #[test]
     fn reconstruct_lines_groups_by_y() {
-        let words = vec![
-            w(50.0, 10.0, "B"),
-            w(10.0, 10.5, "A"), // 同じ行 (x 順で A→B に整列)
-            w(10.0, 40.0, "C"), // 別の行
-        ];
+        let words = vec![w(50.0, 10.0, "B"), w(10.0, 10.5, "A"), w(10.0, 40.0, "C")];
         assert_eq!(
             reconstruct_lines(&words),
             vec!["AB".to_string(), "C".to_string()]
@@ -553,20 +505,17 @@ mod tests {
         );
     }
 
-    /// M-003 実測: 建築面積の行「55.00×24.00 ＝ …」から建物外形を拾う
     #[test]
     fn dims_detected_from_area_table_line() {
         let lines = vec!["建築面積 55.00×24.00 ＝ 1,320.00㎡ ＋ 70.00㎡ ＝ 1,390.00㎡".to_string()];
         assert_eq!(detect_dims_from_lines(&lines), Some((55.0, 24.0)));
     }
 
-    /// ラベルの無い行の「×」表記 (建具寸法 W5.000×H5.000 等) は外形として拾わない
     #[test]
     fn dims_ignore_unlabeled_lines() {
         let lines = vec!["重量シャッター W5.000×H5.000 水圧開放装置付".to_string()];
         assert_eq!(detect_dims_from_lines(&lines), None);
     }
-    /// 線分が無い / 有限でない / 退化した外形は None (f32::MAX / MIN をそのまま寸法にしない)。
     #[test]
     fn segments_bbox_rejects_empty_and_degenerate() {
         assert_eq!(segments_bbox(&[]), None);

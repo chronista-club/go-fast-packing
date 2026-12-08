@@ -1,9 +1,3 @@
-//! MCP (Model Context Protocol) — ローカル stdio MCP サーバ実装
-//!
-//! `gfp-app` 内蔵チャットおよび Claude Code / Claude Desktop / Codex CLI から
-//! ローカル stdio 経由で積算セッション・図面集 PDF 読取・確認事項・CSV 納品を扱う。
-//! エラーは自己修正できる文面と MCP の `isError=true` を揃えて返す。
-
 #[cfg(test)]
 mod confirmation_tests;
 #[cfg(test)]
@@ -38,8 +32,6 @@ use super::model::{
 use super::store::EstimateSessionStore;
 use crate::estimate::{BuildingUse, StructureType};
 
-/// MCP initialize 応答で全クライアントに配られる積算士の要点。
-/// フルの誘導 (ワークフロー・厳守事項) は prompts で配布する。
 const INSTRUCTIONS: &str = "GFP 積算セッション (建築見積) の読み書き。\
 ワークフロー: ListSessions → GetSession → GetExtract (数量根拠) → AddItem/UpdateItem。\
 独立積算後の人見積・答えキーとの比較には ExtractReferenceTable / RenderReferenceRegion を使う。\
@@ -68,18 +60,12 @@ GetSession の pin_behind=true かつ pdf_changed=true は新しい受領図 (�
 図面以外の変化で pin はそのままでよい)。納品 (ローカル) は ExportCsv — 案件フォルダの GFP/ に\
 見積_YYYYMMDD.csv を書き納品台帳に記録する。要確定リストの行数 (pending_confirmations) を先に伝えること。";
 
-/// pin を進めなかったときの LLM 向け案内 (CreateSession / AddDocument の応答 `hint`)。
 const PIN_STALE_HINT: &str = "束ねた PDF が資料台帳 (GFP/sources.kdl) の最新の受領スナップショットに載っていません (受領後に再スキャンされていない)。pin (snapshot_id) は進めていません — ユーザーに資料 Screen の再スキャンを促してください (再スキャン後、次に案件フォルダの PDF を束ねたときに pin が進みます)";
 
-/// pin が台帳の最新より古く、**図面 PDF が変わっている**ときの LLM 向け案内 (GetSession の応答 `hint`、L-4 = R4)。
 const PIN_BEHIND_HINT: &str = "セッションの pin (snapshot_id) より新しい受領スナップショットが資料台帳 (GFP/sources.kdl) にあり、図面 PDF が増減 / 差し替えされています = 改訂図など新しい受領図が届いています。ユーザーに『新しい受領図があります (latest_snapshot の受領日 / 表示名)』と伝え、差分 (新しい図面 / 差し替え / 図番重複) は資料 Screen で確認できること、新しい / 差し替えられた図面を AddDocument(pdf_path) で束ねると pin が最新へ進み『新しい受領図による』積算になることを案内してください。束ねる前に明細を勝手に変えないこと。既に束ねた PDF を再度 AddDocument しないこと (資料が二重になる)";
 
-/// pin は古いが**図面 PDF は同じ**ときの案内 (内訳書など図面以外の増減 / 目次の読み直しで台帳だけ進んだ)。
 const PIN_BEHIND_NO_PDF_HINT: &str = "セッションの pin (snapshot_id) より新しい受領スナップショットが資料台帳にありますが、図面 PDF の集合は pin 時と同じです (内訳書など図面以外の増減か、目次の読み直し)。改訂図は届いていないので pin はそのままで問題ありません — 束ね直しは不要です。必要ならユーザーに資料 Screen で変化を確認してもらってください";
 
-/// `GetSession` に足す pin の現在地 (L-4 = R4)。`pin_behind` / `pinned` は常に、`latest_snapshot` /
-/// `pdf_changed` / `hint` は古いときだけ (最新なら余計なキーで LLM を迷わせない)。hint は
-/// `pdf_changed` で分ける — 事実 (pin が最新でない) と行動 (改訂図を束ねる) を混ぜない。
 fn pin_status_fields(
     status: &super::case_sources::PinStatus,
 ) -> serde_json::Map<String, serde_json::Value> {
@@ -121,11 +107,7 @@ pub struct EstimateMcp {
     /// アップ原本 (一次資料) の保存先 (content-addressed `{sha256}.pdf`、originals.rs)。
     /// RenderRegion tool が SessionDocument.sha256 から PDF パスを解決するために使う。
     docs_dir: std::path::PathBuf,
-    /// 案件フォルダの台帳。gfp-app が `GFP_CASE_DIR` で注入したときだけ Some。
-    /// 案件フォルダ内の PDF は複製せず台帳参照 (`source_path` + sha256)、セッションは最新の
-    /// 受領スナップショットに pin される。未紐付けは None (従来どおり原本コピー)。
     case: Option<super::case_sources::CaseSources>,
-    /// 納品台帳。`ExportCsv` が納品物の sha256 / 置き場 / revision / pin を追記する。
     delivery: Option<crate::delivery::DeliveryLedger>,
 }
 
@@ -157,8 +139,6 @@ impl EstimateMcp {
         }
     }
 }
-
-// --- 入力スキーマ (説明は KDL gfp-estimate.kdl と揃える) ---
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct SessionIdInput {
@@ -423,7 +403,7 @@ pub struct ReferencePdfInput {
 
 impl ReferencePdfInput {
     fn region(&self) -> anyhow::Result<Option<cad_pdf::Region>> {
-        // Poppler は signed int のページ引数を使う。範囲外は別ページに化け得る。
+        // Poppler は signed int のページ引数を使うため範囲外が別ページに化けないよう上限を切る。
         anyhow::ensure!(
             (1..=i32::MAX as u32).contains(&self.page),
             "ページ番号は 1–{} を指定してください",
@@ -509,12 +489,7 @@ pub struct AddDocumentInput {
     pub pdf_path: Option<String>,
 }
 
-/// JSON を text content として返す (失敗は LLM が読める文字列に畳む)。
-/// 1行 JSON — SSE フレームが複数 data 行に割れず、レスポンスも小さい。
-/// f64 引数を number / string の両対応で受ける (B1 対策、MCP-FEEDBACK-2026-08-30)。
-/// クライアントによっては `1.0` のような「小数部ゼロの浮動小数点リテラル」が
-/// 文字列 `"1.0"` として届くため、素の `Option<f64>` だと deserialize が必ず失敗する。
-/// スキーマ上は number のまま (schemars with = "Option<f64>") で、受信側だけ寛容にする。
+// クライアントによっては "1.0" のように数値を文字列で送るため両方を受ける。
 fn de_opt_f64_lenient<'de, D>(d: D) -> Result<Option<f64>, D::Error>
 where
     D: serde::Deserializer<'de>,
@@ -536,7 +511,6 @@ where
     }
 }
 
-/// `~/` 始まりのパスを HOME で展開する (CreateSession の入力向け。それ以外はそのまま)
 fn expand_home(p: &str) -> std::path::PathBuf {
     if let Some(rest) = p.strip_prefix("~/")
         && let Ok(home) = std::env::var("HOME")
@@ -546,11 +520,7 @@ fn expand_home(p: &str) -> std::path::PathBuf {
     std::path::PathBuf::from(p)
 }
 
-/// 納品物の名前を確保する (L-5)。名前は [`crate::delivery::deliverable_filename`] で `exists` に
-/// 訊きながら決め (`見積_YYYYMMDD.csv`、同日 2 回目は枝番)、`create_new` で**上書きしない**。
-/// `exists` が嘘をついた (判定と作成の間に他プロセスが同名を作った race / dangling symlink は
-/// `exists()` が false でも作れない) ときは `AlreadyExists` になるので、その名前を除外して取り直す
-/// (同じ名前を再選択して空回りしない、レビュー指摘)。
+// exists() と作成の間の競合でも既存納品物を上書きしないよう create_new で確保する。
 fn reserve_deliverable(
     out_dir: &std::path::Path,
     stamp: &str,
@@ -577,9 +547,6 @@ fn reserve_deliverable(
     ))
 }
 
-/// 納品物を `out_dir` に書く (L-5)。`out_dir` は作って canonicalize (台帳の相対パスを案件フォルダの
-/// canonical 形と揃える)。途中で失敗したら (ENOSPC / 同期ドライブの I/O エラー) 納品名の残骸を
-/// 残さない — 人が Finder で見ると納品済みに見え、次回の枝番も占有し続けるため (レビュー指摘)。
 fn write_deliverable(
     out_dir: &std::path::Path,
     stamp: &str,
@@ -600,7 +567,7 @@ fn write_deliverable(
     Ok(path)
 }
 
-/// 案件の GFP を fd 相対で開く。リンクの置換を canonicalize の検査と open の間に挟ませない。
+// canonicalize 検査と open の間に親ディレクトリの symlink 置換を挟ませないよう fd 相対で開く。
 fn write_case_deliverable(
     case: &super::case_sources::CaseSources,
     stamp: &str,
@@ -632,9 +599,6 @@ fn write_case_deliverable(
     ))
 }
 
-/// AddItem / UpdateItem の `sources` にそのまま渡せる形 (S3 後続)。region は比率 (x0, y0, x1, y1) を
-/// RenderRegion と同じ規則で clamp し、比率として成立しなければ null (pt 座標を取り違えた要求をエコーして
-/// `SourceRef::validate` で弾かれる、を防ぐ — レビュー指摘)。
 fn source_ref_json(
     doc_id: &str,
     page: u32,
@@ -648,7 +612,6 @@ fn source_ref_json(
     })
 }
 
-/// 表のセルの外接矩形をページ比率にする (少し余白を足して 0–1 に clamp)。セルが無ければ None。
 fn table_region_ratio(t: &cad_pdf::table::TableExtract) -> Option<(f64, f64, f64, f64)> {
     let cells = t.rows.iter().flat_map(|r| r.cells.iter());
     let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
@@ -665,7 +628,6 @@ fn table_region_ratio(t: &cad_pdf::table::TableExtract) -> Option<(f64, f64, f64
         return None;
     }
     let pad = 0.01;
-    // 退化 (セルが丸ごとページ外等) なら None → 呼び出し側が要求領域に倒す
     SourceRegion::normalized(x0 / pw - pad, y0 / ph - pad, x1 / pw + pad, y1 / ph + pad)
         .map(|r| (r.x0, r.y0, r.x1, r.y1))
 }
@@ -694,8 +656,6 @@ impl EstimateMcp {
         let metas = self.store.list().await;
         let mut body = serde_json::Map::new();
         body.insert("sessions".into(), json!(metas));
-        // L-6: 読めない store (版が新しい / 形が違う) は「0 件」と区別がつかない — 黙って空を返すと
-        // LLM が「新規に作ってよい」と誤解する (レビュー指摘)。理由と次の行動を載せる
         if let Some(e) = self.store.last_read_error() {
             body.insert("store_error".into(), json!(e));
             body.insert("hint".into(), json!("セッションが 0 件に見えるのは sessions.kdl を読めないためで、新規に作ってよい状態ではありません (書き込みも拒否されます)。ユーザーに gfp-app / Claude Desktop の gfp-estimate の版を揃えてもらってください"));
@@ -734,7 +694,6 @@ impl EstimateMcp {
             if !path.is_file() {
                 return error_json(&json!({"error": format!("ファイルが見つかりません: {p}")}));
             }
-            // 全入口で同じ実行枠・応答期限を共有する。
             let extracted = match crate::pdf_jobs::cancellable(
                 crate::pdf_jobs::extract_path(path.clone()),
                 cancelled.as_mut(),
@@ -789,11 +748,6 @@ impl EstimateMcp {
             })
             .collect();
 
-        // 初期積算は blocking pool で走らせ、**panic を応答に変える** — tool ハンドラの中で panic すると
-        // rmcp は応答を返せず、クライアント (claude) は idle timeout (30 分) まで待つ (2026-09-04 架空鉄工所で
-        // 実測)。JoinError (panic) は「内部エラー」の文にして返す
-        // B-4: 用途・構造の明示があれば初期積算 (原単位・用途スコープ・坪単価レンジ、鉄骨行の有無) も
-        // それで分岐する
         let use_type = i
             .use_type
             .unwrap_or_else(|| BuildingUse::infer(&project_name));
@@ -803,6 +757,7 @@ impl EstimateMcp {
         let (items, flags) = match primary_idx {
             Some(idx) => {
                 let extracted = &extracts[idx].1;
+                // tool ハンドラ内で panic すると rmcp が応答を返せずクライアントが無期限待ちになるため捕捉する。
                 match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     super::prepare::initial_items_with_attrs(
                         &project_name,
@@ -822,17 +777,12 @@ impl EstimateMcp {
             None => (Vec::new(), Vec::new()),
         };
 
-        // L-3: 台帳の最新スナップショットに pin (台帳が無ければ None)。案件フォルダ内の PDF が
-        // 1 つでも最新スナップショットに載っていなければ (受領後に再スキャンされていない) pin せず、
-        // pin_stale で再スキャンを促す (「その図面を含まない受領図による」という嘘を作らない)。
         let case_shas: Vec<&str> = extracts
             .iter()
             .filter(|(_, _, _, sp)| sp.is_some())
             .map(|(_, _, o, _)| o.sha256.as_str())
             .collect();
-        // 台帳は 1 回だけ読み、判定と pin を同じスナップショットに対して行う (二重読みの TOCTOU を避ける)
-        // 案件内の PDF を 1 枚も束ねていない (空案件 / 案件外だけ) なら pin しない — `all()` は空集合で
-        // 真になるので明示する。AddDocument の「案件外は pin を保つ」と同じ規則 (レビュー指摘)
+        // 二重読みの TOCTOU を避けるため台帳は 1 回だけ読み、判定と pin を同一スナップショットで行う。
         let (pinned, pin_stale) = match self.case.as_ref().and_then(|c| c.latest_snapshot()) {
             Some(_) if case_shas.is_empty() => (None, false),
             Some(latest) => {
@@ -877,8 +827,6 @@ impl EstimateMcp {
             Some(s) => {
                 let mut body = serde_json::Map::new();
                 body.insert("session".into(), json!(session_view(&s)));
-                // L-4 = R4: pin が台帳の最新より古ければ知らせる (台帳は 1 回だけ読む)。
-                // pin 無し (空案件 / 案件外 / 台帳無し) なら何も足さない
                 if let Some(st) = s
                     .snapshot_id
                     .as_deref()
@@ -888,7 +836,6 @@ impl EstimateMcp {
                 }
                 to_json_text(&serde_json::Value::Object(body))
             }
-            // L-6: store 自体が読めないなら「無い」ではなく「読めない」を返す
             None => match self.store.last_read_error() {
                 Some(e) => ToolReply::failure(format!("Error: sessions.kdl を読めない: {e}")),
                 None => not_found(&i.session_id),
@@ -904,9 +851,6 @@ impl EstimateMcp {
         let Some(session) = self.store.get(&i.session_id).await else {
             return not_found(&i.session_id);
         };
-        // 出力先: 案件フォルダが注入されていれば GFP/ **固定** (docs/PROJECT-LAYOUT.md §3.1)。out_dir は
-        // 受けない — LLM が任意の場所へ書ける経路を作らない (読み取り側の `resolve_in_case` と同じ規律。
-        // レビュー指摘)。未注入 (Desktop) は out_dir 必須
         let out_dir_arg = i
             .out_dir
             .as_deref()
@@ -947,8 +891,6 @@ impl EstimateMcp {
             }
             Err(e) => return error_json(&json!({ "error": format!("書き込みタスク失敗: {e}") })),
         };
-        // 台帳の path は案件フォルダからの相対 (`GFP/見積_….csv`、台帳 `files[].path` と同じ NFC・`/` 区切り)。
-        // 案件外 (Desktop の out_dir) は絶対。path は canonical (write_deliverable) なので case_dir と揃う
         let relative_path = self
             .case
             .as_ref()
@@ -975,7 +917,6 @@ impl EstimateMcp {
                 )
                 .await
         {
-            // 台帳失敗で納品自体は落とさない (成果物は既に確定。REST と同じ判断)
             tracing::error!(error = %e, session_id = %session.id, "納品台帳の記録に失敗 (CSV は書けている)");
             ledger_error = Some(format!("納品台帳に記録できませんでした: {e}"));
         }
@@ -1041,12 +982,9 @@ impl EstimateMcp {
             quantity: i.quantity,
             unit: i.unit,
             unit_price: i.unit_price,
-            // 0 は「基本料なし」に畳む (apply_patch / items_from_estimate と同じ規則。
-            // Some(0) を残すと CSV の基本料列に 0 が出て None との表現が割れる)
             base_price: i.base_price.filter(|b| *b != 0),
             note: i.note,
             confidence: i.confidence,
-            // MCP 経由の書き込み主体は Claude (channel.rs と同じ)
             quantity_confidence: i.quantity_confidence,
             price_basis: i.price_basis,
             source: ItemSource::Claude,
@@ -1091,10 +1029,8 @@ impl EstimateMcp {
         description = "図面の指定ページ (領域) を画像で返す。埋込フォントで文字化けする図面でも、レンダリング画像なら図面番号・図面名・分野が読める。図面目次づくり・寸法の目視確認に使う。x0/y0/x1/y1 省略で全ページ、指定でページ比率0–1・左上原点の切り出し。dpi 既定150。"
     )]
     async fn render_region(&self, Parameters(i): Parameters<RenderRegionInput>) -> CallToolResult {
-        // 画像の取得失敗も、本文と isError を揃えたツール結果で返す。
         let err = |reply: ToolReply| reply.into_result();
 
-        // セッション → 資料 → 原本 sha256 を解決する
         let Some(session) = self.store.get(&i.session_id).await else {
             return err(not_found(&i.session_id));
         };
@@ -1108,7 +1044,6 @@ impl EstimateMcp {
         let docs_dir = self.docs_dir.clone();
         let doc = doc.clone();
 
-        // x0/y0/x1/y1 が 4 つ揃えば切り出し、1 つでも欠ければ全ページ
         let region = match (i.x0, i.y0, i.x1, i.y1) {
             (Some(x0), Some(y0), Some(x1), Some(y1)) => Some(cad_pdf::Region { x0, y0, x1, y1 }),
             _ => None,
@@ -1124,7 +1059,6 @@ impl EstimateMcp {
         {
             Ok(png) => {
                 let b64 = base64::engine::general_purpose::STANDARD.encode(&png);
-                // source_ref: この画像を根拠に明細を書くとき AddItem / UpdateItem の sources にそのまま渡せる形
                 let meta = to_json_text(&json!({
                     "page": i.page,
                     "dpi": dpi,
@@ -1146,7 +1080,6 @@ impl EstimateMcp {
         description = "積算の一次資料にある内訳書・建具表・部材リストなどの表を行×セルに構造化して返す (text run + 座標のクラスタリング)。比較用の人見積・答えキーはローカルの ExtractReferenceTable / RenderReferenceRegion で読む。各セルは text と bbox (pt)、page_size_pt もページ寸法 (pt) で返る。⚠ suspect_decimal=true のセルは小数点が text 層から落ちている (例:「1 0」は 10 か 1.0 か不定) — 必ず RenderRegion で該当領域を目視して数値を確定すること。セル bbox / page_size_pt から比率 (x0/pw..y1/ph) を計算して RenderRegion の x0/y0/x1/y1 に渡せる。文字化けした図面 (word が化ける/空) は表ごと RenderRegion にフォールバック。x0/y0/x1/y1 省略で全ページ、指定でページ比率0–1・左上原点の領域抽出。"
     )]
     async fn extract_table(&self, Parameters(i): Parameters<ExtractTableInput>) -> ToolReply {
-        // セッション → 資料 → 原本 sha256 を解決する (RenderRegion と同じ)
         let Some(session) = self.store.get(&i.session_id).await else {
             return not_found(&i.session_id);
         };
@@ -1160,7 +1093,6 @@ impl EstimateMcp {
         let docs_dir = self.docs_dir.clone();
         let doc = doc.clone();
 
-        // x0/y0/x1/y1 が 4 つ揃えば切り出し、1 つでも欠ければ全ページ
         let region = match (i.x0, i.y0, i.x1, i.y1) {
             (Some(x0), Some(y0), Some(x1), Some(y1)) => Some(cad_pdf::Region { x0, y0, x1, y1 }),
             _ => None,
@@ -1174,8 +1106,6 @@ impl EstimateMcp {
         .await
         {
             Ok(t) => {
-                // source_ref: 表の bbox (セルの外接矩形、無ければ要求した領域) を比率にして返す — この表を根拠に
-                // 明細を書くとき AddItem / UpdateItem の sources にそのまま渡せる
                 let table_region =
                     table_region_ratio(&t).or_else(|| region.map(|r| (r.x0, r.y0, r.x1, r.y1)));
                 to_json_text(&json!({
@@ -1289,7 +1219,6 @@ impl EstimateMcp {
         description = "図面集 PDF の目次 (図面番号・図面名・分野・ページ) を決定論で返す。各ページ右下タイトル欄の text 層を『図面番号』ラベルの近傍を値とするラベルアンカリングで拾う。start_page/end_page 省略で全ページ (1 始まり)。⚠ 図番・図面名の**どちらかでも**決定論で取れなかったページは sheets[].needs_vision=true で返るので、そのページは RenderRegion (vision) で補読すること (拾えなくても raw_text にタイトル欄全文が入る)。縦 2 段組タイトル欄 (ラベルの真下に値) にも対応。散文を図番に誤検出はしない (ラベルが無ければ null)。discipline は best-effort 推定 (意匠/構造/電気/機械設備/外構)、不定なら null。図面集を navigate して『この工事の平面図はどのページか』を掴む起点に使う。"
     )]
     async fn index_sheets(&self, Parameters(i): Parameters<IndexSheetsInput>) -> ToolReply {
-        // セッション → 資料 → 原本 sha256 を解決する (RenderRegion と同じ)
         let Some(session) = self.store.get(&i.session_id).await else {
             return not_found(&i.session_id);
         };
@@ -1327,7 +1256,6 @@ impl EstimateMcp {
                 None => not_found(&i.session_id),
             };
         };
-        // 納品履歴 (L-5) — 消してよいかの判断材料。台帳が無い = 納品ゼロ、読めない = Err
         let (deliveries, ledger_error) = match self.delivery.as_ref() {
             Some(l) => match l.list_for_session(&i.session_id).await {
                 Ok(recs) => (
@@ -1338,8 +1266,6 @@ impl EstimateMcp {
                         .collect::<Vec<_>>(),
                     None,
                 ),
-                // 読めないのを「納品ゼロ」と混同しない — 安全装置の分岐がここで決まるので、
-                // 分からないときは納品済み側に倒す (レビュー指摘)
                 Err(e) => (Vec::new(), Some(e.to_string())),
             },
             None => (Vec::new(), None),
@@ -1364,7 +1290,6 @@ impl EstimateMcp {
             })
         };
         if !i.confirm {
-            // 台帳が読めないときは「納品ゼロ」ではなく納品済みと同じ強さで伝える
             let hint = if !deliveries.is_empty() || ledger_error.is_some() {
                 "**納品済み (または納品台帳を読めない)** セッションです。納品した CSV の明細が復元できなくなることを伝えたうえで、了承を得てから confirm=true で再実行してください".to_string()
             } else if s.items.is_empty() {
@@ -1379,7 +1304,6 @@ impl EstimateMcp {
                 "deleted": false,
                 "would_delete": summary(&s, total),
                 "hint": hint,
-                // 確認の間に別プロセスが編集しうる。これを expected_revision に渡すと変化時に止まる
                 "expected_revision": s.revision,
             }));
         }
@@ -1389,9 +1313,6 @@ impl EstimateMcp {
             .await
         {
             Ok(gone) => {
-                // **実際に消えたもの**を報告する (プレビュー時点の写しではない。レビュー指摘)。
-                // ローカル (stdio) は購読者がいないので broadcast は no-op — GUI の反映は
-                // gfp-app 側の MUTATING_TOOLS (DeleteSession を登録済み) が担う
                 let gone_total: i64 = gone
                     .items
                     .iter()
@@ -1411,7 +1332,6 @@ impl EstimateMcp {
         match self.store.remove_document(&i.session_id, &i.doc_id).await {
             Ok(r) => to_json_text(&json!({
                 "revision": r.revision,
-                // 失われた出典 (復元できない)。0 でなければユーザーに伝えること
                 "pruned_sources": r.pruned_sources,
                 "affected_items": r.affected_items,
                 "affected_reconciliation": r.affected_reconciliation,
@@ -1430,7 +1350,6 @@ impl EstimateMcp {
             Ok(revision) => {
                 let _ = revision;
                 match self.store.get(&i.session_id).await {
-                    // building は用途・構造の解決結果だけなので、view を組み立てる必要はない
                     Some(s) => to_json_text(&json!({
                         "revision": revision,
                         "building": BuildingView::of(&s),
@@ -1746,8 +1665,6 @@ impl EstimateMcp {
         Parameters(i): Parameters<AddDocumentInput>,
         ctx: RequestContext<RoleServer>,
     ) -> ToolReply {
-        // 入力は base64 / ローカルパスの二経路。パス経路は add_document_from_path (台帳参照 + pin) に分かれ、
-        // 両経路は bundle_document で合流する。
         let (filename, b64) = match (&i.pdf_base64, &i.pdf_path) {
             (Some(b), _) => {
                 if i.filename.trim().is_empty() {
@@ -1767,7 +1684,6 @@ impl EstimateMcp {
                 } else {
                     i.filename.clone()
                 };
-                // L-3: パス経路は base64 に往復させず、案件フォルダ内なら複製せず台帳参照 + pin
                 return match super::add_document_from_path(
                     &self.store,
                     self.case.as_ref(),
@@ -1796,7 +1712,6 @@ impl EstimateMcp {
             }
         };
 
-        // ロジックは super::add_document_from_base64 に一本化 (channel.rs と共用)
         match super::add_document_from_base64(
             &self.store,
             &self.docs_dir,
@@ -1907,8 +1822,6 @@ mod pdf_cancellation_tests;
 mod lenient_f64_tests {
     use super::*;
 
-    /// B1 回帰 (MCP-FEEDBACK-2026-08-30): 座標引数は number / string /
-    /// 整数リテラルのどれで届いても受ける (`"1.0"` 文字列化クライアント対策)
     #[test]
     fn render_region_coords_accept_number_and_string() {
         let v = serde_json::json!({
@@ -2040,7 +1953,6 @@ mod quantity_confirmation_tests {
         assert_eq!(saved.items[0].unit_price, session.items[0].unit_price);
         assert_eq!(saved.items[0].amount(), session.items[0].amount());
 
-        // 旧数量の確認を、新しい数量へ持ち越さない。
         let reply = mcp
             .update_item(Parameters(UpdateItemInput {
                 session_id: session.id.clone(),
@@ -2062,7 +1974,6 @@ mod pin_status_tests {
     use super::super::case_sources::{PinStatus, SnapshotMin};
     use super::*;
 
-    /// `shas` = 台帳に載る図面 PDF の sha256 (`files[].sha256`)。
     fn snap(id: &str, received_at: &str, shas: &[&str]) -> SnapshotMin {
         let files: Vec<_> = shas
             .iter()
@@ -2072,8 +1983,6 @@ mod pin_status_tests {
             .unwrap()
     }
 
-    /// R4: pin が古ければ pin_behind=true + latest_snapshot + pdf_changed + hint、最新なら
-    /// pin_behind=false だけ。hint は pdf_changed で分かれる。
     #[test]
     fn get_session_pin_fields() {
         let behind = PinStatus {
@@ -2089,7 +1998,6 @@ mod pin_status_tests {
         assert_eq!(v["pdf_changed"], true);
         assert_eq!(v["hint"], PIN_BEHIND_HINT);
 
-        // 図面以外だけの変化 (同じ PDF 集合): 古いが束ねる図面は無い
         let behind_no_pdf = PinStatus {
             latest: snap("new", "2026-07-15", &["a"]),
             pinned: Some(snap("old", "2026-06-30", &["a"])),
@@ -2113,7 +2021,6 @@ mod pin_status_tests {
         assert!(v.get("hint").is_none());
         assert!(v.get("pdf_changed").is_none());
 
-        // 台帳に無い pin (台帳を作り直した): pinned は null、古い扱い、pdf_changed は慎重側で true
         let unknown = PinStatus {
             latest: snap("new", "2026-07-15", &["a"]),
             pinned: None,
@@ -2126,8 +2033,6 @@ mod pin_status_tests {
         assert_eq!(v["hint"], PIN_BEHIND_HINT);
     }
 
-    /// R4 (Medium): `get_session` の配線 — 契約 fixture の台帳を持つ案件で、古いスナップショットに pin した
-    /// セッションを読むと JSON に pin_behind=true と latest_snapshot が載る。pin 無し / 台帳無しなら何も足さない。
     #[tokio::test]
     async fn get_session_reports_pin_behind_through_the_wiring() {
         let tmp = tempfile::tempdir().unwrap();
@@ -2169,7 +2074,6 @@ mod pin_status_tests {
         assert_eq!(v["pdf_changed"], true, "fixture は S-201 が増えている");
         assert!(v["hint"].is_string());
 
-        // pin の無いセッションには何も足さない
         let v: serde_json::Value = serde_json::from_str(
             &mcp.get_session(Parameters(SessionIdInput {
                 session_id: plain.id.clone(),
@@ -2180,7 +2084,6 @@ mod pin_status_tests {
         assert!(v["session"]["snapshot_id"].is_null());
         assert!(v.get("pin_behind").is_none());
 
-        // 台帳を注入していない (Claude Desktop / REST) なら pin があっても足さない
         let no_case = EstimateMcp::new(store, docs_dir, None, None);
         let v: serde_json::Value = serde_json::from_str(
             &no_case
@@ -2273,8 +2176,6 @@ mod export_csv_tests {
         body
     }
 
-    /// L-5: 案件フォルダの GFP/ に 見積_YYYYMMDD.csv を書き、納品台帳に path / revision / pin を記録する。
-    /// 同日 2 回目は枝番 (上書きしない)。応答に sha256 / 要確定件数が載る。
     #[tokio::test]
     async fn export_csv_writes_into_case_gfp_dir_and_records_delivery() {
         let tmp = tempfile::tempdir().unwrap();
@@ -2340,7 +2241,6 @@ mod export_csv_tests {
         );
         assert_eq!(v["sha256"].as_str().unwrap().len(), 64);
 
-        // 台帳: 相対パス + revision + pin
         let raw = std::fs::read_to_string(
             case_dir
                 .join("GFP")
@@ -2355,13 +2255,11 @@ mod export_csv_tests {
         assert_eq!(rec["sha256"], v["sha256"]);
         assert_eq!(rec["session_id"], s.id);
 
-        // 同日 2 回目は枝番。1 回目は無傷
         let v2 = call(&mcp, &s.id, None).await;
         assert_eq!(v2["relative_path"], format!("GFP/見積_{stamp}_2.csv"));
         assert_eq!(std::fs::read_to_string(&path).unwrap(), csv);
         assert_eq!(raw_lines(&case_dir), 2);
 
-        // 無いセッション
         let v3 = call(&mcp, "nope", None).await;
         assert!(
             v3["_raw"]
@@ -2383,8 +2281,6 @@ mod export_csv_tests {
         .count()
     }
 
-    /// L-5: 案件フォルダが注入されていない (Claude Desktop) ときは out_dir 必須。指定すればそこへ書き、
-    /// 台帳には絶対パス。リモート (HTTP) では拒否。
     #[tokio::test]
     async fn export_csv_without_case_requires_out_dir() {
         let tmp = tempfile::tempdir().unwrap();
@@ -2464,7 +2360,6 @@ mod export_csv_tests {
         assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0);
     }
 
-    /// L-5 (レビュー指摘): 案件フォルダ注入時は out_dir を受けない — LLM が任意の場所へ書ける経路を作らない。
     #[tokio::test]
     async fn export_csv_rejects_out_dir_when_case_injected() {
         let tmp = tempfile::tempdir().unwrap();
@@ -2504,7 +2399,6 @@ mod export_csv_tests {
         );
         assert!(!elsewhere.exists(), "案件外には何も作らない");
         assert!(!ledger_path.exists(), "台帳にも書かない");
-        // 案件内のサブフォルダを指しても同じ (GFP/ 固定)
         let inside = case.case_dir().join("GFP/納品");
         let v = call(&mcp, &s.id, Some(inside.to_str().unwrap())).await;
         assert!(
@@ -2516,7 +2410,6 @@ mod export_csv_tests {
         assert!(!inside.exists());
     }
 
-    /// L-5 (レビュー指摘): 台帳への追記に失敗しても納品 (CSV) は落とさず、応答に ledger_error を載せる。
     #[tokio::test]
     async fn export_csv_reports_ledger_error_but_keeps_csv() {
         let tmp = tempfile::tempdir().unwrap();
@@ -2534,7 +2427,6 @@ mod export_csv_tests {
             )
             .await
             .unwrap();
-        // 台帳のパスをディレクトリで塞ぐ → append open が失敗する
         let ledger_path = tmp.path().join("deliveries.jsonl");
         std::fs::create_dir_all(&ledger_path).unwrap();
         let ledger = crate::delivery::DeliveryLedger::open(ledger_path)
@@ -2555,7 +2447,6 @@ mod export_csv_tests {
         );
     }
 
-    /// L-5 (レビュー指摘): 書き込みに失敗したら台帳に記録せず、納品名の残骸も残さない。
     #[cfg(unix)]
     #[tokio::test]
     async fn export_csv_write_failure_records_nothing() {
@@ -2605,12 +2496,10 @@ mod export_csv_tests {
         assert!(!ledger_path.exists(), "台帳に記録しない");
     }
 
-    /// L-5 (レビュー指摘): 存在判定が嘘をついても (race / dangling symlink) 同じ名前で空回りせず次の枝番へ。
     #[test]
     fn reserve_deliverable_retries_with_next_suffix_when_exists_lies() {
         let tmp = tempfile::tempdir().unwrap();
         std::fs::write(tmp.path().join("見積_20260904.csv"), b"taken").unwrap();
-        // exists が常に false と嘘をつく = 判定と作成の間に他プロセスが作った race と同じ
         let (_f, path) = reserve_deliverable(tmp.path(), "20260904", |_| false).unwrap();
         assert_eq!(
             path.file_name().unwrap().to_string_lossy(),
@@ -2623,7 +2512,6 @@ mod export_csv_tests {
         );
     }
 
-    /// L-5 (レビュー指摘): dangling symlink が納品名を占めていても前進する (`exists()` は false、`create_new` は失敗)。
     #[cfg(unix)]
     #[test]
     fn write_deliverable_skips_dangling_symlink_name() {
@@ -2646,9 +2534,6 @@ mod export_csv_tests {
 mod store_version_tests {
     use super::*;
 
-    /// **B-10 の安全装置は MCP 層にある** — store のテストは削除そのものしか見ないので、
-    /// confirm の二段構え・納品済みの hint・台帳が読めないときの倒し方をここで固定する
-    /// (レビュー指摘: `if !i.confirm` を消しても store のテストは全部通ってしまう)。
     #[tokio::test]
     async fn delete_session_confirm_gate_and_hints() {
         let tmp = tempfile::tempdir().unwrap();
@@ -2693,7 +2578,6 @@ mod store_version_tests {
             }
         };
 
-        // 空セッション: confirm 省略では消えず、expected_revision が返る
         let empty = store
             .create("切り分け用", vec![], vec![], vec![])
             .await
@@ -2707,7 +2591,6 @@ mod store_version_tests {
         );
         assert!(store.get(&empty.id).await.is_some(), "消えていない");
 
-        // 明細があるセッション: hint に行数と合計が出る
         let with_items = store
             .create("明細あり", vec![], vec![an_item()], vec![])
             .await
@@ -2716,7 +2599,6 @@ mod store_version_tests {
         let hint = dry2["hint"].as_str().unwrap();
         assert!(hint.contains("明細 1 行") && hint.contains('¥'), "{hint}");
 
-        // 納品済み: hint が変わる
         ledger
             .record_delivery_with(
                 "estimate_csv",
@@ -2738,7 +2620,6 @@ mod store_version_tests {
             1
         );
 
-        // 台帳が壊れていたら「納品ゼロ」ではなく納品済み側に倒す
         std::fs::write(&ledger_path, "{broken\n").unwrap();
         let dry4 = call(json!({ "session_id": empty.id })).await;
         assert!(
@@ -2750,14 +2631,12 @@ mod store_version_tests {
             "{dry4}"
         );
 
-        // confirm=true で削除。応答は**実際に消えたもの**
         let done = call(json!({ "session_id": empty.id, "confirm": true })).await;
         assert_eq!(done["deleted"], json!(true));
         assert_eq!(done["session"]["id"], json!(empty.id));
         assert!(store.get(&empty.id).await.is_none());
         assert!(store.get(&with_items.id).await.is_some(), "他は残る");
 
-        // expected_revision が古ければ削除しない
         store.add_item(&with_items.id, an_item()).await.unwrap();
         let stale = call(json!({
             "session_id": with_items.id, "confirm": true, "expected_revision": with_items.revision
@@ -2773,8 +2652,6 @@ mod store_version_tests {
         assert!(store.get(&with_items.id).await.is_some(), "消えていない");
     }
 
-    /// L-6 (レビュー指摘): 読めない store (版が新しい) は「0 件」ではなく store_error で伝え、GetSession は
-    /// 「読めない」、書き込みは版の理由で断る。ファイルは無傷。
     #[tokio::test]
     async fn unreadable_store_is_reported_not_silently_empty() {
         let tmp = tempfile::tempdir().unwrap();
@@ -2824,8 +2701,6 @@ mod store_version_tests {
         assert!(v["error"].as_str().unwrap().contains("版が新しい"), "{v}");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), future, "無傷");
     }
-    /// S3 後続: RenderRegion / ExtractTable の応答 `source_ref` は AddItem の sources にそのまま渡せる形。
-    /// 表の外接矩形は余白 0.01 付きの比率、セルが無ければ None (要求領域に倒す)。
     #[test]
     fn source_ref_json_and_table_region_ratio() {
         let v = source_ref_json("d1", 3, Some((0.6, 0.65, 1.0, 1.0)));
@@ -2869,7 +2744,6 @@ mod store_version_tests {
             suspect_count: 0,
         };
         assert!(table_region_ratio(&empty).is_none());
-        // ページ寸法 0 → None / セルが丸ごとページ外 → 退化 → None (要求領域に倒せる)
         let zero = cad_pdf::table::TableExtract {
             page_size_pt: (0.0, 0.0),
             rows: t.rows.clone(),
@@ -2885,7 +2759,6 @@ mod store_version_tests {
             suspect_count: 0,
         };
         assert!(table_region_ratio(&outside).is_none());
-        // 余白でページ端を越える分は clamp で 0 / 1 に飽和する
         let edge = cad_pdf::table::TableExtract {
             page_size_pt: (1000.0, 500.0),
             rows: vec![cad_pdf::table::TableRow {
@@ -2895,7 +2768,6 @@ mod store_version_tests {
             suspect_count: 0,
         };
         assert_eq!(table_region_ratio(&edge), Some((0.0, 0.0, 1.0, 1.0)));
-        // pt 座標のまま渡された領域は source_ref に載せない (validate で弾かれる嘘を返さない)、はみ出しは clamp
         assert!(source_ref_json("d1", 1, Some((100.0, 50.0, 300.0, 200.0)))["region"].is_null());
         assert_eq!(
             source_ref_json("d1", 1, Some((-0.1, 0.0, 1.2, 0.5)))["region"]["x0"],
@@ -2903,8 +2775,6 @@ mod store_version_tests {
         );
     }
 
-    /// S3.1: LLM が実際に送る形 (JSON) が AddItemInput / UpdateItemInput に入る — sources の入れ子、
-    /// 文字列の小数 ("1.0")、region 無し、sources 省略。
     #[test]
     fn add_item_input_deserializes_sources_from_json() {
         let v = json!({
@@ -2936,7 +2806,6 @@ mod store_version_tests {
 
 #[cfg(test)]
 mod tool_error_tests {
-    // 設計記録: MCP本文だけでなくisErrorも失敗を表す。
     use super::*;
 
     async fn server(root: &std::path::Path) -> EstimateMcp {

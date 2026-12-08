@@ -1,4 +1,3 @@
-//! B2: 設計記録
 use super::*;
 
 #[tokio::test]

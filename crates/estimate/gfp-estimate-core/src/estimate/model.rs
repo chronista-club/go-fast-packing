@@ -1,17 +1,6 @@
-//! 図面抽出から積算へ渡す建築モデルの契約。
 use super::{BuildingProfile, BuildingUse, StructureType, default_scope};
 use serde::{Deserialize, Serialize};
 
-// ──────────────────────────────────────────────────────────────────────────
-// LLM建築家 出力契約 (docs/ESTIMATE-EXTRACTION-LOOP.md §3)
-//
-// 図面から「数理モデル＋数量」を起こす ②抽出 ステージの、LLM → 決定論エンジン の契約。
-// - 単価は契約に入れない (決定論が所有＝単価=共有層)
-// - 実測 (measured) は読めたものだけ。value=None なら エンジンが幾何から導出 (override-or-derive)
-// - 各値の confidence が 対話ループのゲート信号 (high=自動 / low=要批准)
-// ──────────────────────────────────────────────────────────────────────────
-
-/// confidence レベル — 対話ループのゲート信号
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Confidence {
@@ -20,7 +9,6 @@ pub enum Confidence {
     Low,
 }
 
-/// 実測値 (読めなければ value=None → エンジンが幾何から導出する)
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Measurement {
     pub value: Option<f64>,
@@ -29,7 +17,6 @@ pub struct Measurement {
     pub confidence: Confidence,
 }
 
-/// 建具 (員数を持つ)
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Fitting {
     pub mark: String,
@@ -46,7 +33,6 @@ fn unit_factor() -> f64 {
     1.0
 }
 
-/// 物件メタ
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProjectMeta {
     pub name: String,
@@ -58,7 +44,6 @@ pub struct ProjectMeta {
     pub structure: String,
 }
 
-/// 第1層: 幾何パラメトリック
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Geometry {
     pub floor_area_m2: f64,
@@ -71,7 +56,6 @@ pub struct Geometry {
     pub ceiling_height_m: f64,
 }
 
-/// 第2層: 主要実測オーバーライド (読めた工種だけ)
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Measured {
     #[serde(default)]
@@ -86,7 +70,6 @@ pub struct Measured {
     pub fittings: Vec<Fitting>,
 }
 
-/// 用途特有スコープ (用途テンプレートに直結)
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ScopeFlags {
     #[serde(default)]
@@ -97,7 +80,6 @@ pub struct ScopeFlags {
     pub heavy_shutters: u32,
 }
 
-/// 価格の前提 (時点)
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PriceBasis {
     pub as_of: String,
@@ -106,7 +88,6 @@ pub struct PriceBasis {
     pub confidence: Confidence,
 }
 
-/// 地域係数
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RegionFactor {
     #[serde(default)]
@@ -118,7 +99,6 @@ pub struct RegionFactor {
     pub confidence: Confidence,
 }
 
-/// 法令プロファイル
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Regulation {
     pub name: String,
@@ -129,19 +109,16 @@ pub struct Regulation {
     pub confidence: Confidence,
 }
 
-/// 外部環境 (AIが confidence付きで提案、人が批准)
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ExternalContext {
     pub price_basis: PriceBasis,
     pub region_factor: RegionFactor,
     #[serde(default)]
     pub regulations: Vec<Regulation>,
-    /// 担当者の批准。None/空 のうちは「計算開始」不可 (対話ループの納得ゲート)
     #[serde(default)]
     pub ratified_by: Option<String>,
 }
 
-/// LLM建築家の出力契約 (②抽出 の成果物)
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ArchitectModel {
     pub project: ProjectMeta,
@@ -217,8 +194,6 @@ impl ArchitectModel {
         }
     }
 
-    /// 担当者が外部環境を批准済みか (= 計算開始可能か)。
-    /// 計算開始ゲート。対話UX (spec §5、step5) で消費する。
     #[allow(dead_code)]
     pub fn is_ratified(&self) -> bool {
         self.context

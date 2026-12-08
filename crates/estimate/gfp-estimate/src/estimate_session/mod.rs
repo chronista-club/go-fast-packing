@@ -1,7 +1,3 @@
-//! 積算セッション — AI Estimate MVP Phase 1
-//!
-//! 設計: docs/superpowers/specs/2026-06-12-ai-estimate-mvp-design.md
-
 pub mod case_sources;
 pub mod mcp;
 pub use gfp_estimate_core::session as model;
@@ -10,9 +6,6 @@ pub(crate) mod prepare;
 mod reference_pdf;
 pub mod store;
 
-/// AddDocument の共通ロジック: base64 PDF → 抽出 → 原本保存 → セッションに追加。
-/// mcp.rs (tool) と channel.rs (unison) の両入り口から呼ぶ (入り口可換・ロジック一本化)。
-/// inline 経路 (小さい資料向け)。戻り値は (doc_id, revision)。
 pub(crate) async fn add_document_from_base64(
     store: &store::EstimateSessionStore,
     docs_dir: &std::path::Path,
@@ -43,7 +36,6 @@ pub(crate) async fn add_document_from_base64(
         );
     }
 
-    // 一時ファイルに書いて既存パイプライン (抽出→原本保存) を再利用
     let tmp = tempfile::NamedTempFile::new()
         .map_err(|e| anyhow::anyhow!("一時ファイル作成に失敗: {e}"))?;
     std::fs::write(tmp.path(), &bytes)
@@ -57,31 +49,19 @@ pub(crate) async fn add_document_from_base64(
         .map_err(|e| anyhow::anyhow!("原本保存に失敗 ({filename}): {e}"))?;
     drop(tmp);
 
-    // base64 経路は台帳を知らない: source_path 無し (コピー済み)、pin は保つ (None)
     bundle_document(
         store, session_id, filename, &extracted, original, None, None,
     )
     .await
 }
 
-/// [`add_document_from_path`] の結果。
 pub(crate) struct Bundled {
     pub doc_id: String,
     pub revision: u64,
-    /// 実際に pin した受領スナップショット (応答用。台帳を二重読みしない)。進めなければ None
     pub pinned: Option<case_sources::SnapshotMin>,
-    /// 案件フォルダ内の PDF だが台帳の最新スナップショットに載っていない (受領後に再スキャンされて
-    /// いない)。pin は進めていない — LLM に資料 Screen の再スキャンを促させる
     pub pin_stale: bool,
 }
 
-/// AddDocument のローカルパス経路 (stdio 専用、L-3): 抽出 → **案件フォルダ内なら複製せず台帳参照**
-/// (`originals::intake_local`) → セッションに追加 → 台帳の最新スナップショットへ pin。
-///
-/// pin を進めるのは**案件フォルダ内の PDF を束ねたとき**だけ (`source_path` が Some)、かつその PDF が
-/// **最新スナップショットに載っているとき**だけ (レビュー指摘: 載っていない PDF で進めると「その図面を
-/// 含まない受領図による」という嘘になる)。案件外 (`~/Downloads` の内訳書) を束ねても受領セットは
-/// 変わっていないので pin は保つ。台帳が無ければ当然 None。
 pub(crate) async fn add_document_from_path(
     store: &store::EstimateSessionStore,
     case: Option<&case_sources::CaseSources>,
@@ -131,7 +111,6 @@ pub(crate) async fn add_document_from_path(
     })
 }
 
-/// 抽出済みの資料をセッションに束ねる (両経路の合流点)。戻り値は (doc_id, revision)。
 async fn bundle_document(
     store: &store::EstimateSessionStore,
     session_id: &str,
@@ -153,7 +132,6 @@ async fn bundle_document(
         source_path,
     };
     let doc_id = doc.id.clone();
-    // 既存の積算は潰さない (initial_estimate=None)。主図面は床面積で再計算される
     let revision = store
         .add_document_with_pin(session_id, doc, None, pin)
         .await?;
@@ -165,8 +143,6 @@ mod add_document_tests {
     use base64::Engine as _;
     use tempfile::tempdir;
 
-    /// 追跡 fixture PDF を base64 で AddDocument → セッションに束ねられ doc_id が返る。
-    /// fixture 欠落時は skip (CI 互換)。extract_drawing は pdf_oxide なので外部バイナリ不要。
     #[tokio::test]
     async fn add_document_from_base64_bundles_pdf() {
         let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -186,7 +162,6 @@ mod add_document_tests {
             .unwrap();
         let s = store.create("案件", vec![], vec![], vec![]).await.unwrap();
 
-        // 束ねる → doc_id + revision、document_count が増える
         let (doc_id, rev) = super::add_document_from_base64(
             &store,
             &docs_dir,
@@ -198,14 +173,12 @@ mod add_document_tests {
         .await
         .unwrap();
         assert!(!doc_id.is_empty());
-        assert_eq!(rev, 2); // create=1 → add=2
+        assert_eq!(rev, 2);
         let got = store.get(&s.id).await.unwrap();
         assert_eq!(got.documents.len(), 1);
         assert_eq!(got.documents[0].id, doc_id);
-        // 原本が content-addressed 保存されている
         assert!(got.documents[0].sha256.is_some());
 
-        // 空 base64 は拒否
         assert!(
             super::add_document_from_base64(
                 &store,
@@ -218,7 +191,6 @@ mod add_document_tests {
             .await
             .is_err()
         );
-        // 存在しないセッションは拒否
         assert!(
             super::add_document_from_base64(
                 &store,

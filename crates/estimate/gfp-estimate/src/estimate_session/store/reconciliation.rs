@@ -21,7 +21,6 @@ fn validate_reading(r: &EvidenceReading, s: &EstimateSession) -> anyhow::Result<
     r.source.validate(s)
 }
 
-/// 共通SourceRefへ変換する前に、照合入力の出典を黙って欠落させない。
 fn validate_source_keys(value: &Value) -> anyhow::Result<()> {
     let source = value
         .as_object()

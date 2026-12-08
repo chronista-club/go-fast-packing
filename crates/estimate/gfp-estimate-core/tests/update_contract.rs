@@ -110,14 +110,12 @@ fn an_unpublished_history_file_is_not_a_success_receipt() {
     let mut current = current();
     let req = request(&current);
     let mut history = HashMap::new();
-    // 履歴を書いた直後、現在状態の切替前に停止した状態。
     let entry = prepare(&current, &history, &req);
     history.insert(entry.id, entry.clone());
     assert_eq!(
         plan_update(&current, &history, &req, entry.id),
         Ok(Decision::Prepare(entry.clone()))
     );
-    // 現在状態を切替えた後で応答が失われた状態。同じ要求を再送しても適用しない。
     current.version = entry.result.clone();
     assert_eq!(
         plan_update(&current, &history, &req, Uuid::now_v7()),

@@ -1,4 +1,3 @@
-//! 全sessions writer共通の遷移検査。許可の選択はcase-store内の専用adapterが所有する。
 use super::*;
 use serde_json::Map;
 
@@ -155,7 +154,6 @@ pub fn validate_saved(session: &EstimateSession) -> Result<()> {
     Ok(())
 }
 
-/// 部分集合の読取型でも、正確値・採用記録の不正を落として読まない。
 pub fn validate_read(value: &Value) -> Result<()> {
     for (id, raw) in sessions(value)? {
         if has_costing(raw) || has_exact(raw) {

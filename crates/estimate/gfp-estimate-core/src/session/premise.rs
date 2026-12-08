@@ -1,4 +1,3 @@
-//! 前提の下書きと採用時点。採用は数量・金額の変更や確認済みを意味しない。
 use super::{EstimateSession, SourceRef, confirmation::Answer};
 use anyhow::{Result, bail, ensure};
 use serde::{Deserialize, Serialize};
@@ -71,7 +70,6 @@ pub struct DocumentSnapshot {
     pub size: u64,
 }
 
-/// 保存状態からの導出。資料のbytesは未検証なので、差分なしを実体の一致と表示しない。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Review {
     pub premise_id: String,
@@ -93,7 +91,6 @@ pub fn inspect(session: &EstimateSession) -> Vec<Review> {
                 .as_ref()
                 .is_some_and(|a| matches!(a.content.scope, Scope::Session))
             {
-                // 案全体の適用先は採用時の一覧で閉じない。後から追加された行も確認対象。
                 ids.extend(session.items.iter().map(|i| i.id.clone()));
             }
             let mut answers = BTreeSet::new();
@@ -217,7 +214,6 @@ fn validate(content: &Content, s: &EstimateSession) -> Result<()> {
     Ok(())
 }
 
-/// エラー時はsessionを変えない。版の増分と履歴公開は共通保存処理が所有する。
 pub fn apply(session: &mut EstimateSession, kind: &str, data: &Value) -> Result<()> {
     match kind {
         "premise.save" => {

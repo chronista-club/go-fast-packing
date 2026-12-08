@@ -1,4 +1,3 @@
-//! REST / MCP / UnisonのPDF作業境界。抽出childの監視もblocking poolが所有する。
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::{
     sync::{Arc, LazyLock},
@@ -69,7 +68,7 @@ impl PdfJobs {
             cancelled,
         };
         let task = tokio::task::spawn_blocking(move || {
-            // 応答futureのdrop後も、childのkill/waitとtempの解放まで枠を保持する。
+            // 応答 future の drop 後も child 回収と一時ファイル解放まで枠を保持する。
             let _permit = permit;
             control.check()?;
             work(control)
@@ -92,7 +91,6 @@ pub(crate) async fn run<T: Send + 'static>(
     JOBS.run(work).await
 }
 
-/// transportの取消通知を、PDF作業futureのdrop（childの終了要求）へ変換する。
 pub(crate) async fn cancellable<T>(
     work: impl std::future::Future<Output = anyhow::Result<T>>,
     cancelled: impl std::future::Future<Output = ()>,
@@ -104,7 +102,6 @@ pub(crate) async fn cancellable<T>(
     }
 }
 
-/// tempの所有権も渡す。childを回収するまで抽出中の入力を消さない。
 pub(crate) async fn extract_upload(
     tmp: tempfile::NamedTempFile,
 ) -> anyhow::Result<(tempfile::NamedTempFile, crate::extract::BuildingExtract)> {
@@ -128,7 +125,6 @@ mod recovery_tests;
 
 #[cfg(test)]
 mod tests {
-    // 設計記録: 応答の寿命と作業/入力の寿命を混同しない。
     use super::*;
     use tokio::sync::Notify;
 
@@ -206,7 +202,6 @@ mod tests {
                 .await;
             release.send(()).unwrap();
             blocker.await.unwrap();
-            // 同じpoolの後続作業を待ち、期限切れtaskの後まで観測する。
             tokio::task::spawn_blocking(|| ()).await.unwrap();
             assert!(result.is_err());
             assert!(

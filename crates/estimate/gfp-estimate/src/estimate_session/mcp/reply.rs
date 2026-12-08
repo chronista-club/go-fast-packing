@@ -1,4 +1,3 @@
-//! 本文の内容に依存せず、操作結果を MCP の成功/失敗へ変換する。
 use rmcp::handler::server::tool::IntoCallToolResult;
 use rmcp::model::{CallToolResponse, CallToolResult, ContentBlock};
 

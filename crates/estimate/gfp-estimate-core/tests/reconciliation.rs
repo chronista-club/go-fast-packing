@@ -1,4 +1,3 @@
-//! B2: 設計記録 / docs/design/18-estimate-reconciliation.md
 use gfp_estimate_core::estimate::CrossCheckFlag;
 use gfp_estimate_core::session::{
     EstimateSession, derived_flags, recompute_derived_flags, session_view,
@@ -150,7 +149,6 @@ fn 数量と単価だけの変更で対応を失わない() {
     let mut e = entry(Some("included"));
     e["links"] = json!([link()]);
     let mut s = session(e, vec![row()]);
-    // このチェックの存在自体は、対応前の不足で確認する。
     assert!(has(
         &session(entry(Some("included")), vec![]),
         "scope_item_missing"

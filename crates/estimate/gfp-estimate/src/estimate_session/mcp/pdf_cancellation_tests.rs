@@ -1,4 +1,3 @@
-// 設計記録: MCP取消通知が抽出futureに届き、保存へ進まないこと。
 use super::*;
 use rmcp::ServiceExt;
 use std::{path::PathBuf, time::Duration};
@@ -87,8 +86,6 @@ async fn cancelled_extraction(method: &str, inline: bool) {
     })
     .await
     .is_ok();
-    // MCP spec: 取消済みの requestId=2 に対する応答はサーバー側で抑制されるため、
-    // 後続の tools/list (id=3) が即座に応答され、抽出がブロックせずサーバが生存していることを検証する。
     let probe = json!({"jsonrpc":"2.0","id":3,"method":"tools/list","params":{}});
     write
         .write_all(format!("{probe}\n").as_bytes())
@@ -96,7 +93,6 @@ async fn cancelled_extraction(method: &str, inline: bool) {
         .unwrap();
     line.clear();
     let response = tokio::time::timeout(Duration::from_secs(2), read.read_line(&mut line)).await;
-    // 失敗時もfixtureを解放し、残ったrequestを終わらせてから検証する。
     drop(cleanup);
     write.shutdown().await.unwrap();
     tokio::time::timeout(Duration::from_secs(5), server)

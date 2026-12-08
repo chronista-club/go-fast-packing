@@ -1,4 +1,3 @@
-//! 土間の試算候補。明細数量・確度・金額への採用は提供しない。
 use super::{EstimateSession, ItemConfidence, SourceRef, strategy};
 use anyhow::{Result, bail, ensure};
 use serde::{Deserialize, Serialize};
@@ -292,7 +291,6 @@ fn ready(session: &EstimateSession, id: Uuid, draft: &Draft) -> Result<()> {
     );
     validate_input(&draft.input, session, &draft.target.id)
 }
-/// 結果がある場合は、その当時の入力を現在と比較する。下書きの訂正で結果を書き換えない。
 pub fn inspect(session: &EstimateSession) -> Vec<Review> {
     session
         .quantity_calculations
@@ -309,7 +307,6 @@ pub fn inspect(session: &EstimateSession) -> Vec<Review> {
         })
         .collect()
 }
-/// 別経路の算術検算。控除体積の和を再利用せず、残るセルを積み上げる。
 fn cell_volume(model: &Slab) -> u128 {
     let mut xs = vec![0, model.width.mm];
     let mut ys = vec![0, model.length.mm];
@@ -389,7 +386,6 @@ fn evaluate(model: &Slab) -> Result<Output> {
     })
 }
 
-/// 採用時に保存結果を入力から再検査する。保存された合格印だけを信頼しない。
 pub fn current_result(session: &EstimateSession, id: Uuid) -> Result<&CalculationResult> {
     let calculation = session
         .quantity_calculations
@@ -432,7 +428,6 @@ struct Calculate {
     id: Uuid,
     draft_revision: u64,
 }
-/// 保存値・検算印はclientから受けない。失敗時はsessionを変更しない。
 pub fn apply(session: &mut EstimateSession, kind: &str, data: &serde_json::Value) -> Result<()> {
     let saved_revision = next(session.revision)?;
     match kind {

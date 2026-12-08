@@ -121,7 +121,6 @@ pub struct Adopted {
     pub result: quantity_calculation::CalculationResult,
     pub preview: Preview,
     pub contexts: BTreeMap<String, Value>,
-    /// 非連動へ移した旧管理行。旧floatへ戻さず、由来の採用IDと正確値を保持する。
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub retained_exact: BTreeMap<String, RetainedExact>,
 }
@@ -573,7 +572,6 @@ struct Adopt {
 }
 pub fn apply(s: &mut EstimateSession, kind: &str, data: &Value) -> Result<()> {
     let saved_revision = next(s.revision)?;
-    // 失敗時にtyped入力自体も汚さない。I/O層も同じ原子的単位で公開する。
     let mut candidate = s.clone();
     match kind {
         "costing.save" => {
@@ -653,7 +651,6 @@ pub fn apply(s: &mut EstimateSession, kind: &str, data: &Value) -> Result<()> {
                 i.unit_price = row.after.unit_price;
                 i.base_price = row.after.base_price;
                 i.price_basis = row.after.price_basis.clone();
-                // 確度と未回答は採用の副作用にしない。
             }
             super::recompute_derived_flags(&mut candidate);
         }

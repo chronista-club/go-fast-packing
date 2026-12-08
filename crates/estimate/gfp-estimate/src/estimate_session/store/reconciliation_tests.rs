@@ -1,4 +1,3 @@
-//! B2: 設計記録
 use super::*;
 use serde_json::{Value, json};
 
