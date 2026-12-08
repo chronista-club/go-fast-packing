@@ -8,21 +8,39 @@ use super::translate::{plan_from_todowrite, tool_result_text};
 const REPLAY_EVENT_CAP: usize = 800;
 
 pub fn replay_events(session_id: &str) -> Vec<EchoesEvent> {
-    let mut out = vec![EchoesEvent::ReplayStart];
+    replay_events_for(session_id, false)
+}
+
+pub fn replay_events_for(session_id: &str, in_flight: bool) -> Vec<EchoesEvent> {
+    wrap_replay_events(body_events(session_id), in_flight)
+}
+
+pub fn body_events(session_id: &str) -> Vec<EchoesEvent> {
     let Some(path) = transcript_path(session_id) else {
-        return out;
+        return Vec::new();
     };
     let Ok(raw) = std::fs::read_to_string(&path) else {
         tracing::warn!("transcript 読込失敗 (replay skip): {}", path.display());
-        return out;
+        return Vec::new();
     };
-    let mut events = events_from_lines(&raw);
+    cap_replay_events(events_from_lines(&raw))
+}
+
+fn cap_replay_events(mut events: Vec<EchoesEvent>) -> Vec<EchoesEvent> {
     if events.len() > REPLAY_EVENT_CAP {
         let drop = events.len() - REPLAY_EVENT_CAP;
         tracing::debug!("transcript replay: {drop} 件の古い event を切り詰め");
         events.drain(..drop);
     }
+    events
+}
+
+fn wrap_replay_events(events: Vec<EchoesEvent>, in_flight: bool) -> Vec<EchoesEvent> {
+    let events = cap_replay_events(events);
+    let mut out = Vec::with_capacity(events.len() + 2);
+    out.push(EchoesEvent::ReplayStart);
     out.extend(events);
+    out.push(EchoesEvent::ReplayEnd { in_flight });
     out
 }
 
@@ -352,8 +370,35 @@ mod tests {
     }
 
     #[test]
-    fn replay_events_without_transcript_returns_only_marker() {
+    fn replay_events_without_transcript_returns_paired_markers() {
         let ev = replay_events("00000000-0000-4000-8000-000000000000");
-        assert_eq!(ev, vec![EchoesEvent::ReplayStart]);
+        assert_eq!(
+            ev,
+            vec![
+                EchoesEvent::ReplayStart,
+                EchoesEvent::ReplayEnd { in_flight: false },
+            ]
+        );
+    }
+
+    #[test]
+    fn wrap_replay_events_appends_replay_end_with_in_flight_state() {
+        let body = events_from_lines(
+            r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"完了済み応答"}]}}"#,
+        );
+        assert_eq!(
+            wrap_replay_events(body.clone(), false),
+            vec![
+                EchoesEvent::ReplayStart,
+                EchoesEvent::MessageChunk {
+                    text: "完了済み応答".into()
+                },
+                EchoesEvent::ReplayEnd { in_flight: false },
+            ]
+        );
+        assert_eq!(
+            wrap_replay_events(body, true).last(),
+            Some(&EchoesEvent::ReplayEnd { in_flight: true })
+        );
     }
 }

@@ -79,6 +79,7 @@ export interface PaneState {
 export interface PaneStateEvent {
   project_id: string;
   pane: { last_screen?: string; companion_open?: boolean; companion_side?: string; estimate_step?: string; estimate_session_id?: string | null; cad_step?: string } | null;
+  navigate?: boolean;
 }
 
 export function normalizePaneState(raw: PaneStateEvent["pane"] | undefined): PaneState | null {

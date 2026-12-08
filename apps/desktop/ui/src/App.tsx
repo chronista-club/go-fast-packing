@@ -25,6 +25,7 @@ import {
   type PermissionMode,
   type ProjectMeta,
   type SessionsEvent,
+  type StopTurnEvent,
 } from "./integrations/agent-chat/echoes";
 import { type SnapshotPatch, type SourcesEvent } from "./workspace/sources";
 import BoxDiscovery, { type BoxLocation } from "./workspace/components/BoxDiscovery";
@@ -281,7 +282,7 @@ export default function App() {
       currentActiveId = project_id;
     }
 
-    if (event.kind === "turn_completed" || event.kind === "error") {
+    if (event.kind === "turn_completed" || event.kind === "error" || event.kind === "engine_exited") {
       setBusyFor(project_id, false);
       if (interrupt()?.project_id === project_id) setInterrupt(null);
     }
@@ -372,6 +373,13 @@ export default function App() {
     listen<AgyConfigEvent>("gfp:agy-config", (event) => {
       if (event.project_id === activeId()) {
         setAgyConfig(event.config);
+      }
+    });
+    listen<StopTurnEvent>("gfp:stop-turn", (event) => {
+      const current = interrupt();
+      if (!current || current.project_id !== event.project_id || !event.request_id || current.request_id !== event.request_id) return;
+      if (event.error) {
+        setInterrupt({ ...current, error: event.error });
       }
     });
 
@@ -934,6 +942,7 @@ export default function App() {
               stopDisabled={activeEngine() === "codex" ? (!chat.codexQueue?.turn_id || (!!chat.codexInput && chat.codexInput.status === "sending")) : false}
               stopping={!!interrupt() && !interrupt()?.error}
               value={input()}
+              disabled={activeId() == null}
               busy={activeBusy() || settings().pending != null || settings().engine == null}
               onInput={setInput}
               onSend={doSend}

@@ -39,7 +39,7 @@
 - **画像添付**:
   - WebView の添付画像配列（`{media_type, data}`、5 MiB 上限・base64 検証済み）を `agent_chat_acp::PromptImage` に変換して `AcpClientHost::submit(text, &images)` へ渡す。
 - **応答停止**:
-  - `{kind: "echoes", cmd: {type: "stop_turn", project_id}}` で `AgyAgentHost::interrupt()`（ACP `session/cancel`）を呼び出し、常駐プロセスを生かしたまま現在の応答だけを停止する。
+  - `{kind: "echoes", cmd: {type: "stop_turn", project_id, request_id}}` で `AgyAgentHost::interrupt()`（ACP `session/cancel`）を呼び出し、常駐プロセスを生かしたまま現在の応答だけを停止する。要求結果は `gfp:stop-turn`（`{project_id, request_id, error}`）で返し、`request_id` が一致する失敗のみ `.chat-stop-error` に表示して会話本文ログを汚さない。停止完了は `TurnCompleted` / `Error` に加え `EngineExited` でも終端する。
 - **履歴復元**:
   - Codex と同様、配信イベントとユーザー発話を会話 key 別の `replay_log` に記録し、`echoes_attach` および過去会話履歴（`ai_settings::history`）で `replay_log` から復元する。
 

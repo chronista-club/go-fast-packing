@@ -177,7 +177,22 @@ export function receivePane(
   state: ProjectViewState,
   event: PaneStateEvent,
 ): ProjectViewState {
-  if (event.project_id !== state.activeId || state.paneRestored) return state;
+  if (event.project_id !== state.activeId) return state;
+  if (event.navigate) {
+    return {
+      ...state,
+      paneRestored: true,
+      paneEdits: {},
+      paneSaveDeferred: false,
+      shell: applyPaneState(
+        state.shell,
+        event,
+        state.activeId,
+        state.facts.get(event.project_id) ?? EMPTY_FACTS,
+      ),
+    };
+  }
+  if (state.paneRestored) return state;
   return {
     ...state,
     paneRestored: true,

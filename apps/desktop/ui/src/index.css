@@ -621,6 +621,11 @@ body {
     border-color: var(--color-brand-primary);
 }
 
+.chat-input textarea:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+}
+
 .chat-input button {
     padding: 0 16px;
     border-radius: 8px;
