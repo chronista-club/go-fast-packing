@@ -1,8 +1,8 @@
 # 16. cad-plan — 点を共有する KDL 文書と MCP 8 tool
 
 > **Status**: Draft
-> **Related**: spec 16、設計記録（設計の裁定）、設計記録（既存 cad-core との照合）、design 14（club-kdl）、[LOCAL-FIRST](../LOCAL-FIRST.md)
-> **対象**: `crates/cad-plan/src/{model,check,geom,text,svg,png,pdf,bridge,trace,axo,elev,qty,unfold,mcp}.rs`、`crates/cad-plan/src/bin/gfp-plan.rs`、`crates/cad-pdf/src/render.rs`（`page_geometry`）、`crates/gfp-app/src/echoes/{mcp_local,mcp_auth,codex_launch,codex_interactions}.rs`、`crates/gfp-app/src/plan_view.rs`、`crates/gfp-app/src/app/case_view.rs`、`web-bundle/src/plan.ts`、`web-bundle/src/components/PlanPane.tsx`
+> **Related**: [spec 16](../spec/16-cad-plan.md)、[design 14](14-kdl-serialization.md)、[ARCHITECTURE](../ARCHITECTURE.md)
+> **対象**: `crates/cad/cad-plan/src/{model,check,geom,text,svg,png,pdf,bridge,trace,axo,elev,qty,unfold,mcp}.rs`、`crates/cad/cad-plan/src/bin/gfp-plan.rs`、`crates/formats/cad-pdf/src/render.rs`（`page_geometry`）、`apps/desktop/native/src/echoes/{mcp_local,mcp_auth,codex_launch,codex_interactions}.rs`、`apps/desktop/native/src/plan_view.rs`、`apps/desktop/native/src/app/case_view.rs`、`apps/desktop/ui/src/apps/cad/{plan.ts,components/PlanPane.tsx}`
 
 ## Abstract
 
@@ -29,7 +29,7 @@ flowchart LR
 - **点の共有**: 通り芯の交点と名前付きの点だけが幾何のプリミティブ。壁は 2 点、部屋は点の輪（芯）、寸法は 2 点、開口は壁の上の距離。
 - **検証は文書全体に毎回**: write / patch のたびに parse → check。違反があれば書かない。
 - **テキストは書いたまま**: patch は文字列置換。club-kdl の writer（コメントと整形を保持しない）は使わない。
-- **積算 MCP と同じ規律**: stdio、`GFP_CASE_DIR` の中だけ、temp + rename（design 03 / LOCAL-FIRST L-3 と同じ）。
+- **積算 MCP と同じ規律**: stdio、`GFP_CASE_DIR` の中だけ、temp + rename（[design 03](03-pdf-execution.md) / [ARCHITECTURE](../ARCHITECTURE.md) と同じ）。
 - **下図は文書の一部、確定した要素とは別のノード**: 既存図面（PDF）の頁は `underlay`（配置）と `sketch`（未解釈の線）として
   階に入る。面積・外壁の輪・書き出しには入らない。Agent が頁の画像と候補線を見て `grid` / `wall` を書く（スレッドの原則
   「確定した要素と、未解釈の線・下図・推定結果を分けて保持する」）。

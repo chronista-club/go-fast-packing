@@ -1,5 +1,7 @@
 # 09. 案件から図面・積算タスクを進める
 
+> **Status**: Retired — 現行の案件を開く手順は [guide 30](30-sidebar-drive-setup.md)、積算・CAD の 6 STEP 作業場は [guide 24](24-estimate-workspace.md)・[guide 39](39-cad-workspace.md) を参照してください（`<案件>/GFP/tasks.kdl` の保存契約のみ [design 09](../design/09-project-tools.md) で維持）。
+
 ## 開く
 
 1. サイドバーの Box 一覧から案件を選ぶ。または右上の「＋」で作成フォームを開き、「案件フォルダを選ぶ」から「Box の案件フォルダ」を選ぶ。

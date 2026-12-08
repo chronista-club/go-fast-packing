@@ -5,10 +5,10 @@
 ## 配布単位
 
 - 最初の対象: Mac Apple Silicon / Windows x64。Intel Mac / Windows ARM64は別途検証して追加する。
-- 1つのCargo workspace versionとGit commitから、`gfp-app`・`gfp-estimate`・`gfp-plan`（図面 MCP、`cad-plan` の bin）・埋込WebViewを構築する。
-  gfp-app は自分の隣の `gfp-estimate` / `gfp-plan` を注入する（design 16）。
-- Mac: `works.gfp.app` を安定したbundle IDに使い、3本をContents/MacOSへ配置する。Developer ID・hardened runtimeで内側から署名し、DMGを公証・stapleする。
-- Windows: Inno Setupによるユーザー単位インストール。3つのexeを同じ場所へ配置。初期候補は未署名であり、正式公開しない。
+- 1つのCargo workspace versionとGit commitから、`gfp-app`・`gfp-estimate`・`gfp-plan`（図面 MCP、`cad-plan` の bin）・`gfp-law`（法令 MCP）・埋込WebViewを構築する。
+  `gfp-app` は自分の隣の `gfp-estimate` / `gfp-plan` / `gfp-law` を注入する（design 16 / design 45）。
+- Mac: `works.gfp.app` を安定したbundle IDに使い、4本を`Contents/MacOS`へ配置する。Developer ID・hardened runtimeで内側から署名し、DMGを公証・stapleする。
+- Windows: Inno Setupによるユーザー単位インストール。4つのexeを同じ場所へ配置。初期候補は未署名であり、正式公開しない。
 - artifact manifestにversion/revision/target/sha256と署名・公証状態を記録する。
 
 ## ビルドと公開の分離
@@ -37,10 +37,9 @@ Macは既存の手元Developer ID証明書を用い、秘密鍵のCI移送を必
 2026-10-20。ユーザー裁定（原文）: 「公開サイトにおこうか。誰でも落とせるかたちで」
 
 - 公開サイト（`gfp.works`、`apps/portal`）にダウンロードページを置き、**ログイン不要で誰でも**Mac DMG / Windows installerを落とせるようにする。
-  アプリの利用自体は従来どおり、起動後の認証・利用者の Agent の接続で制御する（配布物には認証情報を入れない）。
-- GitHub Releaseは公開の置き場にしない。リポジトリが非公開のため、Releaseのassetは閲覧権限のある人にしか落とせない。
-  版の記録（tag / release note / manifest）として使うかは公開ジョブの実装時に決める。
-- Storeは使わない。gfp-appは外部CLI（claude / codex / Poppler / Box CLI）を起動するため、Mac App Storeのsandboxと合わない。
+  アプリはアカウント登録・ログイン不要で動作し、利用者自身の Agent CLI を手元で接続して使う（配布物には認証情報を入れない）。
+- リポジトリは Apache-2.0 で公開されており、版の記録（tag / release note / manifest）と R2 公開 URL の役割分担は公開ジョブで揃える。
+- Storeは使わない。`gfp-app` は外部CLI（claude / codex / gemini / Poppler）を起動するため、Mac App Storeのsandboxと合わない。
 - ダウンロードページには、上の受入条件を満たした版だけを載せる（公開面は実装・実証済みのものだけ、2026-07-08の方針）。
   manifestのSHA256をページにも表示し、利用者が照合できるようにする。
 
@@ -113,7 +112,7 @@ Macは既存の手元Developer ID証明書を用い、秘密鍵のCI移送を必
     導入できなくてもインストールは止めない（gfp-appが起動時に案内する）。`/gfpforcewebview2=1` で導入済みでも分岐を通せる（CIで使用）。
     Win11で強制・通常の両経路をログで確認。Runtimeが無い環境での実導入はCIのランナー次第で、クリーン環境の検収で確かめる。
   - インストーラーの画面は英語（Inno Setupの既定）。日本語化は別途。
-- BYO Codex / Claude、Box CLIの導入・認証案内（ユーザーの認証情報は配布物へ入れない）。
+- BYO Claude / Codex / Gemini CLI の導入・認証案内（ユーザーの認証情報は配布物へ入れない）。
 - WindowsのCLI検出は2026-10-20に対応（`echoes/cli_locate`）。`which` を起こさずPATHを自前で走査し（WindowsはPATHEXT）、既知パスにWindowsの公式インストーラー / npm / Codexアプリ同梱CLIを足した。Win11実機で claude（`%USERPROFILE%\.local\bin\claude.exe`）と codex（Codexアプリ同梱）の検出を確認。クリーン環境での検収は残る。
 - Macの最小OSは暫定12.0。リンクしたbinaryの実際のminimum OSとクリーン環境で照合する。
 
@@ -127,8 +126,8 @@ Macは既存の手元Developer ID証明書を用い、秘密鍵のCI移送を必
 
 ユーザー裁定: 生成と配置を分け、公証は `--notary-profile` 指定時だけ実行する。
 
-- `mise run bundle-mac` → `scripts/release/mac.py bundle`。埋込UIを再生成し、3本（`gfp-app` / `gfp-estimate` /
-  `cad-plan --bin gfp-plan`）を個別に `cargo build --locked` する。Cargo metadata の target_directory を使い、既定は release、
+- `mise run bundle-mac` → `scripts/release/mac.py bundle`。埋込UIを再生成し、4本（`gfp-app` / `gfp-estimate` /
+  `cad-plan --bin gfp-plan` / `gfp-law --bin gfp-law`）を個別に `cargo build --locked` する。Cargo metadata の target_directory を使い、既定は release、
   `--debug` で debug。Homebrew の Poppler を同梱する（上記。無ければ止めて `brew install poppler` を案内する）。
 - `.app` の組立と署名は `desktop.py` の `assemble_mac` / `sign_mac` を共有する。
   旧タスクの独自 Info.plist・署名env・entitlements は撤去し、`works.gfp.app` と
@@ -141,6 +140,4 @@ Macは既存の手元Developer ID証明書を用い、秘密鍵のCI移送を必
 - 公証される配布物はDMG。ローカル生成物の単体 `.app` と、公証済み配布物を同一視しない。
 - 旧ID `works.gfp.desktop` は退避対象の識別だけで受け入れ、新規生成・配置元には使わない。
 
-併せて、利用しない GHCR 用手動CIと旧 Podman デモの廃止をユーザーが選択した。
-サーバー配送は `mise deploy-*`、ローカル開発は `mise dev` に一本化する。
-既存の稼働中コンテナ・保存データ・GHCR上のimageはこの整理では削除しない。
+併せて、利用しない GHCR 用手動CIと旧 Podman デモは廃止し、公開サイト image 生成は `mise run portal-image`、ローカルアプリ起動は `mise run app` を使う。

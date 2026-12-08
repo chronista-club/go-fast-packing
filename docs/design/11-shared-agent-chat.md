@@ -32,6 +32,19 @@ ProjectStore / StoreRecorder、案件 cwd、MCP/rules/sandbox、WebView bridge �
 Claude/Codex host を共有化する。その後 reducer と Solid UI を共有し、旧実装を削除する。
 Box 関連の app / App.tsx / Sidebar の未統合変更は、統合時に別 checkout と突合する。
 
+## Claude CLI の stdio 承認 wire 契約（`host.rs` / `translate.rs`）
+
+headless Claude Code のツール実行承認は追加 MCP サーバを立てず、既存の双方向 `stream-json` パイプ上で完結させる:
+
+- **起動引数**: `--permission-prompt-tool stdio` に加え **`--permission-mode <mode>` の明示が必須**。未指定は CLI 内部で `auto` に落ち、`stdio` を渡していても `can_use_tool` 要求が一度も届かない（`permission_cli_args()` が常に明示する理由）。
+- **要求 / 応答 wire**:
+  - 要求（CLI → host）: `{"type":"control_request","request_id":"…","request":{"subtype":"can_use_tool","tool_name":"…","input":{…},"permission_suggestions":[…]}}`
+  - 応答（host → CLI）: `{"type":"control_response","response":{"subtype":"success","request_id":"…","response":{"behavior":"allow"|"deny", …}}}`（`deny` の `message` は `tool_result` に `is_error: true` で渡り、turn を壊さず代替案へ誘導できる）。
+  - 未対応の `control_request`（`request_user_dialog` / `elicitation`）を黙殺すると CLI が永久待機するため、`translate::unanswerable_control_request` で検知して `subtype: "error"` で終端する。
+- **`permission_suggestions` のスコープ制限**: CLI 提案は既定で `destination: "localSettings"`（ディスクへの恒久書込）だが、「この会話では許可」では `sessionScopedSuggestions()` が `destination: "session"` に書き換え、`addRules` 以外（`setMode`）は除外する（`.claude/` を汚さない）。
+- **6 モードと動的切替**: Claude Code の標準 6 値（`default` / `acceptEdits` / `plan` / `auto`（既定）/ `bypassPermissions` / `dontAsk`）をそのまま使い、実行中の会話には再起動なしの `set_permission_mode` `control_request` で即時反映する。永続化は案件ごとの `echoes.kdl` の `permission_mode`（未知値は `sanitize_permission_mode` で既定 `auto` へ戻す）。
+- **カード表示と終端**: 承認カードでは `rm -rf` 等の対象が隠れないよう要約（`toolSummary()`）を使わず全文（Bash `command` または JSON 全体）を表示し、応答送信・`permission_cancelled`・`error`（engine 途絶）で必ずカードを閉じる。
+
 ## 検証
 
 `apps/desktop/ui` では `./node_modules/.bin/tsc --noEmit` を使用する。

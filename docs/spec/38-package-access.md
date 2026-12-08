@@ -1,7 +1,7 @@
 # 38. 共通パッケージと専門パッケージの提供範囲
 
-> **Status**: Draft — 提供方針は合意済み。画面の区分（design 38 単位1）とデスクトップの共通「成果品・納品」画面（design 38 単位2 / spec 39 単位4）を実装。専門の利用権限・課金接続は未実装
-> **Related**: spec 22、spec 39、design 38、設計記録（裁定）、設計記録、設計記録
+> **Status**: Retired — OSS ローカルファースト化に伴い CreoID・Stripe / Apple パッケージ課金構想を廃止。共通 4 機能・専門 6 パッケージの画面区分と共通「成果品・納品」画面は [spec 22](22-package-workspace.md)・[spec 39](39-cad-workspace.md) で維持
+> **Related**: [spec 22](22-package-workspace.md)、[spec 39](39-cad-workspace.md)、[design 38](../design/38-package-access.md)
 
 GFPはCreoIDでログインすれば使える共通パッケージと、個別に契約する6つの専門パッケージで構成する。
 案件への参加、資料の確認、図面レビュー、成果品の生成・出力・納品を共通の入口にする。

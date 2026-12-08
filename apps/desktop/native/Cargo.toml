@@ -34,19 +34,19 @@ cad-plan = { path = "../../../crates/cad/cad-plan" }
 cad-render = { path = "../../../crates/cad/cad-render" }
 # ProjectId = cad_core::Project.id（uuid v7）。
 uuid = { workspace = true }
-# R2 資料台帳（docs/PROJECT-SOURCES.md §2.2）: 案件フォルダの PDF を IndexSheets で目次化する。
+# 資料台帳（docs/design/29-estimate-documents.md）: 案件フォルダの PDF を IndexSheets で目次化する。
 # 実行時依存は poppler-utils（pdfinfo / pdftotext）— 無ければ目次は空のまま台帳だけ作る。
 cad-pdf = { path = "../../../crates/formats/cad-pdf" }
 # スナップショットの taken_at（RFC3339）/ received_at（mtime → 日付）。
 chrono = { workspace = true }
 
-# OS ごとの app support dir 解決（docs/PROJECT-LAYOUT.md §3.2）。
+# OS ごとの app support dir 解決（docs/ARCHITECTURE.md §3）。
 # wry 経由で既に依存グラフに居るが、直接使うので明示宣言する。
 # **data_local_dir() を使うこと** — data_dir() は Windows で Roaming に落ち、
 # マシン固有であるべき値が AD の移動プロファイルで同期されてしまう。
 dirs = "6"
 
-# パスの NFC 正規化（docs/PROJECT-LAYOUT.md §1.8）。APFS / Google Drive は NFD を返し、
+# パスの NFC 正規化（docs/design/20-estimate-mcp-file-boundary.md）。APFS / Google Drive は NFD を返し、
 # Agent が tool 入力に書くパスは NFC。policy の starts_with を揃えるために要る。
 unicode-normalization = "0.1"
 

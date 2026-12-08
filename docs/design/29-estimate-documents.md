@@ -4,6 +4,14 @@
 > **Related**: spec 29、design 24・27・28、設計記録
 > **対象**: `apps/desktop/native/src/estimate_documents.rs`、`estimate_workspace.rs`、`auth/mod.rs`、`app/case_view.rs`、`apps/desktop/ui/src/apps/estimate/components/DocumentViewer.tsx`、`EstimateWorkspace.tsx`、`crates/integrations/gfp-case-store/src/history.rs`
 
+## 案件全体の資料台帳（`GFP/sources.kdl`）・受領スナップショット・pin・差分契約
+
+案件フォルダ内の図面・資料は利用者にフォルダ整理規約を課さず（日付別・分野別・ベタ置き・PDF 以外混在をすべて許容）、`gfp-app::sources` が開いた時点で自動走査して `<案件>/GFP/sources.kdl` に**受領スナップショット**（古い順・削除しない）として記録する:
+
+- **受領スナップショットと非暗黙 DL**: `roots[0]` は絶対パスを保存せず `GFP/` の親として導出する。各スナップショットは `files[]`（`indexed` / `listed` / `index_failed` / `cloud_placeholder` / `unreadable`）と PDF 頁単位の `sheets[]`（`IndexSheets`）を持つ。クラウド同期のタイムスタンプ更新でスナップショットが増殖しないよう**同一性比較から `mtime` を除外**し、macOS の未取得ファイル（`SF_DATALESS` → `cloud_placeholder`）は走査・照合時に暗黙ダウンロードしない。走査は `GFP/`・dotfile・`~$` ロック・外向き symlink を除外する。
+- **積算セッションの `snapshot_id` pin**: `EstimateSession.snapshot_id` は案件内 PDF を束ねた時点の最新スナップショットを指し（資料は複製せず `documents[].source_path` + `sha256` で参照）、頁単位ツールの読取時に毎回 SHA-256 を照合する。未スキャン PDF を束ねた場合は `pin_stale: true`、`GetSession` 時点でより新しいスナップショットが存在する場合は `pin_behind: true` と図面 PDF 集合の変化有無 `pdf_changed` を返す。
+- **純関数による差分・図番重複導出（`sources/diff.rs`）**: 台帳には差分を保存せず、最新と 1 つ前のスナップショットから `new_sheets`（新）/ `revised_sheets`（差替）/ `removed_sheets`（消えた図面）/ `duplicates`（最新内で前後空白除去 + **NFKC + 大文字化**した図番が重複する組）/ `other_files` を純関数で導出して資料画面へ配信する。
+
 ## 読取と検証
 
 `Archive::versions_metadata` は索引で採用された鎖・snapshot hash・target・版接続・資料ID/hash/size対応を検証する。

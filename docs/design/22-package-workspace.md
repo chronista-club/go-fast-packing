@@ -1,10 +1,10 @@
 # 22. 業務ごとの責務と配布物を分ける
 
-> **Status**: Draft — 配置整理と画面の入口（共通4・専門6）を実装。KDL保存切替はdesign 23
-> **Related**: spec 22、design 01、design 14、design 16、設計記録
-> **対象**: `apps/desktop/`、`crates/`、`apps/portal/`、`apps/viewer/`、`apps/web-legacy/`、ビルド・CI・配布設定
+> **Status**: Active — 配置整理・共通4/専門6の画面入口・共通「成果品・納品」画面を実装。KDL保存切替は [design 23](23-case-kdl.md)
+> **Related**: [spec 22](../spec/22-package-workspace.md)、[design 01](01-estimate-foundation.md)、[design 14](14-kdl-serialization.md)、[design 16](16-cad-plan.md)、[design 39](39-cad-workspace.md)
+> **対象**: `apps/desktop/`、`apps/portal/`、`crates/`、ビルド・CI・配布設定
 
-> 画面の区分は[design 38](38-package-access.md)の単位1で共通4機能・専門6パッケージへ変更した。利用権限・課金への移行案もdesign 38。本書の「8パッケージ」の記述は2026-11-06までの経緯を含む。
+> 画面の区分は共通 4 機能・専門 6 パッケージの 10 項目（旧課金構想 `design 38` は Retired）。
 
 ## 配置と責務
 
@@ -15,28 +15,27 @@ apps/
     ui/src/
       App.tsx                 画面・状態・通知の組立
       shell/                  共通枠、ヘッダ、サイドバー、全体設定
-      workspace/              案件表示、資料、PDF参照、業務タスクの接続
-      apps/estimate/          積算表示と現在の工程
-      apps/cad/               図面・立体表示
+      workspace/              案件表示、資料、成果品・納品、業務タスクの接続
+      apps/estimate/          積算6 STEP表示と工程
+      apps/cad/               建築CAD 6 STEP作業場・平面/立体表示
       integrations/agent-chat/ 会話・エンジン設定・承認のadapter
       shared/                 テーマ、パス表示、Markdown等の共用表示
-  portal/                     公開サイト
-  viewer/                     独立した3D viewer・Wasm
-  web-legacy/                 新機能を凍結中のWebアプリ
+  portal/                     公開サイト（gfp.works）
 crates/
   estimate/{gfp-estimate-core,gfp-estimate}/
-  cad/{cad-core,cad-plan,gfp-program}/
-  formats/{cad-pdf,cad-dxf,cad-gltf}/
-  integrations/{cad-acad,cad-db,cad-mcp}/
+  cad/{cad-core,cad-plan,cad-render,gfp-program}/
+  formats/{cad-pdf,cad-dxf,cad-gltf,gfp-case-format}/
+  integrations/{gfp-case-store}/
+  law/                        gfp-law（法令探索 stdio MCP）
 ```
 
-合計12のRust packageと各binary名は維持する。nativeもルートCargo workspaceのmember。
-`vendor/agent-chat` は独立workspaceのsubmoduleのまま。package、Rust edition、依存版は変更しない。
-`docs`、`sample`、`scripts`、`assets`、`attic` はルートに保つ。
+全12のRust crate（+ `apps/desktop/native` の `gfp-app` で計13 workspace member）と各binary名を維持する。
+`vendor/agent-chat` は独立workspaceのsubmoduleのまま。
+`docs`、`sample`、`scripts`、`assets` はルートに保つ。
 
 この分類は現行の依存を隠さない。`gfp-estimate-core → cad-core`、
 `cad-plan → cad-pdf/cad-dxf/cad-gltf` は引き続き存在する。
-`cad-pdf` の概算・推定、`gfp-estimate` のMCP・保存・旧HTTP・認証・課金は
+`cad-pdf` の概算・推定、`gfp-estimate` のstdio MCP・KDL保存は
 既存crate内に残し、将来の分割は実際の利用境界から判断する。
 建築、自由形状、土木の意味モデルを一つの巨大な共通モデルに押し込まない。
 
@@ -94,7 +93,7 @@ KDL等の新しい振る舞いは別変更で失敗するテストから始め�
 
 2026-11-13。利用者の裁定（原文）: 「ポータルを自立させよう」「Creoみたいに、AppとPortalをきちんと分けよう」。
 
-- Portal（`apps/portal`、`gfp.works`）は App（`apps/desktop`、停止中の `apps/web-legacy` / `apps/viewer` / gfp-api）から独立させる。
+- Portal（`apps/portal`、`gfp.works`）はデスクトップ App（`apps/desktop`）から独立させる。
   ページが読むもの（3D モデル・script・CSS）はすべて `apps/portal/public/` に置き、他のコンテナが配るパスを参照しない。
 - image は `apps/portal` だけを build context にする（`apps/portal/Dockerfile`。context の外は COPY できない）。
   build では何も取りに行かない（`RUN` なし）。`tokens.css` は `bun.lock` の版の creo-ui と同じ内容を置き、ずれはテストが止める。
@@ -119,7 +118,7 @@ KDL等の新しい振る舞いは別変更で失敗するテストから始め�
 
 - 2026-10-30: 全体像boardにGO。案件正本はJSONからKDLへ揃える裁定を反映。
   画面・配置整理と、保存形式・新機能の変更を分けて着手。
-- 2026-10-30: desktop native/UI、12package、portal/viewer/web-legacyを再配置。
+- 2026-10-30: desktop native/UI、Rust workspace crate 群、portal を再配置。
   UIは共通枠・案件・積算・CAD・会話adapter・共用表示に分けた。
   `mise run check`、`ci-rust`、`ci-web`、追加のintegration crateのcheck、
   実WKWebViewと疑似IPCの9本を通過。実案件を開くアプリ起動・Windows実機・配布は未実施。
@@ -141,7 +140,7 @@ KDL等の新しい振る舞いは別変更で失敗するテストから始め�
 `screenEntry` で現在の `ShellState.screen` から選択表示を導く。
 別の「選択パッケージ」状態は持たず、既存導線や復元との食い違いを避ける。
 
-積算の入口は `estimate-v2`、CADは `cad`。未実装の共通画面は `drawing-review` / `delivery`、
+積算の入口は `estimate-v2`、CADは `cad`、共通の成果品・納品は `delivery`（`DeliveryScreen.tsx` / `workspace/delivery.ts` — CAD 清書物一覧・清書依頼、積算の条件付き確認版 CSV 直接出力 `review_export`、および `GFP/estimate/deliveries.jsonl` 台帳表示を統合。ファイルや出力履歴の存在は検収・承認済みとは扱わず、送信時は `[成果品・納品の閲覧対象]` 見出しを単一付与）。未実装の共通画面は `drawing-review`、
 未実装の専門パッケージは `bim-cim` / `model` / `survey` / `site` とし、
 `PackageEntry` が区分と準備中の案内を表示する。旧積算工程と積算タスクも積算に対応づける。
 案件ホーム・資料を含む10項目を同じ選択欄へまとめ、積算の入口は一つにする。

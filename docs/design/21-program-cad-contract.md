@@ -1,8 +1,8 @@
 # 21. 設計仕様からCADへの変換契約
 
 > **Status**: Active
-> **Related**: 設計記録（C2）、設計記録（C1）、[対応表](../DESIGN-SPEC-MAPPING.md)
-> **対象**: `crates/cad-core/src/{space,floor}.rs`、`crates/gfp-program/`、`crates/cad-gltf/src/mesh.rs`、`crates/cad-dxf/src/writer.rs`
+> **Related**: 設計記録（C2）、設計記録（C1）、[design 16](16-cad-plan.md)
+> **対象**: `crates/cad/cad-core/src/{space,floor}.rs`、`crates/cad/gfp-program/`、`crates/formats/cad-gltf/src/mesh.rs`、`crates/formats/cad-dxf/src/writer.rs`
 
 ## 完成の範囲
 
@@ -60,10 +60,26 @@ GLB/STL共通のメッシュ生成ではVoidの床を作らない。DXFでは名
 JSONは既存のenum表記に従い `"Void"`、KDLは `use-type="void"` とする。
 型と輪郭はJSON/KDLの往復で保持する。既存モデルに新しい必須fieldは追加しない。
 旧バイナリは未知のenumを読めずエラーにするため、新しいVoid入りモデルを旧版へ戻す互換性はない。
-クラウドDBはBuildingのJSONを保存するため追加の列は不要。実DB往復はこの変更の検証範囲に含めない。
 
 中庭の輪郭は既存の中央6×6m近似を維持する。深さ、地形、植栽、空への開放率を
 幾何へ反映したものとは扱わず、未対応警告を残す。建物全体から自動的に穴を切り抜く処理でもない。
+
+## A1〜A10 対応表（`design-spec.kdl` ↔ `cad-core`）
+
+対象は `sample/courtyard-house/design-spec.kdl` → `gfp-program` → `cad-core::Project` の配置生成経路（建築CADの編集正本 `plan.gfp` は [design 16](16-cad-plan.md)）。
+
+| 項目 | 現在の実装 | 限界・今後の拡張 | 検証の入口 |
+|---|---|---|---|
+| A1 数値制約 | `solver/report.rs` の面積予算・棟容量、`regulation.rs` の生成後の数値・用途地域の既存照合 | 室面積の近似。高さは地下を含む階のスパン。違反しても診断用の配置を返し、自動縮小や条件変更はしない。斜線・日影・求積の実装/法適合保証ではない | `report`/`regulation` 単体、`courtyard_bcr_infeasibility_minus_26_43` |
+| A2 設計意図 | `isolation`/`quiet-zone`/`transitional` を soft 得点化し、4候補の選択に使用。美学・構造意図は `Noted` | 遮音・振動・美学そのものを評価した意味ではない | `intent` 単体、`courtyard_intent_no_penalty_and_aesthetics_noted` |
+| A3 スロープ | `connects-to`/`access-via` から `Ramp` の端点を保持し、双方向指定を重複排除 | 実際のスロープ形状・勾配の成立、全動線への `no-stairs` 強制は別の追加機能 | `translate` の ramp テスト |
+| A4 段差 | `Space.level_range` を mm に正規化し JSON で保持 | 現在の `cad-core` KDL では skip。連続床や段差の形状生成は未実装 | `translate` の `level_range`、`space` の JSON 互換テスト |
+| A5 中庭 | `Void` 型を追加。JSON/KDL 保持、床面積 0、GLB/STL 床なし、DXF `VOID`、配置は予約領域・視線は非障害物 | 中央 6×6m の近似。地形・深さ・植栽・開放率、他の床からの穴の切抜きは未生成 | `void_space`/`courtyard_void`、既存 golden |
+| A6 視線軸 | `Space`/棟/庭の参照解決、任意の floor 指定、障害物の内部通過判定。未解決や長さ 0 は `Unresolved` で全体合格にしない | 整列は soft で、4候補の順位に軸の結果は入らない。`passes` は障害物の除外指定で、必ず通る経路探索ではない | `visual_axis` 単体、`solver_contract`、`courtyard_three_axes_pass` |
+| A7 棟 | `gfp-program` の `Wing` 集約・棟別配置・視線の棟重心参照が実装済み | `cad-core` 単体の上位グループ保存は未実装。設計条件の棟情報は `design-spec` 側が保持 | `wing`/`pack` 単体、中庭スタジオの棟内配置 |
+| A8 素材 | program 別床/壁仕上げ、`floor-by-room`、primary 素材、配布済み素材の forbidden 照合 | 外壁形状未生成のため `external-skin`/`internal`/`details` は未配布。材料名の照合であり性能判定ではない | `translate`/`material_check`/`unsupported` 単体 |
+| A9 原則・参照 | `Project.design_intent` に JSON で保持 | 新しい原則別の幾何 rubric は未選択。`GfpProject`/KDL とは粒度が異なる | `courtyard_design_intent_persisted` |
+| A10 屋根・遮音・タグ | `design-spec` で読み取り、未対応警告で残る要求を示す | `cad-core` への専用 field 配布・屋根造形・遮音性能計算は未実装 | `parse`/`unsupported` |
 
 ## 検証
 

@@ -4,7 +4,7 @@
 > **Related**: spec/guide 26、design 23・25、設計記録
 > **対象**: `crates/integrations/gfp-case-store/src/store.rs`、`crates/integrations/gfp-case-store/src/store/references.rs`
 
-`CaseFile`が積算の保存索引と案別ファイルを所有する。業務モデルのschema版6と
+`CaseFile`が積算の保存索引と案別ファイルを所有する。業務モデルのschema版（`gfp_case_format::SESSIONS_VERSION`）と
 `gfp-case-format`の単体文書版1は維持し、ディスクの積算索引だけを文書版2にする。
 この版を知らない旧CaseFileは読取・保存前の再読で停止する。
 

@@ -1,8 +1,8 @@
 # 19. 積算へ登録しない比較用 PDF の読取
 
 > **Status**: Draft
-> **Related**: [`LOCAL-FIRST.md`](../LOCAL-FIRST.md)、[`PROJECT-SOURCES.md`](../PROJECT-SOURCES.md)
-> **対象**: `crates/gfp-estimate/src/estimate_session/`
+> **Related**: [`ARCHITECTURE.md`](../ARCHITECTURE.md)、[`design/29-estimate-documents.md`](29-estimate-documents.md)
+> **対象**: `crates/estimate/gfp-estimate/src/estimate_session/`
 
 ## 目的と境界
 

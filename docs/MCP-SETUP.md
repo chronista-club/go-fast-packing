@@ -14,7 +14,7 @@ Go Fast Packing (GFP) の各専門エンジンは、すべて**完全ローカ�
 | `gfp-plan` | `gfp-plan` (`cad-plan`) | 建築 CAD 正本 `<案件>/GFP/plan.gfp` の編集・平面/アクソメ/展開図 SVG・清書 PDF・DXF/GLB 出力・展開図からの数量算出 |
 | `gfp-law` | `gfp-law` | 日本建築関連法令コーパスの階層ツリー探索・条文参照 |
 
-バイナリの探索順（環境変数 `GFP_*_BIN` → `gfp-app` の隣 → アプリサポート `bin/` → `PATH`）と保存構造の詳細は [`LOCAL-FIRST.md`](./LOCAL-FIRST.md) および [`guide/desktop-release.md`](./guide/desktop-release.md) を参照してください。
+バイナリの探索順（環境変数 `GFP_*_BIN` → `gfp-app` の隣 → アプリサポート `bin/` → `PATH`）と保存構造の詳細は [`ARCHITECTURE.md`](./ARCHITECTURE.md) および [`guide/desktop-release.md`](./guide/desktop-release.md) を参照してください。
 
 ---
 

@@ -1,8 +1,8 @@
 # 38. パッケージ別の利用権限と共通の成果品出力
 
-> **Status**: Draft — 単位1（画面の区分）とデスクトップの共通「成果品・納品」画面（単位2のデスクトップ入口、spec 39 単位4）を実装。HTTP有料条件の置換・専門の利用権限・決済接続は未実施
-> **Related**: spec 38、spec 39、design 22、設計記録、設計記録、設計記録
-> **対象**: `apps/desktop/ui/src/shell/`、`apps/desktop/ui/src/workspace/{delivery.ts,components/DeliveryScreen.tsx}`、`apps/desktop/native/src/auth/`、`crates/estimate/gfp-estimate/src/{subscriptions,stripe,api.rs,estimate_session/routes.rs}`、`apps/web-legacy/src/`
+> **Status**: Retired — OSS ローカルファースト化に伴い CreoID・Stripe / Apple パッケージ課金構想と旧 HTTP 課金層を廃止。`shell/packages.ts` の 10 画面区分と `DeliveryScreen`（`screen: "delivery"`）の契約は [design 22](22-package-workspace.md)・[design 39](39-cad-workspace.md) で維持
+> **Related**: [spec 38](../spec/38-package-access.md)、[spec 39](../spec/39-cad-workspace.md)、[design 22](22-package-workspace.md)
+> **対象（当時の記録）**: `apps/desktop/ui/src/shell/`、`apps/desktop/ui/src/workspace/{delivery.ts,components/DeliveryScreen.tsx}`、`apps/desktop/native/src/auth/`
 
 ## 現状との違い
 

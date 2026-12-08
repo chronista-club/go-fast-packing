@@ -3,16 +3,18 @@
 **Name**: GFP Blueprint (旧称: GFP Data Model / GDM、2026-04-21 改称)
 **Version**: 0.1 (draft) — see `CHANGELOG.md` for history
 **Status**: Draft — stabilization target **v1.0**
-**License**: Proprietary — All Rights Reserved (ソースコード・文書) + Trademark 保留 ("GFP Blueprint" / "GFP Certified") — 詳細は `LICENSE` / `TRADEMARK.md`
-**GFP Format**: KDL (KDL Document Language v2, https://kdl.dev) — unison-kdl を reference parser とする
+**License**: Apache-2.0（商標は `TRADEMARK.md` を参照 — 詳細は [`LICENSE`](../LICENSE) / [`TRADEMARK.md`](../TRADEMARK.md)）
+**GFP Format**: KDL (KDL Document Language v2, https://kdl.dev) — `club-kdl` を reference parser とする
 **Layered Structure**:
 - **GFP Schema** — 型・構造の定義 (この文書の §2-§4)
-- **GFP Format** — 物理表現 (KDL、拡張子 `.kdl` / 将来 `.gfp`)
+- **GFP Format** — 物理表現 (KDL、拡張子 `.kdl` / `.gfp`)
 - **GFP Model** — 特定プロジェクトのデータ実体 (instance)
-**Reference parser**: `unison-kdl` v0.3 (chronista-club/unison-kdl) via `#[derive(KdlDeserialize, KdlSerialize)]`
-**Reference implementation**: `crates/cad-core` (Rust) in this repository
+**Reference parser**: `club-kdl` v0.17 (`chronista-club/club-kdl`) via `#[derive(KdlDeserialize, KdlSerialize)]`
+**Reference implementation**: `crates/cad/cad-core` (Rust) in this repository
 **Design axis**: 我々の定義 (C1) × 日本 BIM/法令 (C2) × 世界基準 (C3 reserved) × Visualization (C4 derivation)
-**Purpose**: GFP の Project を SSOT (Single Source of Truth) として成文化し、外部連携の共通契約とする。
+**Purpose**: `cad-core` の `Project` ドメインモデルと `.gfp` multi-group bundle 構造を成文化し、外部出力（DXF / GLB / STL）およびプログラム配置（`gfp-program`）の共通契約とする。
+
+> **注記（`<案件>/GFP/plan.gfp` との役割分担）**: 案件フォルダ内で日常的に編集・清書する建築 CAD 文書の正本は点を共有する KDL 文書 `plan.gfp`（[`spec/16-cad-plan.md`](spec/16-cad-plan.md) / [`design/16-cad-plan.md`](design/16-cad-plan.md)）であり、`cad-plan::bridge` から本書の `cad-core::Building` へ一方向に変換して DXF / GLB 等の派生物を生成します。
 
 ---
 
@@ -23,10 +25,9 @@
 3. [Dependency Graph](#3-dependency-graph)
 4. [Entity Catalog](#4-entity-catalog)
 5. [Phase Partitioning](#5-phase-partitioning)
-6. [Open Questions](#6-open-questions)
+6. [Design Decisions](#6-design-decisions)
 7. [Full Example](#7-full-example)
-8. [Next Steps](#8-next-steps)
-9. [GFP Format (.gfp) Bundle Structure](#9-gfp-format-gfp-bundle-structure)
+8. [GFP Format (.gfp) Bundle Structure](#8-gfp-format-gfp-bundle-structure)
 
 ---
 
@@ -486,9 +487,9 @@ swing-window / sliding-window / fixed-window / shutter
 
 ---
 
-## 6. Open Questions
+## 6. Design Decisions
 
-| # | 論点 | 提案決定 |
+| # | 論点 | 確定仕様 |
 |---|---|---|
 | S1 | `id` を `#[kdl(property)]` で serialize or `#[kdl(skip)]` か | **property** — round-trip 性、空なら v7 生成 |
 | S2 | top-level に `gfp-project version` 必要か | **必要** — schema version 判定 |
@@ -579,27 +580,13 @@ project id="019da6cb-8597-79e2-906d-35eb854897b1" name="サンプル商業施設
 
 ---
 
-## 8. Next Steps
-
-1. **このスペックをレビュー・承認**
-2. `cad-core` に Rust 型追加:
-   - `Project` 新設 (id, name, source, llm_interpretation, revisions, site, building)
-   - `Source` / `LlmInterpretation` / `Revision` / `Site` 新設
-   - 既存 `Building` / `Floor` / `Wall` / `Space` / `Opening` に `#[derive(KdlDeserialize, KdlSerialize)]` + `#[kdl(...)]`
-3. `unison-kdl` を workspace dependency 追加
-4. round-trip test (サンプル JSON → Project → KDL → Project → JSON 一致)
-5. round-trip example で検証 (`cargo run -p cad-core --example residence14_kdl_roundtrip`)
-6. `cad-mcp` に `cad_save_kdl` / `cad_load_kdl` tool 追加
-
----
-
-## 9. GFP Format (.gfp) Bundle Structure
+## 8. GFP Format (.gfp) Bundle Structure
 
 `.gfp` は **KDL superset** として定義される GFP-aware な拡張子。単一テキスト
 ファイルに **複数 top-level group を並べる** ことで、zip 化せず bundle 表現が
 可能 (IFC-STEP と同じ哲学)。
 
-### 9.1 拡張子と MIME type
+### 8.1 拡張子と MIME type
 
 | 拡張子 | MIME type | 用途 |
 |---|---|---|
@@ -609,7 +596,7 @@ project id="019da6cb-8597-79e2-906d-35eb854897b1" name="サンプル商業施設
 `.gfp` は pure KDL parser でも **無害に読める**。GFP 特有の top-level groups を
 認識できるのは GFP-aware parser (cad-core) のみ。
 
-### 9.2 Top-level Groups
+### 8.2 Top-level Groups
 
 ```kdl
 // hello.gfp — 最小形 (project 1 本)
@@ -653,7 +640,7 @@ metadata {                                     // ファイル自体の情報
 }
 ```
 
-### 9.3 Top-level group 一覧 (Phase 1)
+### 8.3 Top-level group 一覧 (Phase 1)
 
 | group | 責務 | 必須 | 補足 |
 |---|---|---|---|
@@ -663,7 +650,7 @@ metadata {                                     // ファイル自体の情報
 | `history` | revision chain (AI/人間混在) | optional | Axis B 承認の物理形 |
 | `metadata` | file レベル情報 | optional | slug, version, timestamps |
 
-### 9.3.1 Asset format 対応状況 (多形式派生物)
+### 8.3.1 Asset format 対応状況 (多形式派生物)
 
 GFP は 1 つの Blueprint から複数の派生物を吐けるよう設計。`assets` group に
 以下の形式を列挙可能:
@@ -680,21 +667,17 @@ USD (`.usdz` / `.usd`) は特に AR / Vision Pro 対応で重要 — 建築提�
 "スマホの Quick Look で体験" させる導線として Axis C (縁) の視野を広げる。
 `cad-usdz` crate は本線 Phase 2 で実装予定。
 
-### 9.4 拡張規則 (Phase 2+)
+### 8.4 拡張規則 (Phase 2+)
 
 - 新しい top-level group (例: `simulation`, `cost-estimate`, `permission`)
   を追加する時は、本文書に登録してから実装
 - 未知の top-level group は GFP-aware parser で **警告 + skip** (fail-open)
 - `gfp-format-version` 偶数 = 公式、奇数 = 実験/他者 (JSON Schema registry パターン)
 
-### 9.5 サンプル
+### 8.5 サンプルとフィクスチャ
 
-公開サンプル:
+リポジトリ内の参照フィクスチャ・公開モデル:
 
-- `viewer/samples/residence14.gfp` (74.5 m² 住宅)
-
-実案件由来のサンプル 3 本 (商業 2,165 / 1,781 / 739.5 m²) は 2026-08-29 に
-git 管理外 (`user_data/viewer-models/`) へ退避した (ローカルファースト方針)。
-
-公開 URL: `https://gfp.works/viewer/samples/{slug}.gfp`
+- `sample/courtyard-house/`（プログラム配置 & Blueprint 検証サンプル）
+- `apps/portal/public/models/`（公開サイト 3D 線画プレビュー用 `.glb`）
 
