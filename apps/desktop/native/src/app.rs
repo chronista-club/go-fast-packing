@@ -528,15 +528,14 @@ pub fn run() -> anyhow::Result<()> {
                                 }
                                 _ => Some("停止できる Gemini の会話がありません".to_string()),
                             };
-                            if let Some(message) = err {
+                            if let Some(message) = &err {
                                 tracing::warn!(target: "echoes", "stop_turn failed: {message}");
-                                let event = EchoesEvent::Error { message };
-                                let _ = proxy.send_event(UserEvent::Eval(echoes_event_to_js(
-                                    &project_id,
-                                    &event,
-                                )));
                             }
-                            let _ = request_id;
+                            let _ = proxy.send_event(UserEvent::Eval(stop_turn_to_js(
+                                &project_id,
+                                request_id.as_deref(),
+                                err.as_deref(),
+                            )));
                         }
                         EchoesCommand::AcceptDisclaimer => {
                             ai_settings::accept_disclaimer();
@@ -1730,6 +1729,15 @@ fn echoes_mcp_auth_to_js(
     appearance_window::event_js("gfp:echoes-mcp-auth", &detail)
 }
 
+fn stop_turn_to_js(project_id: &str, request_id: Option<&str>, error: Option<&str>) -> String {
+    let detail = serde_json::json!({
+        "project_id": project_id,
+        "request_id": request_id,
+        "error": error,
+    });
+    appearance_window::event_js("gfp:stop-turn", &detail)
+}
+
 fn emit_mcp_auth(mcp_auth: &Arc<McpAuth>, proxy: &EventLoopProxy<UserEvent>, error: Option<&str>) {
     mcp_auth.refresh();
     let local_bin = mcp_auth
@@ -2107,7 +2115,9 @@ async fn echoes_submit(
                                 }
                                 if matches!(
                                     ev,
-                                    EchoesEvent::TurnCompleted { .. } | EchoesEvent::Error { .. }
+                                    EchoesEvent::TurnCompleted { .. }
+                                        | EchoesEvent::Error { .. }
+                                        | EchoesEvent::EngineExited { .. }
                                 ) {
                                     current.activity.finish(&pump_project, generation);
                                 }
@@ -2425,5 +2435,17 @@ mod tests {
     #[test]
     fn default_model_is_opus_alias() {
         assert_eq!(DEFAULT_MODEL, "opus");
+    }
+
+    #[test]
+    fn stop_turn_event_preserves_request_id_and_error() {
+        let js = stop_turn_to_js("case-a", Some("req-1"), Some("停止失敗"));
+        assert!(js.contains("\"gfp:stop-turn\""));
+        let start = js.find("{detail:").unwrap() + "{detail:".len();
+        let end = js.rfind("}));").unwrap();
+        let detail: serde_json::Value = serde_json::from_str(&js[start..end]).unwrap();
+        assert_eq!(detail["project_id"], "case-a");
+        assert_eq!(detail["request_id"], "req-1");
+        assert_eq!(detail["error"], "停止失敗");
     }
 }

@@ -208,6 +208,12 @@ export interface AgyConfigEvent {
   config: AgyConfigView;
 }
 
+export interface StopTurnEvent {
+  project_id: string;
+  request_id?: string | null;
+  error?: string | null;
+}
+
 export function agyOptionLabel(id: string, fallbackName: string): string {
   switch (id) {
     case "model":
@@ -410,6 +416,8 @@ export function foldInto(s: ChatState, ev: EchoesEvent): void {
       }
       break;
     case "engine_exited":
+      s.streaming = false;
+      s.pendingPermissions = [];
       if (s.codexQueue) { s.codexQueue.ready = false; s.codexQueue.turn_id = null; }
       break;
     case "codex_config":
