@@ -2,7 +2,7 @@
 use crate::confirmations::{Receipt, selected};
 use crate::{
     codec::{self, Kind},
-    history::{Archive, State},
+    history::{Archive, PrepareInput, State},
     store::CaseFile,
 };
 use anyhow::{Result, ensure};
@@ -187,10 +187,12 @@ fn execute_inner(
             let state = archive.prepare_with_request(
                 locked.witness(),
                 &request.target,
-                Some(&old),
-                Some(&new),
-                prior.as_ref(),
-                Some(request),
+                PrepareInput {
+                    old: Some(&old),
+                    new: Some(&new),
+                    prior: prior.as_ref(),
+                    request: Some(request),
+                },
                 open,
             )?;
             let current = Version {

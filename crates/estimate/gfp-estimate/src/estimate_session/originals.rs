@@ -82,13 +82,18 @@ pub async fn intake_local(
     Ok((persist_original(docs_dir, src).await?, None))
 }
 
-enum Probe {
-    Verified(OpenedOriginal),
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ProbeFailure {
     Mismatch,
     Missing,
     Dataless,
     /// ハッシュ照合も私有コピーと同じ上限に収める。
     Oversized,
+}
+
+enum Probe {
+    Verified(OpenedOriginal),
+    Failed(ProbeFailure),
 }
 
 // mtime は復元できるため ctime も照合し、rename による別ファイルへの差し替えは inode/device で検出する。
@@ -148,61 +153,113 @@ fn hash_original(reader: &mut impl Read, max_bytes: u64) -> std::io::Result<Stri
     Ok(hex::encode(hasher.finalize()))
 }
 
-fn probe(sha: &str, root: &Path, relative: &Path) -> Probe {
-    let p = root.join(relative);
-    // open 自体が File Provider の暗黙ダウンロードを起こす前に確認し、open 後に fd 側でも再確認する。
-    let Ok(metadata) = std::fs::symlink_metadata(&p) else {
-        return Probe::Missing;
-    };
-    if case_sources::is_dataless(&metadata) {
-        return Probe::Dataless;
+/// 第 1 段証跡: `open` が File Provider の暗黙ダウンロードを誘発する前に `symlink_metadata` で `dataless`・上限超過を除外したパス。
+struct PrecheckedPath<'a> {
+    root: &'a Path,
+    relative: &'a Path,
+    source_path: PathBuf,
+}
+
+impl<'a> PrecheckedPath<'a> {
+    fn verify_before_open(root: &'a Path, relative: &'a Path) -> Result<Self, ProbeFailure> {
+        let source_path = root.join(relative);
+        let metadata =
+            std::fs::symlink_metadata(&source_path).map_err(|_| ProbeFailure::Missing)?;
+        if case_sources::is_dataless(&metadata) {
+            return Err(ProbeFailure::Dataless);
+        }
+        if metadata.len() > MAX_ORIGINAL_BYTES {
+            return Err(ProbeFailure::Oversized);
+        }
+        Ok(Self {
+            root,
+            relative,
+            source_path,
+        })
     }
-    if metadata.len() > MAX_ORIGINAL_BYTES {
-        return Probe::Oversized;
+
+    fn open_and_recheck_fd(self) -> Result<PostOpenCheckedFd, ProbeFailure> {
+        let file = crate::file_boundary::open_read(self.root, self.relative)
+            .map_err(|_| ProbeFailure::Missing)?;
+        let metadata = file.metadata().map_err(|_| ProbeFailure::Missing)?;
+        if case_sources::is_dataless(&metadata) {
+            return Err(ProbeFailure::Dataless);
+        }
+        if metadata.len() > MAX_ORIGINAL_BYTES {
+            return Err(ProbeFailure::Oversized);
+        }
+        Ok(PostOpenCheckedFd {
+            file,
+            source_path: self.source_path,
+            stat: stamp(&metadata),
+        })
     }
-    let Ok(mut file) = crate::file_boundary::open_read(root, relative) else {
-        return Probe::Missing;
-    };
-    let Ok(metadata) = file.metadata() else {
-        return Probe::Missing;
-    };
-    if case_sources::is_dataless(&metadata) {
-        return Probe::Dataless;
-    }
-    if metadata.len() > MAX_ORIGINAL_BYTES {
-        return Probe::Oversized;
-    }
-    let stat = stamp(&metadata);
-    let key = (p.clone(), sha.to_ascii_lowercase());
-    let cached = verified()
-        .lock()
-        .ok()
-        .is_some_and(|m| m.get(&key) == Some(&stat));
-    if !cached {
-        let actual_sha = match hash_original(&mut file, MAX_ORIGINAL_BYTES) {
-            Ok(sha) => sha,
-            Err(error) if error.kind() == std::io::ErrorKind::InvalidData => {
-                return Probe::Oversized;
+}
+
+/// 第 2 段証跡: `file_boundary::open_read` 後に開いた fd 自身の `metadata` で `dataless`・サイズ上限を再確認した状態。
+struct PostOpenCheckedFd {
+    file: std::fs::File,
+    source_path: PathBuf,
+    stat: Stamp,
+}
+
+impl PostOpenCheckedFd {
+    fn verify_content_and_stamp(
+        mut self,
+        expected_sha: &str,
+    ) -> Result<VerifiedOriginalFd, ProbeFailure> {
+        let key = (self.source_path.clone(), expected_sha.to_ascii_lowercase());
+        let cached = verified()
+            .lock()
+            .ok()
+            .is_some_and(|m| m.get(&key) == Some(&self.stat));
+        if !cached {
+            let actual_sha = match hash_original(&mut self.file, MAX_ORIGINAL_BYTES) {
+                Ok(sha) => sha,
+                Err(error) if error.kind() == std::io::ErrorKind::InvalidData => {
+                    return Err(ProbeFailure::Oversized);
+                }
+                Err(_) => return Err(ProbeFailure::Missing),
+            };
+            if !actual_sha.eq_ignore_ascii_case(expected_sha)
+                || self
+                    .file
+                    .metadata()
+                    .map_or(true, |after| stamp(&after) != self.stat)
+            {
+                return Err(ProbeFailure::Mismatch);
             }
-            Err(_) => return Probe::Missing,
-        };
-        if !actual_sha.eq_ignore_ascii_case(sha)
-            || file.metadata().map_or(true, |after| stamp(&after) != stat)
-        {
-            return Probe::Mismatch;
+            if let Ok(mut cache) = verified().lock() {
+                cache.insert(key, self.stat);
+            }
+            if self.file.rewind().is_err() {
+                return Err(ProbeFailure::Missing);
+            }
         }
-        if let Ok(mut cache) = verified().lock() {
-            cache.insert(key, stat);
-        }
-        if file.rewind().is_err() {
-            return Probe::Missing;
-        }
+        Ok(VerifiedOriginalFd {
+            file: self.file,
+            source_path: self.source_path,
+            verified_stamp: self.stat,
+        })
     }
-    Probe::Verified(OpenedOriginal {
-        file,
-        source_path: p,
-        verified_stamp: stat,
-    })
+}
+
+/// 最終証跡: open 前検査・open 後 fd 再検査・SHA-256 照合・読取後 stamp 不変確認をすべて通過した原本 fd。
+/// [`OpenedOriginal`] は本型からのみ生成できる。
+struct VerifiedOriginalFd {
+    file: std::fs::File,
+    source_path: PathBuf,
+    verified_stamp: Stamp,
+}
+
+fn probe(sha: &str, root: &Path, relative: &Path) -> Probe {
+    let result = PrecheckedPath::verify_before_open(root, relative)
+        .and_then(PrecheckedPath::open_and_recheck_fd)
+        .and_then(|fd| fd.verify_content_and_stamp(sha));
+    match result {
+        Ok(verified_fd) => Probe::Verified(OpenedOriginal::from_verified(verified_fd)),
+        Err(failure) => Probe::Failed(failure),
+    }
 }
 
 #[derive(Debug)]
@@ -210,6 +267,16 @@ pub struct OpenedOriginal {
     file: std::fs::File,
     source_path: PathBuf,
     verified_stamp: Stamp,
+}
+
+impl OpenedOriginal {
+    fn from_verified(verified: VerifiedOriginalFd) -> Self {
+        Self {
+            file: verified.file,
+            source_path: verified.source_path,
+            verified_stamp: verified.verified_stamp,
+        }
+    }
 }
 
 pub fn resolve_original(
@@ -244,22 +311,22 @@ pub fn resolve_original(
             };
             match probe(sha, case.case_dir(), relative_path) {
                 Probe::Verified(file) => return Ok(file),
-                Probe::Dataless => {
+                Probe::Failed(ProbeFailure::Dataless) => {
                     dataless.get_or_insert(relative);
                 }
-                Probe::Oversized => oversized = true,
-                Probe::Mismatch | Probe::Missing => {}
+                Probe::Failed(ProbeFailure::Oversized) => oversized = true,
+                Probe::Failed(ProbeFailure::Mismatch | ProbeFailure::Missing) => {}
             }
         }
     }
     let copy = format!("{sha}.pdf");
     match probe(sha, docs_dir, Path::new(&copy)) {
         Probe::Verified(file) => return Ok(file),
-        Probe::Dataless => {
+        Probe::Failed(ProbeFailure::Dataless) => {
             dataless.get_or_insert(copy);
         }
-        Probe::Oversized => oversized = true,
-        Probe::Mismatch | Probe::Missing => {}
+        Probe::Failed(ProbeFailure::Oversized) => oversized = true,
+        Probe::Failed(ProbeFailure::Mismatch | ProbeFailure::Missing) => {}
     }
     anyhow::ensure!(
         !oversized,
@@ -652,6 +719,42 @@ mod tests {
         assert!(
             err.contains("改訂"),
             "size + mtime を戻しても再ハッシュされる: {err}"
+        );
+    }
+
+    #[test]
+    fn two_stage_witness_rejects_post_open_oversize_or_content_swap() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let pdf = root.join("A-01.pdf");
+        std::fs::write(&pdf, b"%PDF v1").unwrap();
+        let (sha, _) = sha256_and_size(&pdf).unwrap();
+
+        let prechecked = PrecheckedPath::verify_before_open(root, Path::new("A-01.pdf"))
+            .expect("open 前検査通過");
+        // open 前の検査と実際の open_read の間（TOCTOU 窓）で上限超過ファイルに差し替わったケースを再現
+        std::fs::File::create(&pdf)
+            .unwrap()
+            .set_len(MAX_ORIGINAL_BYTES + 1)
+            .unwrap();
+        assert!(
+            matches!(
+                prechecked.open_and_recheck_fd(),
+                Err(ProbeFailure::Oversized)
+            ),
+            "open 後の fd 再検査で上限超過を確実に遮断する"
+        );
+
+        std::fs::write(&pdf, b"%PDF v1").unwrap();
+        let prechecked2 = PrecheckedPath::verify_before_open(root, Path::new("A-01.pdf")).unwrap();
+        std::fs::write(&pdf, b"%PDF swapped before open").unwrap();
+        let post_open = prechecked2.open_and_recheck_fd().unwrap();
+        assert!(
+            matches!(
+                post_open.verify_content_and_stamp(&sha),
+                Err(ProbeFailure::Mismatch)
+            ),
+            "open 前に内容が差し替わった fd は VerifiedOriginalFd へ昇格できない"
         );
     }
 }

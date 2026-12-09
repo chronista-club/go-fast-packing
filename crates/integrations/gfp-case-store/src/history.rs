@@ -91,6 +91,13 @@ fn revision(session: &Value) -> Result<u64> {
         .filter(|n| *n > 0)
         .ok_or_else(|| anyhow::anyhow!("積算の版番号が不正です"))
 }
+pub(crate) struct PrepareInput<'a> {
+    pub old: Option<&'a Value>,
+    pub new: Option<&'a Value>,
+    pub prior: Option<&'a State>,
+    pub request: Option<&'a UpdateRequest>,
+}
+
 impl Archive {
     pub fn new(root: &Path, estimate_dir: &Path) -> Result<Self> {
         let dir = boundary::relative(root, estimate_dir)?.to_path_buf();
@@ -441,7 +448,17 @@ impl Archive {
         prior: Option<&State>,
         open: impl FnMut(&Value) -> Result<File>,
     ) -> Result<State> {
-        self.prepare_with_request(lock, target, old, new, prior, None, open)
+        self.prepare_with_request(
+            lock,
+            target,
+            PrepareInput {
+                old,
+                new,
+                prior,
+                request: None,
+            },
+            open,
+        )
     }
 
     /// 現在値と採用済み鎖を検証して、呼出元の操作ID・期待版を照合する。
@@ -489,12 +506,15 @@ impl Archive {
         &self,
         lock: ExclusiveLockWitness<'_>,
         target: &Target,
-        old: Option<&Value>,
-        new: Option<&Value>,
-        prior: Option<&State>,
-        request: Option<&UpdateRequest>,
+        input: PrepareInput<'_>,
         mut open: impl FnMut(&Value) -> Result<File>,
     ) -> Result<State> {
+        let PrepareInput {
+            old,
+            new,
+            prior,
+            request,
+        } = input;
         let before = if let Some(prior) = prior {
             ensure!(!prior.deleted, "削除済み案のIDは再使用できません");
             let versions = self.versions(prior, target)?;
