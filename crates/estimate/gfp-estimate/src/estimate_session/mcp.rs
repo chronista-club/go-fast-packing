@@ -75,14 +75,13 @@ fn pin_status_fields(
     m.insert(
         "pinned".into(),
         status
-            .pinned
-            .as_ref()
+            .pinned()
             .map(|s| s.to_pinned_json())
             .unwrap_or(serde_json::Value::Null),
     );
     if behind {
         let pdf_changed = status.pdf_changed();
-        m.insert("latest_snapshot".into(), status.latest.to_pinned_json());
+        m.insert("latest_snapshot".into(), status.latest().to_pinned_json());
         m.insert("pdf_changed".into(), json!(pdf_changed));
         m.insert(
             "hint".into(),
@@ -1971,7 +1970,7 @@ mod quantity_confirmation_tests {
 
 #[cfg(test)]
 mod pin_status_tests {
-    use super::super::case_sources::{PinStatus, SnapshotMin};
+    use super::super::case_sources::{LoadedLedger, SnapshotMin};
     use super::*;
 
     fn snap(id: &str, received_at: &str, shas: &[&str]) -> SnapshotMin {
@@ -1985,10 +1984,12 @@ mod pin_status_tests {
 
     #[test]
     fn get_session_pin_fields() {
-        let behind = PinStatus {
-            latest: snap("new", "2026-07-15", &["a", "b"]),
-            pinned: Some(snap("old", "2026-06-30", &["a"])),
-        };
+        let behind = LoadedLedger::from_snapshots(vec![
+            snap("old", "2026-06-30", &["a"]),
+            snap("new", "2026-07-15", &["a", "b"]),
+        ])
+        .pin_status("old")
+        .unwrap();
         let v = serde_json::Value::Object(pin_status_fields(&behind));
         assert_eq!(v["pin_behind"], true);
         assert_eq!(v["pinned"]["snapshot_id"], "old");
@@ -1998,19 +1999,20 @@ mod pin_status_tests {
         assert_eq!(v["pdf_changed"], true);
         assert_eq!(v["hint"], PIN_BEHIND_HINT);
 
-        let behind_no_pdf = PinStatus {
-            latest: snap("new", "2026-07-15", &["a"]),
-            pinned: Some(snap("old", "2026-06-30", &["a"])),
-        };
+        let behind_no_pdf = LoadedLedger::from_snapshots(vec![
+            snap("old", "2026-06-30", &["a"]),
+            snap("new", "2026-07-15", &["a"]),
+        ])
+        .pin_status("old")
+        .unwrap();
         let v = serde_json::Value::Object(pin_status_fields(&behind_no_pdf));
         assert_eq!(v["pin_behind"], true);
         assert_eq!(v["pdf_changed"], false);
         assert_eq!(v["hint"], PIN_BEHIND_NO_PDF_HINT);
 
-        let current = PinStatus {
-            latest: snap("new", "2026-07-15", &["a"]),
-            pinned: Some(snap("new", "2026-07-15", &["a"])),
-        };
+        let current = LoadedLedger::from_snapshots(vec![snap("new", "2026-07-15", &["a"])])
+            .pin_status("new")
+            .unwrap();
         let v = serde_json::Value::Object(pin_status_fields(&current));
         assert_eq!(v["pin_behind"], false);
         assert_eq!(v["pinned"]["snapshot_id"], "new");
@@ -2021,10 +2023,9 @@ mod pin_status_tests {
         assert!(v.get("hint").is_none());
         assert!(v.get("pdf_changed").is_none());
 
-        let unknown = PinStatus {
-            latest: snap("new", "2026-07-15", &["a"]),
-            pinned: None,
-        };
+        let unknown = LoadedLedger::from_snapshots(vec![snap("new", "2026-07-15", &["a"])])
+            .pin_status("missing")
+            .unwrap();
         let v = serde_json::Value::Object(pin_status_fields(&unknown));
         assert_eq!(v["pin_behind"], true);
         assert!(v["pinned"].is_null());

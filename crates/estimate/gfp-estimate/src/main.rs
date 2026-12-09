@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 mod delivery;
 use gfp_estimate_core::estimate;
 mod estimate_session;

@@ -53,13 +53,57 @@ impl SnapshotMin {
     }
 }
 
+/// 1 回の `sources.kdl` 読取から復元された資料台帳スナップショット証跡。
+/// [`PinStatus`] は本型を消費する [`Self::pin_status`] からしか構築できず、複数回読取を跨いだ不整合比較を型で封じる。
+#[derive(Debug, Clone)]
+pub struct LoadedLedger {
+    snapshots: Vec<SnapshotMin>,
+}
+
+impl LoadedLedger {
+    #[cfg(test)]
+    pub(crate) fn from_snapshots(snapshots: Vec<SnapshotMin>) -> Self {
+        Self { snapshots }
+    }
+
+    pub fn into_latest(mut self) -> Option<SnapshotMin> {
+        self.snapshots.pop()
+    }
+
+    pub fn pin_status(self, pin: &str) -> Option<PinStatus> {
+        let pinned = self.snapshots.iter().find(|s| s.id == pin).cloned();
+        let latest = self.snapshots.into_iter().last()?;
+        Some(PinStatus { latest, pinned })
+    }
+
+    fn paths_for_sha256(&self, sha256: &str) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for snap in self.snapshots.iter().rev() {
+            for f in &snap.files {
+                if f.sha256.as_deref() == Some(sha256) && !out.contains(&f.path) {
+                    out.push(f.path.clone());
+                }
+            }
+        }
+        out
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct PinStatus {
-    pub latest: SnapshotMin,
-    pub pinned: Option<SnapshotMin>,
+    latest: SnapshotMin,
+    pinned: Option<SnapshotMin>,
 }
 
 impl PinStatus {
+    pub fn latest(&self) -> &SnapshotMin {
+        &self.latest
+    }
+
+    pub fn pinned(&self) -> Option<&SnapshotMin> {
+        self.pinned.as_ref()
+    }
+
     pub fn behind(&self) -> bool {
         self.pinned.as_ref().is_none_or(|p| p.id != self.latest.id)
     }
@@ -101,7 +145,7 @@ impl CaseSources {
         self.case_dir.join(GFP_DIR).join(SOURCES_KDL)
     }
 
-    fn load(&self) -> Option<LedgerMin> {
+    pub fn load_ledger(&self) -> Option<LoadedLedger> {
         let path = self.ledger_path();
         let value =
             match gfp_case_store::store::CaseFile::new(&path, gfp_case_store::codec::Kind::Sources)
@@ -116,7 +160,9 @@ impl CaseSources {
                 }
             };
         match serde_json::from_value::<LedgerMin>(value) {
-            Ok(l) => Some(l),
+            Ok(l) => Some(LoadedLedger {
+                snapshots: l.snapshots,
+            }),
             Err(e) => {
                 tracing::warn!(path = %path.display(), "sources.kdl を読めない (pin 無しで続行): {e}");
                 None
@@ -125,15 +171,11 @@ impl CaseSources {
     }
 
     pub fn latest_snapshot(&self) -> Option<SnapshotMin> {
-        self.load()?.snapshots.pop()
+        self.load_ledger()?.into_latest()
     }
 
-    // スキャン更新を挟んだ異なる台帳状態を比較しないよう、pin と latest は 1 回の読取から取得する。
     pub fn pin_status(&self, pin: &str) -> Option<PinStatus> {
-        let ledger = self.load()?;
-        let pinned = ledger.snapshots.iter().find(|s| s.id == pin).cloned();
-        let latest = ledger.snapshots.into_iter().last()?;
-        Some(PinStatus { latest, pinned })
+        self.load_ledger()?.pin_status(pin)
     }
 
     pub fn relative_path(&self, abs: &Path) -> Option<String> {
@@ -163,18 +205,8 @@ impl CaseSources {
     }
 
     pub fn paths_for_sha256(&self, sha256: &str) -> Vec<String> {
-        let Some(ledger) = self.load() else {
-            return Vec::new();
-        };
-        let mut out: Vec<String> = Vec::new();
-        for snap in ledger.snapshots.iter().rev() {
-            for f in &snap.files {
-                if f.sha256.as_deref() == Some(sha256) && !out.contains(&f.path) {
-                    out.push(f.path.clone());
-                }
-            }
-        }
-        out
+        self.load_ledger()
+            .map_or_else(Vec::new, |ledger| ledger.paths_for_sha256(sha256))
     }
 }
 
@@ -263,10 +295,10 @@ pub(crate) mod tests {
             st.pdf_changed(),
             "S-201 が増えている = 図面 PDF の集合が違う"
         );
-        assert_eq!(st.latest.id, new);
-        assert_eq!(st.pinned.as_ref().map(|p| p.id.as_str()), Some(old));
+        assert_eq!(st.latest().id, new);
+        assert_eq!(st.pinned().map(|p| p.id.as_str()), Some(old));
         assert_eq!(
-            st.pinned.as_ref().and_then(|p| p.received_at.as_deref()),
+            st.pinned().and_then(|p| p.received_at.as_deref()),
             Some("2026-06-30"),
             "pin 側の受領日も LLM に見せる"
         );
@@ -277,10 +309,15 @@ pub(crate) mod tests {
             st.behind(),
             "台帳に無い pin (台帳を作り直した) も『古い』扱い"
         );
-        assert!(st.pinned.is_none());
+        assert!(st.pinned().is_none());
         assert!(st.pdf_changed(), "分からなければ慎重側 (true)");
         let none = CaseSources::new(tmp.path().join("台帳なし"));
         assert!(none.pin_status(old).is_none(), "台帳が無ければ None");
+
+        let loaded = case.load_ledger().expect("単一読取証跡");
+        let equal_pin = loaded.pin_status(new).expect("スナップショット存在");
+        assert_eq!(equal_pin.pinned().map(|p| p.id.as_str()), Some(new));
+        assert!(!equal_pin.behind());
     }
 
     #[cfg(unix)]

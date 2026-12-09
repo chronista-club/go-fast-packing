@@ -608,6 +608,7 @@ pub fn run() -> anyhow::Result<()> {
         use tao::platform::macos::WindowExtMacOS;
         let size = window.inner_size();
         // SAFETY: main thread。WebView を作った直後で、窓は生きている。
+        #[allow(unsafe_code)]
         let attached = unsafe {
             crate::plan_gpu::host::Host::attach(window.ns_window(), size.width, size.height)
         };

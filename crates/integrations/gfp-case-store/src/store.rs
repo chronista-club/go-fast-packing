@@ -21,6 +21,16 @@ pub struct CaseFile {
 }
 
 /// closeだけではforkで継承されたfdにflockが残る。操作の終了時に明示解除する。
+///
+/// 共有/汎用 [`FileLock`] から排他証跡 [`gfp_estimate_core::update::ExclusiveLockWitness`] を偽造することはできない:
+/// ```compile_fail
+/// use gfp_case_store::store::FileLock;
+/// use gfp_estimate_core::update::ExclusiveLockWitness;
+///
+/// fn forge(shared: &FileLock) {
+///     let _ = ExclusiveLockWitness::from_guard(shared);
+/// }
+/// ```
 pub struct FileLock(File);
 impl FileLock {
     /// 既存のlockファイルを使う呼出元も、操作終了時の明示解除を共用する。
@@ -33,6 +43,71 @@ impl Drop for FileLock {
     fn drop(&mut self) {
         let _ = self.0.unlock();
     }
+}
+
+/// モジュール非公開の排他書込ガード。排他ロックと同一ロック下で読み直した現在値・正本パス識別情報を一体で所有する。
+struct ExclusiveCaseLock {
+    _lock: FileLock,
+    canonical_root: PathBuf,
+    canonical_kdl_path: PathBuf,
+    uses_default_lock_dir: bool,
+    current: Option<Value>,
+}
+
+// SAFETY: ExclusiveCaseLock は CaseFile::lock_and_read で排他 flock を取得した直後に同一ロック下で正本を再読取し、
+// 保存完了まで `_lock` を保持する本番コード唯一の正規排他ガードである。
+#[allow(unsafe_code)]
+unsafe impl gfp_estimate_core::update::ExclusiveLockGuard for ExclusiveCaseLock {
+    fn locked_case_root(&self) -> &Path {
+        &self.canonical_root
+    }
+
+    fn locked_snapshot(&self) -> Option<&Value> {
+        self.current.as_ref()
+    }
+}
+
+/// 排他ロック取得後に読み直した正本値と排他証跡を束ねるトランザクション文脈。
+pub struct LockedCase<'lock> {
+    witness: gfp_estimate_core::update::ExclusiveLockWitness<'lock>,
+    kind: Kind,
+    canonical_kdl_path: &'lock Path,
+    uses_default_lock_dir: bool,
+}
+
+impl<'lock> LockedCase<'lock> {
+    pub fn witness(&self) -> gfp_estimate_core::update::ExclusiveLockWitness<'lock> {
+        self.witness
+    }
+
+    pub(crate) fn kind(&self) -> Kind {
+        self.kind
+    }
+
+    pub(crate) fn canonical_kdl_path(&self) -> &'lock Path {
+        self.canonical_kdl_path
+    }
+
+    pub(crate) fn uses_default_lock_dir(&self) -> bool {
+        self.uses_default_lock_dir
+    }
+
+    pub fn locked_before(&self) -> gfp_estimate_core::update::LockedBefore<'lock> {
+        self.witness.locked_before()
+    }
+
+    pub fn current(&self) -> Option<&'lock Value> {
+        self.witness.snapshot()
+    }
+
+    pub fn cloned_current(&self) -> Option<Value> {
+        self.witness.snapshot().cloned()
+    }
+}
+
+pub(super) struct ValidatedCaseWrite<'lock> {
+    _witness: gfp_estimate_core::update::ExclusiveLockWitness<'lock>,
+    pub(super) data: String,
 }
 
 fn absolute(path: PathBuf) -> PathBuf {
@@ -182,6 +257,38 @@ impl CaseFile {
         lock.lock().context("案件正本の排他を取得できません")?;
         Ok(FileLock(lock))
     }
+    fn lock_and_read(&self, wrap_read_err: bool) -> Result<ExclusiveCaseLock> {
+        let lock = self.lock()?;
+        let raw = if wrap_read_err {
+            self.read_unlocked()
+                .map_err(|e| anyhow::anyhow!("案件正本の形が読めない: {e}"))?
+        } else {
+            self.read_unlocked()?
+        };
+        let current = raw.map(|raw| codec::decode(self.kind, &raw)).transpose()?;
+        let canonical_root = self
+            .root
+            .canonicalize()
+            .context("案件境界ルートを正規化できません")?;
+        let canonical_parent = self
+            .path
+            .parent()
+            .ok_or_else(|| anyhow::anyhow!("正本の親ディレクトリがありません"))?
+            .canonicalize()
+            .context("正本の親ディレクトリを正規化できません")?;
+        let file_name = self
+            .path
+            .file_name()
+            .ok_or_else(|| anyhow::anyhow!("正本のファイル名がありません"))?;
+        let canonical_kdl_path = canonical_parent.join(file_name);
+        Ok(ExclusiveCaseLock {
+            _lock: lock,
+            canonical_root,
+            canonical_kdl_path,
+            uses_default_lock_dir: self.lock_dir.is_none(),
+            current,
+        })
+    }
     fn try_read_lock(&self) -> Result<Option<FileLock>> {
         self.lock_file(false)?
             .map(|lock| {
@@ -321,10 +428,26 @@ impl CaseFile {
         &self,
         update: impl FnOnce(Option<Value>) -> Result<(Value, R)>,
     ) -> Result<R> {
-        self.transaction_optional(|current| {
-            let (value, result) = update(current)?;
+        self.transaction_locked(|locked| update(locked.cloned_current()))
+    }
+
+    /// 排他証跡（[`LockedCase`]）を伴う更新トランザクション。`Archive::prepare` や遷移ガードの先行呼び出しに使う。
+    pub fn transaction_locked<R>(
+        &self,
+        update: impl FnOnce(&LockedCase<'_>) -> Result<(Value, R)>,
+    ) -> Result<R> {
+        self.transaction_mode(crate::mutation::Mode::Ordinary, |locked| {
+            let (value, result) = update(locked)?;
             Ok((Some(value), result))
         })
+    }
+
+    /// 排他証跡（[`LockedCase`]）を伴い、必要に応じて書込を省略できる更新トランザクション。
+    pub fn transaction_locked_optional<R>(
+        &self,
+        update: impl FnOnce(&LockedCase<'_>) -> Result<(Option<Value>, R)>,
+    ) -> Result<R> {
+        self.transaction_mode(crate::mutation::Mode::Ordinary, update)
     }
 
     /// 採用済み操作の照合など、排他下で読んだ結果によって書込を省く。
@@ -332,46 +455,60 @@ impl CaseFile {
         &self,
         update: impl FnOnce(Option<Value>) -> Result<(Option<Value>, R)>,
     ) -> Result<R> {
-        self.transaction_mode(crate::mutation::Mode::Ordinary, update)
+        self.transaction_locked_optional(|locked| update(locked.cloned_current()))
+    }
+
+    fn prepare_validated_write<'lock>(
+        &self,
+        before: gfp_estimate_core::update::LockedBefore<'lock>,
+        mode: crate::mutation::Mode<'_>,
+        value: &Value,
+    ) -> Result<ValidatedCaseWrite<'lock>> {
+        self.validate(value)?;
+        if self.kind == Kind::Sessions {
+            gfp_estimate_core::session::review_version::guard::transition(
+                before,
+                value,
+                mode.review_target(),
+            )?;
+            gfp_estimate_core::session::costing::guard::transition(
+                before,
+                value,
+                mode.costing_target(),
+            )?;
+        }
+        self.validate_costing_history(before.value(), value)?;
+        let data = codec::encode(self.kind, value)?;
+        ensure!(
+            codec::decode(self.kind, &data)? == *value,
+            "KDL再読取が元の値と一致しません"
+        );
+        Ok(ValidatedCaseWrite {
+            _witness: before.witness(),
+            data,
+        })
     }
 
     /// crate外の通常writerへ公開しない。金額adapterは履歴作成前にも同じ遷移を検査する。
     pub(crate) fn transaction_mode<R>(
         &self,
         mode: crate::mutation::Mode<'_>,
-        update: impl FnOnce(Option<Value>) -> Result<(Option<Value>, R)>,
+        update: impl FnOnce(&LockedCase<'_>) -> Result<(Option<Value>, R)>,
     ) -> Result<R> {
-        let _lock = self.lock()?;
-        let current = self
-            .read_unlocked()
-            .map_err(|e| anyhow::anyhow!("案件正本の形が読めない: {e}"))?
-            .map(|raw| codec::decode(self.kind, &raw))
-            .transpose()?;
-        let (value, result) = update(current.clone())?;
+        let guard = self.lock_and_read(true)?;
+        let witness = gfp_estimate_core::update::ExclusiveLockWitness::from_guard(&guard);
+        let locked = LockedCase {
+            witness,
+            kind: self.kind,
+            canonical_kdl_path: &guard.canonical_kdl_path,
+            uses_default_lock_dir: guard.uses_default_lock_dir,
+        };
+        let (value, result) = update(&locked)?;
         let Some(value) = value else {
             return Ok(result);
         };
-        self.validate(&value)?;
-        if self.kind == Kind::Sessions {
-            gfp_estimate_core::session::review_version::guard::transition(
-                current.as_ref(),
-                &value,
-                mode.review_target(),
-                mode.restoring(),
-            )?;
-            gfp_estimate_core::session::costing::guard::transition(
-                current.as_ref(),
-                &value,
-                mode.costing_target(),
-            )?;
-        }
-        self.validate_costing_history(current.as_ref(), &value)?;
-        let data = codec::encode(self.kind, &value)?;
-        ensure!(
-            codec::decode(self.kind, &data)? == value,
-            "KDL再読取が元の値と一致しません"
-        );
-        self.save_references(&data, |_| Ok(()))?;
+        let validated = self.prepare_validated_write(locked.locked_before(), mode, &value)?;
+        self.save_references(validated, |_| Ok(()))?;
         Ok(result)
     }
 
@@ -381,27 +518,11 @@ impl CaseFile {
     }
     fn save_with_hook(&self, value: &Value, hook: impl FnMut(u8) -> Result<()>) -> Result<()> {
         self.validate(value)?;
-        let _lock = self.lock()?;
-        let current = self
-            .read_unlocked()?
-            .map(|raw| codec::decode(self.kind, &raw))
-            .transpose()?;
-        if self.kind == Kind::Sessions {
-            gfp_estimate_core::session::costing::guard::transition(current.as_ref(), value, None)?;
-            gfp_estimate_core::session::review_version::guard::transition(
-                current.as_ref(),
-                value,
-                None,
-                false,
-            )?;
-        }
-        self.validate_costing_history(current.as_ref(), value)?;
-        let data = codec::encode(self.kind, value)?;
-        ensure!(
-            codec::decode(self.kind, &data)? == *value,
-            "KDL再読取が元の値と一致しません"
-        );
-        self.save_references(&data, hook)
+        let guard = self.lock_and_read(false)?;
+        let before = gfp_estimate_core::update::LockedBefore::from_guard(&guard);
+        let validated =
+            self.prepare_validated_write(before, crate::mutation::Mode::Ordinary, value)?;
+        self.save_references(validated, hook)
     }
 }
 

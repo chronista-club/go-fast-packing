@@ -55,20 +55,23 @@ fn setup(root: &Path) -> CaseFile {
     let s:EstimateSession=serde_json::from_value(json!({"id":"s","project_name":"架空","revision":1,"created_at":"2026-11-07T00:00:00Z","updated_at":"2026-11-07T00:00:00Z","items":[{"id":"slab","name":"土間","category":"土間","unit":"m3","quantity":9.6,"unit_price":100,"source":"manual"}],"confirmations":[{"id":"q","question":"設計確認","evidence":"仮条件","item_ids":["slab"],"answer":null}]})).unwrap();
     let raw = serde_json::to_value(s).unwrap();
     let archive = Archive::new(root, &root.join("GFP/estimate")).unwrap();
-    let state = archive
-        .prepare(
+    let file = CaseFile::new(root.join("GFP/estimate/sessions.kdl"), Kind::Sessions).scoped(root);
+    file.transaction_locked(|locked| {
+        let state = archive.prepare(
+            locked,
             &Target {
                 project_id: "p".into(),
                 session_id: "s".into(),
             },
-            None,
             Some(&raw),
-            None,
             no_pdf,
-        )
-        .unwrap();
-    let file = CaseFile::new(root.join("GFP/estimate/sessions.kdl"), Kind::Sessions).scoped(root);
-    file.save(&json!({"version":codec::SESSIONS_VERSION,"sessions":{"s":raw,"other":{"id":"other","revision":1}},"history":{"s":state}})).unwrap();
+        )?;
+        Ok((
+            json!({"version":codec::SESSIONS_VERSION,"sessions":{"s":raw,"other":{"id":"other","revision":1}},"history":{"s":state}}),
+            (),
+        ))
+    })
+    .unwrap();
     file
 }
 fn create(root: &Path, path: &Path, name: &str) -> UpdateRequest {
@@ -85,21 +88,19 @@ fn create(root: &Path, path: &Path, name: &str) -> UpdateRequest {
     }
 }
 fn change_amount(root: &Path, file: &CaseFile, q: f64) {
-    file.transaction(|v| {
-        let mut v = v.unwrap();
+    file.transaction_locked(|locked| {
+        let mut v = locked.cloned_current().unwrap();
         let old = v["sessions"]["s"].clone();
         v["sessions"]["s"]["items"][0]["quantity"] = json!(q);
         v["sessions"]["s"]["revision"] = json!(old["revision"].as_u64().unwrap() + 1);
         let archive = Archive::new(root, &root.join("GFP/estimate"))?;
-        let prior = serde_json::from_value(v["history"]["s"].clone())?;
         v["history"]["s"] = serde_json::to_value(archive.prepare(
+            locked,
             &Target {
                 project_id: "p".into(),
                 session_id: "s".into(),
             },
-            Some(&old),
             Some(&v["sessions"]["s"]),
-            Some(&prior),
             no_pdf,
         )?)?;
         Ok((v, ()))
@@ -318,23 +319,21 @@ fn confirmed_conditions_and_recorded_answers_are_in_fixed_summary_and_csv() {
     );
 }
 fn edit(root: &Path, file: &CaseFile, change: impl FnOnce(&mut EstimateSession)) {
-    file.transaction(|value| {
-        let mut value = value.unwrap();
+    file.transaction_locked(|locked| {
+        let mut value = locked.cloned_current().unwrap();
         let old = value["sessions"]["s"].clone();
         let mut s: EstimateSession = serde_json::from_value(old.clone())?;
         change(&mut s);
         s.revision += 1;
         let new = serde_json::to_value(s)?;
         let archive = Archive::new(root, &root.join("GFP/estimate"))?;
-        let prior = serde_json::from_value(value["history"]["s"].clone())?;
         let state = archive.prepare(
+            locked,
             &Target {
                 project_id: "p".into(),
                 session_id: "s".into(),
             },
-            Some(&old),
             Some(&new),
-            Some(&prior),
             |d| Ok(File::open(root.join(d["source_path"].as_str().unwrap()))?),
         )?;
         value["sessions"]["s"] = new;
