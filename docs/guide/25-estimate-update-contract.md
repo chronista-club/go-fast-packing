@@ -8,7 +8,7 @@
 1. 呼出元で、案件ID・積算案ID、読み取ったrevisionと履歴先頭IDを固定します。
 2. 意味のある操作ごとにUUID v7の操作IDを作り、種別・構造化入力・理由を`UpdateRequest`へ入れます。
    同じ操作の再送では要求全体を維持します。訂正や再読後の別操作には新しいIDを使います。
-3. 排他ロックガード（`ExclusiveLockWitness`）の下で読み直したスナップショットから導出した`LockedCurrentVersion`と参照履歴を`plan_update`へ渡します（読取専用の鎖検査には`verify_history_chain`を使います）。
+3. `CaseFile::transaction_locked`（`LockedCase::witness()`）で得た排他証跡トークン `ExclusiveLockWitness` の下で読み直したスナップショットから導出した`LockedCurrentVersion`と参照履歴を`plan_update`へ渡します（読取専用の鎖検査には`verify_history_chain`を使います）。
 4. `Prepare`なら、design 25の保存条件に従って履歴と現在データを公開します。
    `AlreadyApplied`なら再適用せず、現在版を再表示します。古い採用版へ戻しません。
 

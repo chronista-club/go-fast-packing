@@ -1,3 +1,5 @@
+#![deny(unsafe_code)]
+
 pub mod estimate;
 pub mod money;
 pub mod session;

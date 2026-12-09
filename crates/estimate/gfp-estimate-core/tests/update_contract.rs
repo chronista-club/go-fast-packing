@@ -9,7 +9,8 @@ use std::path::Path;
 use uuid::Uuid;
 
 struct TestExclusiveLock(Option<Value>);
-impl ExclusiveLockGuard for TestExclusiveLock {
+// SAFETY: 純粋な単体テスト用のインメモリ排他スナップショット治具。
+unsafe impl ExclusiveLockGuard for TestExclusiveLock {
     fn locked_case_root(&self) -> &Path {
         Path::new("/tmp/test-case")
     }

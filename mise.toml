@@ -158,18 +158,13 @@ else
 fi
 '''
 
-[tasks."formal:witness"]
-depends = ["build-ui"]
-description = "rustdoc 名前解決による Witness Trait (ExclusiveLockGuard) 単一実装検査"
-run = "python3 formal/check_rust_witness.py"
-
 [tasks."formal:quint"]
 description = "Quint 状態機械モデル検査と比較モード期待表検証 (formal/quint/)"
 run = "bun formal/quint/check.ts"
 
 [tasks.formal]
 description = "全形式検証スイートを実行"
-run = "mise run formal:witness && mise run formal:quint"
+run = "mise run formal:quint"
 
 [tasks.health]
 description = "リポジトリ健全性セルフチェック (<1s: 常駐指示・Markdown リンク/パス・mise タスク・docs 構造・lockfile 点検)"

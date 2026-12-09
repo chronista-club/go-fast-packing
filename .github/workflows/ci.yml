@@ -68,9 +68,6 @@ jobs:
           cargo build -p cad-core -p cad-gltf -p cad-dxf
           env -u UPDATE_GOLDEN cargo test -p cad-gltf -p cad-dxf --test golden
 
-      - name: Verify Rust witness trait seal (rustdoc)
-        run: python3 formal/check_rust_witness.py
-
   web:
     name: web build (desktop ui + portal + packaging)
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}

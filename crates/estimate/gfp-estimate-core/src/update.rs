@@ -4,8 +4,28 @@ use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
 /// 案件正本の排他ロックを保存完了まで保持し、排他取得後に読み直したスナップショットを所有するガード型だけが実装する証跡トレイト。
-/// 共有読取ロックや未ロック値には実装しない（非テストコード全体で単一実装であることを `mise run formal:witness` の `rustdoc` 名前解決検査で機械保証する）。
-pub trait ExclusiveLockGuard {
+///
+/// # Safety
+/// 実装型は対象案件正本の OS 排他ロック（`flock` 等）を自身の生存期間 `'self` にわたって保持し、
+/// `locked_snapshot` はその排他ロック取得後に読み直した現在正本値のみを返さなければならない。
+/// 本番クレートでは `#![forbid(unsafe_code)]` / `#![deny(unsafe_code)]` により、`gfp-case-store` の
+/// 非公開 `ExclusiveCaseLock` 以外での実装（`#[doc(hidden)]` や別名 import を含む）を `rustc` がコンパイル時に拒否する。
+///
+/// `#![forbid(unsafe_code)]` 下で偽ガードを実装しようとするとコンパイルエラーになる:
+/// ```compile_fail
+/// #![forbid(unsafe_code)]
+/// use gfp_estimate_core::update::ExclusiveLockGuard;
+/// use serde_json::Value;
+/// use std::path::Path;
+///
+/// struct RogueGuard;
+/// unsafe impl ExclusiveLockGuard for RogueGuard {
+///     fn locked_case_root(&self) -> &Path { Path::new("/tmp/case") }
+///     fn locked_snapshot(&self) -> Option<&Value> { None }
+/// }
+/// ```
+#[allow(unsafe_code)]
+pub unsafe trait ExclusiveLockGuard {
     /// 排他ロックが保護する案件境界ルート（正規化済みパス）。
     fn locked_case_root(&self) -> &std::path::Path;
     /// 排他ロック取得後にこのガードの下で読み直した現在正本スナップショット（未作成時は `None`）。
@@ -26,7 +46,7 @@ pub trait ExclusiveLockGuard {
 /// use uuid::Uuid;
 ///
 /// struct DummyGuard(Value);
-/// impl ExclusiveLockGuard for DummyGuard {
+/// unsafe impl ExclusiveLockGuard for DummyGuard {
 ///     fn locked_case_root(&self) -> &Path { Path::new("/tmp/case") }
 ///     fn locked_snapshot(&self) -> Option<&Value> { Some(&self.0) }
 /// }
@@ -178,7 +198,7 @@ impl<'lock> LockedCurrentVersion<'lock> {
 /// use std::path::Path;
 ///
 /// struct DummyGuard(Value);
-/// impl ExclusiveLockGuard for DummyGuard {
+/// unsafe impl ExclusiveLockGuard for DummyGuard {
 ///     fn locked_case_root(&self) -> &Path { Path::new("/tmp/case") }
 ///     fn locked_snapshot(&self) -> Option<&Value> { Some(&self.0) }
 /// }

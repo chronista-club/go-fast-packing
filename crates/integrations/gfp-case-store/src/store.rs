@@ -54,7 +54,10 @@ struct ExclusiveCaseLock {
     current: Option<Value>,
 }
 
-impl gfp_estimate_core::update::ExclusiveLockGuard for ExclusiveCaseLock {
+// SAFETY: ExclusiveCaseLock は CaseFile::lock_and_read で排他 flock を取得した直後に同一ロック下で正本を再読取し、
+// 保存完了まで `_lock` を保持する本番コード唯一の正規排他ガードである。
+#[allow(unsafe_code)]
+unsafe impl gfp_estimate_core::update::ExclusiveLockGuard for ExclusiveCaseLock {
     fn locked_case_root(&self) -> &Path {
         &self.canonical_root
     }
