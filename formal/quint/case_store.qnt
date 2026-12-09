@@ -2,15 +2,17 @@
 // Go Fast Packing — 案件正本 (gfp-case-store / gfp-estimate-core / gfp-estimate) 状態機械モデル
 //
 // 検証対象:
-// 1. 共有読取ロック / 排他書込ロックの相互排他と、排他取得後の現在値再読取 (CaseFile::transaction_mode / LockedCurrentVersion)
-// 2. 案件準備バリア (.setup-pending / .kdl-migration) 中の通常 I/O 遮断 (CaseFile::read_unlocked)
-// 3. expected(revision, head) 楽観ロックと operation_id 冪等再送・再利用拒否 (gfp_estimate_core::update::plan_update)
-// 4. Mode (ordinary / costing / review / restore) 権限境界と確認版・復元台帳の追記専用性 (guard::transition)
-// 5. 候補 parts / history 準備後の失敗時における索引不変性 — 索引の最終公開 (CaseFile::save_references / Archive::prepare)
-// 6. 資料台帳 (sources.kdl) の 1 回読取スナップショットからの pin / latest 整合比較 (CaseSources::pin_status)
-// 7. File Provider 原本 PDF の open 前後二段検査による TOCTOU 防止 (originals::probe)
+// 1. 共有読取ロック / 排他書込ロックの相互排他 (CaseFile::read / try_read_lock / lock)
+// 2. 排他取得後の現在値再読取に基づく版照合・遷移検査 (CaseFile::transaction_mode / LockedBefore / LockedCurrentVersion)
+// 3. 案件準備バリア (.setup-pending / .kdl-migration) 中の読取・コミット直前遮断 (case_setup::prepare / CaseFile::read_unlocked / save_references)
+// 4. expected(revision, head) 楽観ロックと operation_id 冪等再送・再利用拒否 (gfp_estimate_core::update::plan_update)
+// 5. Mode (ordinary / costing / review / restore) 権限境界と確認版・復元台帳の追記専用性 (guard::transition)
+// 6. 候補 parts / history 準備後の失敗時における索引不変性 — 索引の最終公開 (CaseFile::save_references / Archive::prepare)
+// 7. 資料台帳 (sources.kdl) の 1 回読取スナップショットからの pin / latest 整合比較 (LoadedLedger / CaseSources::pin_status)
+// 8. File Provider 原本 PDF の open 前後二段検査による TOCTOU 防止 (PrecheckedPath / PostOpenCheckedFd / VerifiedOriginalFd)
 
 module CaseStoreSpec {
+  const ENFORCE_LOCK_EXCLUSION: bool
   const REREAD_UNDER_EXCLUSIVE_LOCK: bool
   const ENFORCE_SETUP_BARRIER: bool
   const CHECK_EXPECTED_AND_OP_ID: bool
@@ -105,7 +107,7 @@ module CaseStoreSpec {
   var txActive: bool
   var unlockedCache: str -> Snapshot
 
-  // 案件準備 (.setup-pending) バリア状態
+  // 案件準備 (.setup-pending) バリア状態（case_setup::prepare は CaseFile flock を取らずに開始し得る）
   var setupPending: bool
   var projectFilesConsistent: bool
   var ioObservedIncompleteSetup: bool
@@ -162,7 +164,6 @@ module CaseStoreSpec {
     } else if (mode == "review") {
       nextCosting == before.costing and nextReview == before.reviewCount + 1 and nextRestore == before.restoreCount
     } else {
-      // restore: restorations に +1 追記し、review_versions は不変
       nextReview == before.reviewCount and nextRestore == before.restoreCount + 1
     }
   }
@@ -177,7 +178,6 @@ module CaseStoreSpec {
     } else if (mode == "restore") {
       { ...before, rev: before.rev + 1, costing: payload, restoreCount: before.restoreCount + 1 }
     } else {
-      // 比較モード用の不正変更試行: ordinary 経路から管理対象フィールドを直接書き換える試み
       {
         rev: before.rev + 1,
         head: before.head,
@@ -215,9 +215,9 @@ module CaseStoreSpec {
     },
   }
 
-  // ── 1. 排他ロック取得前の読取キャッシュ（共有読取ロック下で読んで解放した古い写し） ──
+  // ── 1. 排他ロック取得前の読取キャッシュ（共有読取ロック下で読んで即解放した写し） ──
   action cacheUnlockedRead(actor: str): bool = all {
-    not(txActive),
+    if (ENFORCE_LOCK_EXCLUSION) not(txActive) else true,
     if (ENFORCE_SETUP_BARRIER) not(setupPending) else true,
     unlockedCache' = unlockedCache.put(actor, published),
     ioObservedIncompleteSetup' = (ioObservedIncompleteSetup or not(projectFilesConsistent)),
@@ -241,7 +241,7 @@ module CaseStoreSpec {
 
   // ── 2. 共有読取ロックの取得と解放 (CaseFile::read) ──
   action acquireSharedRead: bool = all {
-    not(txActive),
+    if (ENFORCE_LOCK_EXCLUSION) not(txActive) else true,
     if (ENFORCE_SETUP_BARRIER) not(setupPending) else true,
     sharedReaders' = sharedReaders + 1,
     ioObservedIncompleteSetup' = (ioObservedIncompleteSetup or not(projectFilesConsistent)),
@@ -285,10 +285,8 @@ module CaseStoreSpec {
     lastOpenedOriginal' = lastOpenedOriginal,
   }
 
-  // ── 3. 案件準備バリア (.setup-pending) の開始と完了 ──
+  // ── 3. 案件準備バリア (.setup-pending: case_setup::prepare は CaseFile flock を取らず非同期に開始し得る) ──
   action beginCaseSetup: bool = all {
-    not(txActive),
-    sharedReaders == 0,
     not(setupPending),
     setupPending' = true,
     projectFilesConsistent' = false,
@@ -332,7 +330,7 @@ module CaseStoreSpec {
     lastOpenedOriginal' = lastOpenedOriginal,
   }
 
-  // ── 4. 排他書込トランザクション開始・中断・コミット (CaseFile::transaction_mode + plan_update) ──
+  // ── 4. 排他書込トランザクション開始・中断・コミット (CaseFile::transaction_mode + save_references) ──
   action beginExclusiveTx(actor: str, mode: str, useCachedExpected: bool, opId: int, payload: int): bool = {
     val cached = unlockedCache.get(actor)
     val expRev = if (useCachedExpected) cached.rev else published.rev
@@ -341,7 +339,7 @@ module CaseStoreSpec {
     val prematurePublished = { ...targetAfter(mode, base, payload), head: nextEntryId }
     all {
       not(txActive),
-      sharedReaders == 0,
+      if (ENFORCE_LOCK_EXCLUSION) (sharedReaders == 0) else true,
       nextEntryId <= 5,
       if (ENFORCE_SETUP_BARRIER) not(setupPending) else true,
       txActive' = true,
@@ -374,7 +372,6 @@ module CaseStoreSpec {
     }
   }
 
-  // parts / history 候補準備後にコールバックや検証で失敗し、トランザクションを中断
   action abortExclusiveTx: bool = all {
     txActive,
     txActive' = false,
@@ -397,6 +394,9 @@ module CaseStoreSpec {
     lastOpenedOriginal' = lastOpenedOriginal,
   }
 
+  // mutation.rs の実分岐順に一致:
+  // 1) archive.decide -> Decision::AlreadyApplied なら遷移ガードや save_references を呼ばず書込なしで完了
+  // 2) 新規更新なら expected 照合 -> Mode 遷移ガード -> save_references 直前の read_unlocked バリア再検査 (references.rs:125,174) -> 索引公開
   action commitExclusiveTx: bool = {
     val tx = activeTx
     val chainIds = reachableIds(history, tx.base.head)
@@ -409,6 +409,7 @@ module CaseStoreSpec {
         and rec.expectedRev == tx.expectedRev
         and rec.expectedHead == tx.expectedHead
     })
+    val isAlreadyApplied = (CHECK_EXPECTED_AND_OP_ID and hasPriorOp and exactReplay)
     val expectedMatches = (tx.expectedRev == tx.base.rev and tx.expectedHead == tx.base.head)
 
     val effectiveMode = if (tx.mode == "ordinary_tamper") "ordinary" else tx.mode
@@ -421,18 +422,14 @@ module CaseStoreSpec {
 
     all {
       txActive,
-      guardAllowed,
-      if (CHECK_EXPECTED_AND_OP_ID) (
-        (hasPriorOp and exactReplay) or (not(hasPriorOp) and expectedMatches)
-      ) else true,
-      if (CHECK_EXPECTED_AND_OP_ID and hasPriorOp and exactReplay) all {
-        // Decision::AlreadyApplied: 版も索引も進めない冪等応答
+      if (isAlreadyApplied) all {
         txActive' = false,
         activeTx' = NO_TX,
         published' = if (PUBLISH_INDEX_LAST) published else tx.base,
         history' = history,
         committedIds' = committedIds,
         nextEntryId' = nextEntryId,
+        ioObservedIncompleteSetup' = ioObservedIncompleteSetup,
       } else {
         val newId = nextEntryId
         val nextSnap = { ...candidate, head: newId }
@@ -454,19 +451,23 @@ module CaseStoreSpec {
           afterRestoreCount: nextSnap.restoreCount,
         }
         all {
+          if (CHECK_EXPECTED_AND_OP_ID) (not(hasPriorOp) and expectedMatches) else true,
+          guardAllowed,
+          // save_references の atomic 書換直前における read_unlocked バリア再検査 (references.rs:125,174)
+          if (ENFORCE_SETUP_BARRIER) not(setupPending) else true,
           txActive' = false,
           activeTx' = NO_TX,
           published' = nextSnap,
           history' = history.put(newId, rec),
           committedIds' = committedIds.union(Set(newId)),
           nextEntryId' = nextEntryId + 1,
+          ioObservedIncompleteSetup' = (ioObservedIncompleteSetup or not(projectFilesConsistent)),
         }
       },
       sharedReaders' = sharedReaders,
       unlockedCache' = unlockedCache,
       setupPending' = setupPending,
       projectFilesConsistent' = projectFilesConsistent,
-      ioObservedIncompleteSetup' = ioObservedIncompleteSetup,
       sourcesSnapshots' = sourcesSnapshots,
       sourcesLatest' = sourcesLatest,
       splitPinRead' = splitPinRead,
@@ -596,7 +597,7 @@ module CaseStoreSpec {
     }
   }
 
-  // ── 6. File Provider 原本 PDF の二段検査 (open 前 symlink_metadata + open 後 fd metadata/sha) ──
+  // ── 6. File Provider 原本 PDF の二段検査 (open 前 symlink_metadata + open 後 fd metadata 再検査 + 独立した SHA 検証) ──
   action mutateDiskOriginal(dataless: bool, oversized: bool, sha: int): bool = all {
     diskOriginal' = { dataless: dataless, oversized: oversized, sha: sha },
     published' = published,
@@ -642,12 +643,17 @@ module CaseStoreSpec {
     lastOpenedOriginal' = lastOpenedOriginal,
   }
 
+  // open_and_recheck_fd (fd metadata の dataless / oversized 再検査) と verify_content_and_stamp (SHA 一致検査) を分離。
+  // RECHECK_FD_AFTER_OPEN = false でも SHA 一致検査は維持されるため、静的な SHA 不一致では通過せず、
+  // beginOriginalProbe と finishOriginalProbe の間の TOCTOU 窓で dataless 退避・サイズ超過が起きた場合のみ反例となる。
   action finishOriginalProbe: bool = {
-    val fdOk =
+    val fdMetadataOk =
       if (RECHECK_FD_AFTER_OPEN)
-        (not(diskOriginal.dataless) and not(diskOriginal.oversized) and diskOriginal.sha == probePending.expectedSha)
+        (not(diskOriginal.dataless) and not(diskOriginal.oversized))
       else
         true
+    val shaOk = (diskOriginal.sha == probePending.expectedSha)
+    val fdOk = (fdMetadataOk and shaOk)
     all {
       probePending.active,
       probePending' = { active: false, expectedSha: 100 },
@@ -744,7 +750,7 @@ module CaseStoreSpec {
       and published.rev == committedIds.size() + 1
   }
 
-  // I4: 案件準備バリア (.setup-pending) 中の未完了状態を通常 I/O が観測・書込しない
+  // I4: 案件準備バリア (.setup-pending) 中の未完了状態を通常読取・索引コミットが踏まない
   val inv_no_io_during_setup_barrier: bool =
     not(ioObservedIncompleteSetup)
 
@@ -801,9 +807,10 @@ module CaseStoreSpec {
   }
 }
 
-// 現行設計（全 7 ガード有効）
+// 現行設計（全 8 ガード有効）
 module caseStoreCurrent {
   import CaseStoreSpec(
+    ENFORCE_LOCK_EXCLUSION = true,
     REREAD_UNDER_EXCLUSIVE_LOCK = true,
     ENFORCE_SETUP_BARRIER = true,
     CHECK_EXPECTED_AND_OP_ID = true,
@@ -814,9 +821,24 @@ module caseStoreCurrent {
   ).*
 }
 
-// 比較モード 1: 排他ロック取得後に現在値を読み直さず、ロック外の写しで更新計画を立てた場合
+// 比較モード 1: 共有読取ロックと排他書込ロックの競合検査を外した場合
+module noLockExclusion {
+  import CaseStoreSpec(
+    ENFORCE_LOCK_EXCLUSION = false,
+    REREAD_UNDER_EXCLUSIVE_LOCK = true,
+    ENFORCE_SETUP_BARRIER = true,
+    CHECK_EXPECTED_AND_OP_ID = true,
+    ENFORCE_MODE_PRIVILEGE_GUARD = true,
+    PUBLISH_INDEX_LAST = true,
+    SINGLE_SNAPSHOT_PIN_READ = true,
+    RECHECK_FD_AFTER_OPEN = true
+  ).*
+}
+
+// 比較モード 2: 排他ロック取得後に現在値を読み直さず、ロック外の写しで更新計画を立てた場合
 module noRereadUnderLock {
   import CaseStoreSpec(
+    ENFORCE_LOCK_EXCLUSION = true,
     REREAD_UNDER_EXCLUSIVE_LOCK = false,
     ENFORCE_SETUP_BARRIER = true,
     CHECK_EXPECTED_AND_OP_ID = true,
@@ -827,9 +849,10 @@ module noRereadUnderLock {
   ).*
 }
 
-// 比較モード 2: .setup-pending バリア検査を外した場合
+// 比較モード 3: .setup-pending バリア検査（読取・コミット直前再検査）を外した場合
 module noSetupBarrier {
   import CaseStoreSpec(
+    ENFORCE_LOCK_EXCLUSION = true,
     REREAD_UNDER_EXCLUSIVE_LOCK = true,
     ENFORCE_SETUP_BARRIER = false,
     CHECK_EXPECTED_AND_OP_ID = true,
@@ -840,9 +863,10 @@ module noSetupBarrier {
   ).*
 }
 
-// 比較モード 3: expected(revision, head) と operation_id 照合を外した場合
+// 比較モード 4: expected(revision, head) と operation_id 照合を外した場合
 module noExpectedAndOpIdCheck {
   import CaseStoreSpec(
+    ENFORCE_LOCK_EXCLUSION = true,
     REREAD_UNDER_EXCLUSIVE_LOCK = true,
     ENFORCE_SETUP_BARRIER = true,
     CHECK_EXPECTED_AND_OP_ID = false,
@@ -853,9 +877,10 @@ module noExpectedAndOpIdCheck {
   ).*
 }
 
-// 比較モード 4: Mode (ordinary / costing / review / restore) 権限ガードを外した場合
+// 比較モード 5: Mode (ordinary / costing / review / restore) 権限ガードを外した場合
 module noModePrivilegeGuard {
   import CaseStoreSpec(
+    ENFORCE_LOCK_EXCLUSION = true,
     REREAD_UNDER_EXCLUSIVE_LOCK = true,
     ENFORCE_SETUP_BARRIER = true,
     CHECK_EXPECTED_AND_OP_ID = true,
@@ -866,9 +891,10 @@ module noModePrivilegeGuard {
   ).*
 }
 
-// 比較モード 5: 候補検証・履歴記録の前に索引を先行更新してしまった場合
+// 比較モード 6: 候補検証・履歴記録の前に索引を先行更新してしまった場合
 module noPublishIndexLast {
   import CaseStoreSpec(
+    ENFORCE_LOCK_EXCLUSION = true,
     REREAD_UNDER_EXCLUSIVE_LOCK = true,
     ENFORCE_SETUP_BARRIER = true,
     CHECK_EXPECTED_AND_OP_ID = true,
@@ -879,9 +905,10 @@ module noPublishIndexLast {
   ).*
 }
 
-// 比較モード 6: sources.kdl の pin と latest を 2 回の別読取に分割した場合
+// 比較モード 7: sources.kdl の pin と latest を 2 回の別読取に分割した場合
 module noSingleLedgerPinRead {
   import CaseStoreSpec(
+    ENFORCE_LOCK_EXCLUSION = true,
     REREAD_UNDER_EXCLUSIVE_LOCK = true,
     ENFORCE_SETUP_BARRIER = true,
     CHECK_EXPECTED_AND_OP_ID = true,
@@ -892,9 +919,10 @@ module noSingleLedgerPinRead {
   ).*
 }
 
-// 比較モード 7: File Provider 原本 open 後の fd 再検証を外した場合
+// 比較モード 8: File Provider 原本 open 後の fd metadata 再検査を外した場合（SHA 照合は維持）
 module noPostOpenRecheck {
   import CaseStoreSpec(
+    ENFORCE_LOCK_EXCLUSION = true,
     REREAD_UNDER_EXCLUSIVE_LOCK = true,
     ENFORCE_SETUP_BARRIER = true,
     CHECK_EXPECTED_AND_OP_ID = true,
@@ -905,9 +933,10 @@ module noPostOpenRecheck {
   ).*
 }
 
-// 比較モード 8: 全設計ガードを外した naive 実装
+// 比較モード 9: 全設計ガードを外した naive 実装
 module caseStoreNaive {
   import CaseStoreSpec(
+    ENFORCE_LOCK_EXCLUSION = false,
     REREAD_UNDER_EXCLUSIVE_LOCK = false,
     ENFORCE_SETUP_BARRIER = false,
     CHECK_EXPECTED_AND_OP_ID = false,

@@ -203,8 +203,7 @@ impl EstimateSessionStore {
                 if let Some(history) = current.get("history") {
                     value["history"] = history.clone();
                 }
-                let preflight_before =
-                    gfp_estimate_core::update::LockedBefore::new(locked.witness(), Some(&current));
+                let preflight_before = locked.locked_before();
                 // 旧操作の拒否は履歴・採用PDFの書込より前、同じCaseFile排他下で行う。
                 gfp_estimate_core::session::review_version::guard::transition(
                     preflight_before,
@@ -251,20 +250,13 @@ impl EstimateSessionStore {
                         let docs = docs_dir
                             .clone()
                             .unwrap_or_else(|| path.parent().unwrap().join("docs"));
-                        let state = archive.prepare(
-                            locked.witness(),
-                            &target,
-                            old,
-                            new,
-                            history.get(&id),
-                            |doc| {
-                                let doc: SessionDocument = serde_json::from_value(doc.clone())?;
-                                let temporary =
-                                    super::originals::snapshot_original(Some(&case), &docs, &doc)?;
-                                // 開いた fd を保持するため temporary が drop で unlink された後も同じ bytes を読める。
-                                Ok(std::fs::File::open(temporary.as_ref())?)
-                            },
-                        )?;
+                        let state = archive.prepare(locked, &target, new, |doc| {
+                            let doc: SessionDocument = serde_json::from_value(doc.clone())?;
+                            let temporary =
+                                super::originals::snapshot_original(Some(&case), &docs, &doc)?;
+                            // 開いた fd を保持するため temporary が drop で unlink された後も同じ bytes を読める。
+                            Ok(std::fs::File::open(temporary.as_ref())?)
+                        })?;
                         history.insert(id, state);
                     }
                     value["history"] = serde_json::to_value(history)?;

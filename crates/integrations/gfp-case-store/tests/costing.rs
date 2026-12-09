@@ -308,20 +308,27 @@ fn a_new_valid_baseline_cannot_cut_off_the_existing_adoption_chain() {
             project_id: "p".into(),
             session_id: "s".into(),
         };
-        let replacement = {
-            let guard = file.exclusive_lock().unwrap();
-            let witness = gfp_estimate_core::update::ExclusiveLockWitness::from_guard(&guard);
-            archive
-                .prepare(
-                    witness,
-                    &target,
-                    None,
-                    Some(&value["sessions"]["s"]),
-                    None,
-                    no_pdf,
-                )
-                .unwrap()
-        };
+        let rogue_snap = gfp_case_store::codec::encode(
+            Kind::EstimateSnapshot,
+            &json!({
+                "format_version": 1,
+                "target": target,
+                "session": value["sessions"]["s"],
+                "documents": [],
+            }),
+        )
+        .unwrap();
+        use sha2::Digest;
+        let rogue_sha = format!("{:x}", sha2::Sha256::digest(rogue_snap.as_bytes()));
+        let rogue_dir = root.join("GFP/estimate/history/snapshots");
+        std::fs::create_dir_all(&rogue_dir).unwrap();
+        std::fs::write(rogue_dir.join(format!("{rogue_sha}.kdl")), &rogue_snap).unwrap();
+        let _ = archive;
+        let replacement = json!({
+            "current": { "sha256": rogue_sha, "size": rogue_snap.len() as u64 },
+            "head": Value::Null,
+            "deleted": false,
+        });
         value["history"]["s"] = serde_json::to_value(replacement).unwrap();
         let before = tree(root);
         let result = if writer == "save" {

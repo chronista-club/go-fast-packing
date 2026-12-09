@@ -58,14 +58,12 @@ fn setup(root: &Path) -> CaseFile {
     let file = CaseFile::new(root.join("GFP/estimate/sessions.kdl"), Kind::Sessions).scoped(root);
     file.transaction_locked(|locked| {
         let state = archive.prepare(
-            locked.witness(),
+            locked,
             &Target {
                 project_id: "p".into(),
                 session_id: "s".into(),
             },
-            None,
             Some(&raw),
-            None,
             no_pdf,
         )?;
         Ok((
@@ -96,16 +94,13 @@ fn change_amount(root: &Path, file: &CaseFile, q: f64) {
         v["sessions"]["s"]["items"][0]["quantity"] = json!(q);
         v["sessions"]["s"]["revision"] = json!(old["revision"].as_u64().unwrap() + 1);
         let archive = Archive::new(root, &root.join("GFP/estimate"))?;
-        let prior = serde_json::from_value(v["history"]["s"].clone())?;
         v["history"]["s"] = serde_json::to_value(archive.prepare(
-            locked.witness(),
+            locked,
             &Target {
                 project_id: "p".into(),
                 session_id: "s".into(),
             },
-            Some(&old),
             Some(&v["sessions"]["s"]),
-            Some(&prior),
             no_pdf,
         )?)?;
         Ok((v, ()))
@@ -332,16 +327,13 @@ fn edit(root: &Path, file: &CaseFile, change: impl FnOnce(&mut EstimateSession))
         s.revision += 1;
         let new = serde_json::to_value(s)?;
         let archive = Archive::new(root, &root.join("GFP/estimate"))?;
-        let prior = serde_json::from_value(value["history"]["s"].clone())?;
         let state = archive.prepare(
-            locked.witness(),
+            locked,
             &Target {
                 project_id: "p".into(),
                 session_id: "s".into(),
             },
-            Some(&old),
             Some(&new),
-            Some(&prior),
             |d| Ok(File::open(root.join(d["source_path"].as_str().unwrap()))?),
         )?;
         value["sessions"]["s"] = new;

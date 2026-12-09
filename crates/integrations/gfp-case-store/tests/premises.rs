@@ -99,21 +99,20 @@ fn premise_update_rejects_tampered_or_missing_adopted_pdf_before_any_write() {
     let sha = format!("{:x}", Sha256::digest(bytes));
     let source = root.join("source.pdf");
     std::fs::write(&source, bytes).unwrap();
+    let mut seeded = file.read_value().unwrap().unwrap();
+    seeded["sessions"]["s"]["documents"] = json!([{"id":"doc","filename":"source.pdf","sha256":sha,"size":bytes.len(),"extract":{},"is_primary":true,"uploaded_at":"2026-11-05T00:00:00Z"}]);
+    file.save(&json!({"version":7,"sessions":{}})).unwrap();
     let archive = Archive::new(root, path.parent().unwrap()).unwrap();
     let value = file
         .transaction_locked(|locked| {
-            let mut value = locked.cloned_current().unwrap();
-            value["sessions"]["s"]["documents"] = json!([{"id":"doc","filename":"source.pdf","sha256":sha,"size":bytes.len(),"extract":{},"is_primary":true,"uploaded_at":"2026-11-05T00:00:00Z"}]);
             let state = archive.prepare(
-                locked.witness(),
+                locked,
                 &request.target,
-                None,
-                Some(&value["sessions"]["s"]),
-                None,
+                Some(&seeded["sessions"]["s"]),
                 |_| Ok(File::open(&source)?),
             )?;
-            value["history"] = json!({"s":state});
-            Ok((value.clone(), value))
+            seeded["history"] = json!({"s":state});
+            Ok((seeded.clone(), seeded))
         })
         .unwrap();
     let before = file.read().unwrap();

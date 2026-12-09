@@ -74,6 +74,7 @@ pub struct SavedVersion {
 
 pub struct Archive {
     root: PathBuf,
+    canonical_root: PathBuf,
     dir: PathBuf,
 }
 fn digest(bytes: &[u8]) -> String {
@@ -91,21 +92,48 @@ fn revision(session: &Value) -> Result<u64> {
         .filter(|n| *n > 0)
         .ok_or_else(|| anyhow::anyhow!("積算の版番号が不正です"))
 }
-pub(crate) struct PrepareInput<'a> {
-    pub old: Option<&'a Value>,
-    pub new: Option<&'a Value>,
-    pub prior: Option<&'a State>,
-    pub request: Option<&'a UpdateRequest>,
+
+fn extract_locked_session<'a>(
+    snapshot: Option<&'a Value>,
+    session_id: &str,
+) -> Result<(Option<&'a Value>, Option<State>)> {
+    let Some(snap) = snapshot else {
+        return Ok((None, None));
+    };
+    let sessions = if snap.get("version").is_some() {
+        snap.get("sessions")
+            .and_then(Value::as_object)
+            .ok_or_else(|| anyhow::anyhow!("sessionsの形が不正です"))?
+    } else {
+        snap.as_object()
+            .ok_or_else(|| anyhow::anyhow!("sessionsの形が不正です"))?
+    };
+    let old = sessions.get(session_id);
+    let prior = match snap.get("history").and_then(|h| h.get(session_id)) {
+        None | Some(Value::Null) => None,
+        Some(raw) => Some(serde_json::from_value(raw.clone())?),
+    };
+    Ok((old, prior))
 }
 
 impl Archive {
     pub fn new(root: &Path, estimate_dir: &Path) -> Result<Self> {
         let dir = boundary::relative(root, estimate_dir)?.to_path_buf();
         ensure!(dir.starts_with("GFP"), "履歴は案件のGFP配下に保存します");
+        let canonical_root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
         Ok(Self {
             root: root.into(),
+            canonical_root,
             dir,
         })
+    }
+
+    fn verify_locked_case(&self, locked: &crate::store::LockedCase<'_>) -> Result<()> {
+        ensure!(
+            locked.kind() == Kind::Sessions && locked.witness().case_root() == self.canonical_root,
+            "対象案件の積算正本排他証跡が必要です"
+        );
+        Ok(())
     }
     pub fn project_id(&self) -> Result<String> {
         let value = CaseFile::new(self.root.join("GFP/project.kdl"), Kind::Project)
@@ -438,38 +466,27 @@ impl Archive {
         Ok(())
     }
 
-    /// currentの採用は呼出元の索引transactionで行う。ここで返るStateはまだ候補。
+    /// currentの採用は呼出元の索引transactionで行う。`old` と `prior` は排他ロック下で読み直した `locked` から直接導出し、外部からの古い写し注入を拒否する。
     pub fn prepare(
         &self,
-        lock: ExclusiveLockWitness<'_>,
+        locked: &crate::store::LockedCase<'_>,
         target: &Target,
-        old: Option<&Value>,
         new: Option<&Value>,
-        prior: Option<&State>,
         open: impl FnMut(&Value) -> Result<File>,
     ) -> Result<State> {
-        self.prepare_with_request(
-            lock,
-            target,
-            PrepareInput {
-                old,
-                new,
-                prior,
-                request: None,
-            },
-            open,
-        )
+        self.prepare_with_request(locked, target, new, None, open)
     }
 
-    /// 現在値と採用済み鎖を検証して、呼出元の操作ID・期待版を照合する。
+    /// 現在値と採用済み鎖を排他再読取スナップショットから検証して、呼出元の操作ID・期待版を照合する。
     pub(crate) fn decide(
         &self,
-        lock: ExclusiveLockWitness<'_>,
-        old: &Value,
-        prior: Option<&State>,
+        locked: &crate::store::LockedCase<'_>,
         request: &UpdateRequest,
     ) -> Result<Decision> {
-        if let Some(prior) = prior {
+        self.verify_locked_case(locked)?;
+        let (old, prior) = extract_locked_session(locked.current(), &request.target.session_id)?;
+        let old = old.ok_or_else(|| anyhow::anyhow!("対象の積算案がありません"))?;
+        if let Some(prior) = prior.as_ref() {
             ensure!(!prior.deleted, "削除済みの案は更新できません");
             let versions = self.versions(prior, &request.target)?;
             ensure!(
@@ -478,22 +495,15 @@ impl Archive {
             );
         }
         let mut entries = HashMap::new();
-        let mut cursor = prior.and_then(|p| p.head.clone());
+        let mut cursor = prior.as_ref().and_then(|p| p.head.clone());
         while let Some(reference) = cursor {
             let record = self.record(&reference)?;
             cursor = record.previous;
             entries.insert(record.entry.id, record.entry);
         }
-        let locked_current = LockedCurrentVersion::new(
-            lock,
-            CurrentVersion {
-                target: request.target.clone(),
-                version: Version {
-                    revision: revision(old)?,
-                    head: prior.and_then(|p| p.head.as_ref().map(|r| r.id)),
-                },
-            },
-        );
+        let locked_current =
+            LockedCurrentVersion::from_locked_snapshot(locked.witness(), request.target.clone())?
+                .ok_or_else(|| anyhow::anyhow!("対象の積算案がありません"))?;
         Ok(update::plan_update(
             &locked_current,
             &entries,
@@ -504,18 +514,26 @@ impl Archive {
 
     pub(crate) fn prepare_with_request(
         &self,
-        lock: ExclusiveLockWitness<'_>,
+        locked: &crate::store::LockedCase<'_>,
         target: &Target,
-        input: PrepareInput<'_>,
+        new: Option<&Value>,
+        request: Option<&UpdateRequest>,
+        open: impl FnMut(&Value) -> Result<File>,
+    ) -> Result<State> {
+        self.verify_locked_case(locked)?;
+        self.prepare_from_witness(locked.witness(), target, new, request, open)
+    }
+
+    fn prepare_from_witness(
+        &self,
+        witness: ExclusiveLockWitness<'_>,
+        target: &Target,
+        new: Option<&Value>,
+        request: Option<&UpdateRequest>,
         mut open: impl FnMut(&Value) -> Result<File>,
     ) -> Result<State> {
-        let PrepareInput {
-            old,
-            new,
-            prior,
-            request,
-        } = input;
-        let before = if let Some(prior) = prior {
+        let (old, prior) = extract_locked_session(witness.snapshot(), &target.session_id)?;
+        let before = if let Some(prior) = prior.as_ref() {
             ensure!(!prior.deleted, "削除済み案のIDは再使用できません");
             let versions = self.versions(prior, target)?;
             ensure!(
@@ -530,28 +548,27 @@ impl Archive {
         let Some(new) = new else {
             return Ok(State {
                 current: before.ok_or_else(|| anyhow::anyhow!("削除対象の保存版がありません"))?,
-                head: prior.and_then(|p| p.head.clone()),
+                head: prior.and_then(|p| p.head),
                 deleted: true,
             });
         };
         let after = self.save_snapshot(target, new, &mut open)?;
-        let Some(old) = old else {
+        if old.is_none() {
             return Ok(State {
                 current: after,
                 head: None,
                 deleted: false,
             });
         };
-        let current = Version {
-            revision: revision(old)?,
-            head: prior.and_then(|p| p.head.as_ref().map(|r| r.id)),
-        };
+        let locked_current = LockedCurrentVersion::from_locked_snapshot(witness, target.clone())?
+            .ok_or_else(|| anyhow::anyhow!("更新対象の現在版がありません"))?;
+        let current = locked_current.get().version.clone();
         ensure!(
             current.revision.checked_add(1) == Some(revision(new)?),
             "履歴の更新版は1つずつ進めます"
         );
         let mut entries = HashMap::new();
-        let mut cursor = prior.and_then(|p| p.head.clone());
+        let mut cursor = prior.as_ref().and_then(|p| p.head.clone());
         while let Some(reference) = cursor {
             let record = self.record(&reference)?;
             cursor = record.previous;
@@ -559,7 +576,7 @@ impl Archive {
         }
         let generated_request = UpdateRequest {
             target: target.clone(),
-            expected: current.clone(),
+            expected: current,
             operation_id: Uuid::now_v7(),
             intent: Intent {
                 kind: "session.update".into(),
@@ -568,13 +585,6 @@ impl Archive {
             },
         };
         let request = request.unwrap_or(&generated_request);
-        let locked_current = LockedCurrentVersion::new(
-            lock,
-            CurrentVersion {
-                target: target.clone(),
-                version: current,
-            },
-        );
         let Decision::Prepare(entry) =
             update::plan_update(&locked_current, &entries, request, Uuid::now_v7())?
         else {
@@ -582,7 +592,7 @@ impl Archive {
         };
         let record = Record {
             entry,
-            previous: prior.and_then(|p| p.head.clone()),
+            previous: prior.and_then(|p| p.head),
             before: before.unwrap(),
             after: after.clone(),
         };
@@ -605,13 +615,53 @@ impl Archive {
 #[cfg(test)]
 mod tests {
     use super::*;
-    struct UnitTestExclusiveLock;
-    impl update::ExclusiveLockGuard for UnitTestExclusiveLock {
-        fn assert_holds_exclusive_case_lock(&self) {}
+    struct UnitTestExclusiveLock {
+        root: PathBuf,
+        snapshot: Option<Value>,
     }
-    fn test_lock() -> ExclusiveLockWitness<'static> {
-        static GUARD: UnitTestExclusiveLock = UnitTestExclusiveLock;
-        ExclusiveLockWitness::from_guard(&GUARD)
+    impl update::ExclusiveLockGuard for UnitTestExclusiveLock {
+        fn locked_case_root(&self) -> &Path {
+            &self.root
+        }
+        fn locked_snapshot(&self) -> Option<&Value> {
+            self.snapshot.as_ref()
+        }
+    }
+    fn unit_prepare(
+        archive: &Archive,
+        target: &Target,
+        old: Option<&Value>,
+        new: Option<&Value>,
+        prior: Option<&State>,
+        open: impl FnMut(&Value) -> Result<File>,
+    ) -> Result<State> {
+        let snapshot = if old.is_none() && prior.is_none() {
+            None
+        } else {
+            let mut sessions = serde_json::Map::new();
+            if let Some(old) = old {
+                sessions.insert(target.session_id.clone(), old.clone());
+            }
+            let mut doc = json!({
+                "version": codec::SESSIONS_VERSION,
+                "sessions": sessions,
+            });
+            if let Some(prior) = prior {
+                doc["history"] = json!({ target.session_id.clone(): prior });
+            }
+            Some(doc)
+        };
+        let guard = UnitTestExclusiveLock {
+            root: archive.canonical_root.clone(),
+            snapshot,
+        };
+        archive.prepare_from_witness(
+            ExclusiveLockWitness::from_guard(&guard),
+            target,
+            new,
+            None,
+            open,
+        )
     }
     fn session(revision: u64) -> Value {
         json!({"id":"s", "revision":revision, "documents":[], "items":[]})
@@ -636,30 +686,23 @@ mod tests {
         old["documents"] = json!([{"id":"doc","sha256":digest(bytes),"size":bytes.len()}]);
         let mut next = old.clone();
         next["revision"] = json!(2);
-        let state = archive
-            .prepare(
-                test_lock(),
-                &target(),
-                Some(&old),
-                Some(&next),
-                None,
-                |_| Ok(File::open(&input)?),
-            )
-            .unwrap();
-        let orphan = archive
-            .prepare(
-                test_lock(),
-                &target(),
-                Some(&next),
-                Some(&{
-                    let mut v = next.clone();
-                    v["revision"] = json!(3);
-                    v
-                }),
-                Some(&state),
-                no_pdf,
-            )
-            .unwrap();
+        let state = unit_prepare(&archive, &target(), Some(&old), Some(&next), None, |_| {
+            Ok(File::open(&input)?)
+        })
+        .unwrap();
+        let orphan = unit_prepare(
+            &archive,
+            &target(),
+            Some(&next),
+            Some(&{
+                let mut v = next.clone();
+                v["revision"] = json!(3);
+                v
+            }),
+            Some(&state),
+            no_pdf,
+        )
+        .unwrap();
         std::fs::remove_file(dir.path().join(format!(
             "GFP/estimate/source-versions/{}.pdf",
             digest(bytes)
@@ -681,16 +724,15 @@ mod tests {
         let mut update = next.clone();
         update["revision"] = json!(3);
         assert!(
-            archive
-                .prepare(
-                    test_lock(),
-                    &target(),
-                    Some(&next),
-                    Some(&update),
-                    Some(&state),
-                    |_| Ok(File::open(&input)?)
-                )
-                .is_err()
+            unit_prepare(
+                &archive,
+                &target(),
+                Some(&next),
+                Some(&update),
+                Some(&state),
+                |_| Ok(File::open(&input)?)
+            )
+            .is_err()
         );
         let mut wrong = target();
         wrong.project_id = "other".into();
@@ -761,26 +803,24 @@ mod tests {
         let archive = Archive::new(dir.path(), &dir.path().join("GFP/estimate")).unwrap();
         let baseline = session(244);
         let updated = session(245);
-        let adopted = archive
-            .prepare(
-                test_lock(),
-                &target(),
-                Some(&baseline),
-                Some(&updated),
-                None,
-                no_pdf,
-            )
-            .unwrap();
-        let _orphan = archive
-            .prepare(
-                test_lock(),
-                &target(),
-                Some(&updated),
-                Some(&session(246)),
-                Some(&adopted),
-                no_pdf,
-            )
-            .unwrap();
+        let adopted = unit_prepare(
+            &archive,
+            &target(),
+            Some(&baseline),
+            Some(&updated),
+            None,
+            no_pdf,
+        )
+        .unwrap();
+        let _orphan = unit_prepare(
+            &archive,
+            &target(),
+            Some(&updated),
+            Some(&session(246)),
+            Some(&adopted),
+            no_pdf,
+        )
+        .unwrap();
         let versions = archive.versions(&adopted, &target()).unwrap();
         assert_eq!(
             versions
@@ -795,16 +835,15 @@ mod tests {
         let mut drift = updated.clone();
         drift["items"] = json!([{"id":"changed"}]);
         assert!(
-            archive
-                .prepare(
-                    test_lock(),
-                    &target(),
-                    Some(&drift),
-                    Some(&session(246)),
-                    Some(&adopted),
-                    no_pdf
-                )
-                .is_err()
+            unit_prepare(
+                &archive,
+                &target(),
+                Some(&drift),
+                Some(&session(246)),
+                Some(&adopted),
+                no_pdf
+            )
+            .is_err()
         );
         let record_path = dir.path().join(format!(
             "GFP/estimate/history/entries/{}.kdl",
@@ -827,26 +866,24 @@ mod tests {
             {"id":"b", "sha256":digest(bytes), "size":bytes.len(), "source_path":"b.pdf"}
         ]);
         let mut opens = 0;
-        let saved = archive
-            .prepare(test_lock(), &target(), None, Some(&value), None, |_| {
-                opens += 1;
-                Ok(File::open(&input)?)
-            })
-            .unwrap();
+        let saved = unit_prepare(&archive, &target(), None, Some(&value), None, |_| {
+            opens += 1;
+            Ok(File::open(&input)?)
+        })
+        .unwrap();
         assert_eq!(opens, 1);
         std::fs::write(&input, b"revised").unwrap();
         let mut next = value.clone();
         next["revision"] = json!(2);
-        let updated = archive
-            .prepare(
-                test_lock(),
-                &target(),
-                Some(&value),
-                Some(&next),
-                Some(&saved),
-                no_pdf,
-            )
-            .unwrap();
+        let updated = unit_prepare(
+            &archive,
+            &target(),
+            Some(&value),
+            Some(&next),
+            Some(&saved),
+            no_pdf,
+        )
+        .unwrap();
         let versions = archive.versions(&updated, &target()).unwrap();
         assert_eq!(versions[1].snapshot.documents.len(), 2);
         assert_eq!(versions[1].snapshot.session["snapshot_id"], "receipt-1");
@@ -861,39 +898,36 @@ mod tests {
     fn deletion_retains_chain_and_missing_baseline_is_an_error() {
         let dir = tempfile::tempdir().unwrap();
         let archive = Archive::new(dir.path(), &dir.path().join("GFP/estimate")).unwrap();
-        let state = archive
-            .prepare(
-                test_lock(),
-                &target(),
-                Some(&session(1)),
-                Some(&session(2)),
-                None,
-                no_pdf,
-            )
-            .unwrap();
-        let deleted = archive
-            .prepare(
-                test_lock(),
-                &target(),
-                Some(&session(2)),
-                None,
-                Some(&state),
-                no_pdf,
-            )
-            .unwrap();
+        let state = unit_prepare(
+            &archive,
+            &target(),
+            Some(&session(1)),
+            Some(&session(2)),
+            None,
+            no_pdf,
+        )
+        .unwrap();
+        let deleted = unit_prepare(
+            &archive,
+            &target(),
+            Some(&session(2)),
+            None,
+            Some(&state),
+            no_pdf,
+        )
+        .unwrap();
         assert!(deleted.deleted);
         assert_eq!(archive.versions(&deleted, &target()).unwrap().len(), 2);
         assert!(
-            archive
-                .prepare(
-                    test_lock(),
-                    &target(),
-                    None,
-                    Some(&session(1)),
-                    Some(&deleted),
-                    no_pdf
-                )
-                .is_err()
+            unit_prepare(
+                &archive,
+                &target(),
+                None,
+                Some(&session(1)),
+                Some(&deleted),
+                no_pdf
+            )
+            .is_err()
         );
         let record = archive.record(state.head.as_ref().unwrap()).unwrap();
         std::fs::remove_file(
@@ -910,16 +944,15 @@ mod tests {
     fn missing_previous_reference_is_not_treated_as_an_explicit_first_record() {
         let dir = tempfile::tempdir().unwrap();
         let archive = Archive::new(dir.path(), &dir.path().join("GFP/estimate")).unwrap();
-        let state = archive
-            .prepare(
-                test_lock(),
-                &target(),
-                Some(&session(1)),
-                Some(&session(2)),
-                None,
-                no_pdf,
-            )
-            .unwrap();
+        let state = unit_prepare(
+            &archive,
+            &target(),
+            Some(&session(1)),
+            Some(&session(2)),
+            None,
+            no_pdf,
+        )
+        .unwrap();
         let record = archive.record(state.head.as_ref().unwrap()).unwrap();
         let mut raw = serde_json::to_value(record).unwrap();
         raw.as_object_mut().unwrap().remove("previous");
@@ -948,28 +981,19 @@ mod tests {
         let archive = Archive::new(root, &root.join("GFP/estimate")).unwrap();
         let file =
             CaseFile::new(root.join("GFP/estimate/sessions.kdl"), Kind::Sessions).scoped(root);
-        let state = archive
-            .prepare(
-                test_lock(),
-                &target(),
-                None,
-                Some(&session(1)),
-                None,
-                no_pdf,
-            )
+        let state = file
+            .transaction_locked(|locked| {
+                let st = archive.prepare(locked, &target(), Some(&session(1)), no_pdf)?;
+                Ok((
+                    json!({"version":codec::SESSIONS_VERSION,"sessions":{"s":session(1)},"history":{"s":st.clone()}}),
+                    st,
+                ))
+            })
             .unwrap();
-        file.save(&json!({"version":codec::SESSIONS_VERSION,"sessions":{"s":session(1)},"history":{"s":state}})).unwrap();
         let original = file.read_value().unwrap();
         let result: Result<()> = file.transaction_locked(|locked| {
             assert_eq!(locked.cloned_current(), original);
-            archive.prepare(
-                locked.witness(),
-                &target(),
-                Some(&session(1)),
-                Some(&session(2)),
-                Some(&state),
-                no_pdf,
-            )?;
+            archive.prepare(locked, &target(), Some(&session(2)), no_pdf)?;
             bail!("索引公開前に中断");
         });
         assert!(result.is_err());
@@ -983,6 +1007,38 @@ mod tests {
         );
     }
 
+    #[test]
+    fn prepare_rejects_locked_case_from_foreign_case_or_non_sessions_file() {
+        let case_a = tempfile::tempdir().unwrap();
+        let case_b = tempfile::tempdir().unwrap();
+        let archive_a = Archive::new(case_a.path(), &case_a.path().join("GFP/estimate")).unwrap();
+
+        let foreign_sessions = CaseFile::new(
+            case_b.path().join("GFP/estimate/sessions.kdl"),
+            Kind::Sessions,
+        )
+        .scoped(case_b.path());
+        std::fs::create_dir_all(case_b.path().join("GFP/estimate")).unwrap();
+        let err = foreign_sessions
+            .transaction_locked(|locked| {
+                archive_a.prepare(locked, &target(), Some(&session(1)), no_pdf)?;
+                Ok((json!({"version":codec::SESSIONS_VERSION,"sessions":{}}), ()))
+            })
+            .unwrap_err();
+        assert!(err.to_string().contains("対象案件の積算正本排他証跡"));
+
+        std::fs::create_dir_all(case_a.path().join("GFP/estimate")).unwrap();
+        let project_file = CaseFile::new(case_a.path().join("GFP/project.kdl"), Kind::Project)
+            .scoped(case_a.path());
+        let err = project_file
+            .transaction_locked(|locked| {
+                archive_a.prepare(locked, &target(), Some(&session(1)), no_pdf)?;
+                Ok((json!({"id":"p"}), ()))
+            })
+            .unwrap_err();
+        assert!(err.to_string().contains("対象案件の積算正本排他証跡"));
+    }
+
     #[cfg(unix)]
     #[test]
     fn archive_does_not_follow_a_symlink_outside_the_case() {
@@ -992,18 +1048,7 @@ mod tests {
         std::os::unix::fs::symlink(outside.path(), dir.path().join("GFP/estimate/history"))
             .unwrap();
         let archive = Archive::new(dir.path(), &dir.path().join("GFP/estimate")).unwrap();
-        assert!(
-            archive
-                .prepare(
-                    test_lock(),
-                    &target(),
-                    None,
-                    Some(&session(1)),
-                    None,
-                    no_pdf
-                )
-                .is_err()
-        );
+        assert!(unit_prepare(&archive, &target(), None, Some(&session(1)), None, no_pdf).is_err());
         assert_eq!(std::fs::read_dir(outside.path()).unwrap().count(), 0);
     }
 }

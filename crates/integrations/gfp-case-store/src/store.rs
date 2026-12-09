@@ -21,6 +21,16 @@ pub struct CaseFile {
 }
 
 /// closeだけではforkで継承されたfdにflockが残る。操作の終了時に明示解除する。
+///
+/// 共有/汎用 [`FileLock`] から排他証跡 [`gfp_estimate_core::update::ExclusiveLockWitness`] を偽造することはできない:
+/// ```compile_fail
+/// use gfp_case_store::store::FileLock;
+/// use gfp_estimate_core::update::ExclusiveLockWitness;
+///
+/// fn forge(shared: &FileLock) {
+///     let _ = ExclusiveLockWitness::from_guard(shared);
+/// }
+/// ```
 pub struct FileLock(File);
 impl FileLock {
     /// 既存のlockファイルを使う呼出元も、操作終了時の明示解除を共用する。
@@ -35,28 +45,27 @@ impl Drop for FileLock {
     }
 }
 
-/// 案件正本の排他書込ロック証跡。共有読取ロック（[`FileLock`]）とは型を分離し、これのみが [`gfp_estimate_core::update::ExclusiveLockGuard`] を実装する。
-///
-/// 共有/汎用 [`FileLock`] から排他証跡 [`gfp_estimate_core::update::ExclusiveLockWitness`] を偽造することはできない:
-/// ```compile_fail
-/// use gfp_case_store::store::FileLock;
-/// use gfp_estimate_core::update::ExclusiveLockWitness;
-///
-/// fn forge(shared: &FileLock) {
-///     let _ = ExclusiveLockWitness::from_guard(shared);
-/// }
-/// ```
-pub struct ExclusiveCaseLock(FileLock);
+/// モジュール非公開の排他書込ガード。排他ロックと同一ロック下で読み直した現在値を一体で所有する。
+struct ExclusiveCaseLock {
+    _lock: FileLock,
+    canonical_root: PathBuf,
+    current: Option<Value>,
+}
+
 impl gfp_estimate_core::update::ExclusiveLockGuard for ExclusiveCaseLock {
-    fn assert_holds_exclusive_case_lock(&self) {
-        let _ = &self.0;
+    fn locked_case_root(&self) -> &Path {
+        &self.canonical_root
+    }
+
+    fn locked_snapshot(&self) -> Option<&Value> {
+        self.current.as_ref()
     }
 }
 
 /// 排他ロック取得後に読み直した正本値と排他証跡を束ねるトランザクション文脈。
 pub struct LockedCase<'lock> {
     witness: gfp_estimate_core::update::ExclusiveLockWitness<'lock>,
-    current: Option<Value>,
+    kind: Kind,
 }
 
 impl<'lock> LockedCase<'lock> {
@@ -64,16 +73,20 @@ impl<'lock> LockedCase<'lock> {
         self.witness
     }
 
-    pub fn locked_before(&self) -> gfp_estimate_core::update::LockedBefore<'_> {
-        gfp_estimate_core::update::LockedBefore::new(self.witness, self.current.as_ref())
+    pub(crate) fn kind(&self) -> Kind {
+        self.kind
     }
 
-    pub fn current(&self) -> Option<&Value> {
-        self.current.as_ref()
+    pub fn locked_before(&self) -> gfp_estimate_core::update::LockedBefore<'lock> {
+        self.witness.locked_before()
+    }
+
+    pub fn current(&self) -> Option<&'lock Value> {
+        self.witness.snapshot()
     }
 
     pub fn cloned_current(&self) -> Option<Value> {
-        self.current.clone()
+        self.witness.snapshot().cloned()
     }
 }
 
@@ -224,13 +237,29 @@ impl CaseFile {
                 .open(path)?,
         ))
     }
-    pub fn exclusive_lock(&self) -> Result<ExclusiveCaseLock> {
-        self.lock()
-    }
-    fn lock(&self) -> Result<ExclusiveCaseLock> {
+    fn lock(&self) -> Result<FileLock> {
         let lock = self.lock_file(true)?.expect("書込のlock file");
         lock.lock().context("案件正本の排他を取得できません")?;
-        Ok(ExclusiveCaseLock(FileLock(lock)))
+        Ok(FileLock(lock))
+    }
+    fn lock_and_read(&self, wrap_read_err: bool) -> Result<ExclusiveCaseLock> {
+        let lock = self.lock()?;
+        let raw = if wrap_read_err {
+            self.read_unlocked()
+                .map_err(|e| anyhow::anyhow!("案件正本の形が読めない: {e}"))?
+        } else {
+            self.read_unlocked()?
+        };
+        let current = raw.map(|raw| codec::decode(self.kind, &raw)).transpose()?;
+        let canonical_root = self
+            .root
+            .canonicalize()
+            .unwrap_or_else(|_| self.root.clone());
+        Ok(ExclusiveCaseLock {
+            _lock: lock,
+            canonical_root,
+            current,
+        })
     }
     fn try_read_lock(&self) -> Result<Option<FileLock>> {
         self.lock_file(false)?
@@ -432,14 +461,12 @@ impl CaseFile {
         mode: crate::mutation::Mode<'_>,
         update: impl FnOnce(&LockedCase<'_>) -> Result<(Option<Value>, R)>,
     ) -> Result<R> {
-        let lock = self.lock()?;
-        let witness = gfp_estimate_core::update::ExclusiveLockWitness::from_guard(&lock);
-        let current = self
-            .read_unlocked()
-            .map_err(|e| anyhow::anyhow!("案件正本の形が読めない: {e}"))?
-            .map(|raw| codec::decode(self.kind, &raw))
-            .transpose()?;
-        let locked = LockedCase { witness, current };
+        let guard = self.lock_and_read(true)?;
+        let witness = gfp_estimate_core::update::ExclusiveLockWitness::from_guard(&guard);
+        let locked = LockedCase {
+            witness,
+            kind: self.kind,
+        };
         let (value, result) = update(&locked)?;
         let Some(value) = value else {
             return Ok(result);
@@ -455,13 +482,8 @@ impl CaseFile {
     }
     fn save_with_hook(&self, value: &Value, hook: impl FnMut(u8) -> Result<()>) -> Result<()> {
         self.validate(value)?;
-        let lock = self.lock()?;
-        let witness = gfp_estimate_core::update::ExclusiveLockWitness::from_guard(&lock);
-        let current = self
-            .read_unlocked()?
-            .map(|raw| codec::decode(self.kind, &raw))
-            .transpose()?;
-        let before = gfp_estimate_core::update::LockedBefore::new(witness, current.as_ref());
+        let guard = self.lock_and_read(false)?;
+        let before = gfp_estimate_core::update::LockedBefore::from_guard(&guard);
         let validated =
             self.prepare_validated_write(before, crate::mutation::Mode::Ordinary, value)?;
         self.save_references(validated, hook)
@@ -539,7 +561,7 @@ mod tests {
         let file = file.with_locks(temp.path().join("locks"));
         let operation = file.lock().unwrap();
         // fork時と同じopen-file-descriptionを、操作終了後も残す。
-        let inherited = (operation.0).0.try_clone().unwrap();
+        let inherited = operation.0.try_clone().unwrap();
         drop(operation);
         assert_eq!(
             file.read_value().unwrap().unwrap(),

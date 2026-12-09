@@ -2,7 +2,7 @@
 use crate::confirmations::{Receipt, selected};
 use crate::{
     codec::{self, Kind},
-    history::{Archive, PrepareInput, State},
+    history::{Archive, State},
     store::CaseFile,
 };
 use anyhow::{Result, ensure};
@@ -10,7 +10,7 @@ use gfp_estimate_core::{
     session::{
         EstimateSession, costing::guard::CostingTarget, review_version::guard::ReviewTarget,
     },
-    update::{Decision, LockedBefore, UpdateRequest, Version},
+    update::{Decision, UpdateRequest, Version},
 };
 use serde_json::Value;
 
@@ -130,7 +130,7 @@ fn execute_inner(
                 "更新対象の案件が一致しません"
             );
             let (old, mut session, prior) = selected(&value, &request.target.session_id)?;
-            let decision = archive.decide(locked.witness(), &old, prior.as_ref(), request)?;
+            let decision = archive.decide(locked, request)?;
             if let Decision::AlreadyApplied { applied, current } = decision {
                 return Ok((
                     None,
@@ -149,11 +149,11 @@ fn execute_inner(
                 .ok_or_else(|| anyhow::anyhow!("版番号の上限です"))?;
             session.updated_at = chrono::Utc::now();
             let new = serde_json::to_value(&session)?;
-            // 拒否を履歴/PDF/parts公開より先に行う。CaseFileの最終検査も同じbeforeを使う。
+            // 拒否を履歴/PDF/parts公開より先に行う。CaseFileの最終検査も同じlocked_beforeを使う。
             let mut proposed = value.clone();
             proposed["sessions"][&request.target.session_id] = new.clone();
             proposed["version"] = serde_json::json!(codec::SESSIONS_VERSION);
-            let preflight_before = LockedBefore::new(locked.witness(), Some(&value));
+            let preflight_before = locked.locked_before();
             gfp_estimate_core::session::costing::guard::transition(
                 preflight_before,
                 &proposed,
@@ -185,14 +185,10 @@ fn execute_inner(
                 }
             }
             let state = archive.prepare_with_request(
-                locked.witness(),
+                locked,
                 &request.target,
-                PrepareInput {
-                    old: Some(&old),
-                    new: Some(&new),
-                    prior: prior.as_ref(),
-                    request: Some(request),
-                },
+                Some(&new),
+                Some(request),
                 open,
             )?;
             let current = Version {

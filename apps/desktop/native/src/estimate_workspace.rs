@@ -398,14 +398,12 @@ mod tests {
             .scoped(root)
             .transaction_locked(|locked| {
                 let state = archive.prepare(
-                    locked.witness(),
+                    locked,
                     &gfp_estimate_core::update::Target {
                         project_id: "p".into(),
                         session_id: "s".into(),
                     },
-                    None,
                     Some(&session),
-                    None,
                     |doc| {
                         Ok(std::fs::File::open(
                             root.join(doc["source_path"].as_str().unwrap()),
@@ -818,16 +816,15 @@ mod tests {
         .scoped(root)
         .save(&serde_json::json!({"id":"p"}))
         .unwrap();
+        file.save(&value).unwrap();
         file.transaction_locked(|locked| {
             let state = archive.prepare(
-                locked.witness(),
+                locked,
                 &gfp_estimate_core::update::Target {
                     project_id: "p".into(),
                     session_id: "older".into(),
                 },
-                Some(&old),
                 Some(&new),
-                None,
                 |_| anyhow::bail!("no documents"),
             )?;
             value["sessions"]["older"] = new;

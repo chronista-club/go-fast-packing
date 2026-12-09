@@ -70,6 +70,30 @@ class HealthCheckTests(unittest.TestCase):
             self.assertIn("vendor/agent-chat", joined)
             self.assertIn("[patch.crates-io]", joined)
 
+    def test_detects_unauthorized_production_exclusive_lock_guard_impl(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "AGENTS.md").write_text("# AGENTS\n", encoding="utf-8")
+            (root / "CLAUDE.md").write_text("# CLAUDE\n\n@AGENTS.md\n", encoding="utf-8")
+            (root / "mise.toml").write_text("[tasks.check]\nrun = 'true'\n", encoding="utf-8")
+            (root / "Cargo.toml").write_text("[workspace]\n", encoding="utf-8")
+            (root / "vendor" / "agent-chat").mkdir(parents=True)
+            (root / "vendor" / "agent-chat" / "Cargo.toml").write_text("[package]\nname='x'\n", encoding="utf-8")
+            (root / "docs").mkdir()
+            for req in ("README.md", "ARCHITECTURE.md", "MCP-SETUP.md", "GFP-BLUEPRINT.md"):
+                (root / "docs" / req).write_text(f"# {req}\n", encoding="utf-8")
+            rogue = root / "crates" / "rogue" / "src"
+            rogue.mkdir(parents=True)
+            (rogue / "lib.rs").write_text(
+                "struct Fake;\nimpl gfp_estimate_core::update::ExclusiveLockGuard for Fake {}\n",
+                encoding="utf-8",
+            )
+            errors, _ = HEALTH.check_repo(root)
+            self.assertTrue(
+                any("許可外 `ExclusiveLockGuard` 実装 (`Fake`)" in e for e in errors),
+                f"expected rogue ExclusiveLockGuard error, got: {errors}",
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
