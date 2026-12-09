@@ -91,5 +91,8 @@ jobs:
       - name: Typecheck + test apps/desktop/ui
         run: cd apps/desktop/ui && bunx tsc --noEmit && bun test
 
+      - name: Run Quint formal state-machine verification
+        run: bun formal/quint/check.ts
+
       - name: Test release packaging scripts
         run: python3 -m unittest discover -s scripts/release/tests
