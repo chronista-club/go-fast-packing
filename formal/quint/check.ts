@@ -25,8 +25,8 @@ function parsePositiveInt(name: string, fallback: string): number {
 }
 
 const SEED = process.env.SEED ?? "0x5eedcafe";
-const SAMPLES = parsePositiveInt("SAMPLES", "600");
-const STEPS = parsePositiveInt("STEPS", "28");
+const SAMPLES = parsePositiveInt("SAMPLES", "1500");
+const STEPS = parsePositiveInt("STEPS", "36");
 const CONCURRENCY = parsePositiveInt("QUINT_JOBS", "4");
 const TIMEOUT_MS = parsePositiveInt("QUINT_TIMEOUT_MS", "60000");
 
@@ -52,6 +52,12 @@ const EXPECTATION_MATRIX: CheckCase[] = [
     invariant: "inv_lock_mutual_exclusion",
     expected: "ok",
     rationale: "共有読取ロックと排他書込ロックは同時に成立しない",
+  },
+  {
+    moduleName: "caseStoreCurrent",
+    invariant: "reach_depth_3_witness",
+    expected: "ng",
+    rationale: "到達性証跡: 現行設計の既定サンプリングで深さ 3 以上のコミット履歴鎖へ実際に到達する（空虚な ok の防止）",
   },
 
   // 2. ENFORCE_LOCK_EXCLUSION = false: 共有読取ロックと排他書込ロックの相互排他なし
@@ -152,12 +158,12 @@ const EXPECTATION_MATRIX: CheckCase[] = [
     rationale: "台帳読取分割のみを外しても積算履歴鎖自体は破られない",
   },
 
-  // 9. RECHECK_FD_AFTER_OPEN = false: open 後の fd metadata 再検査なし（SHA 照合は維持）
+  // 9. RECHECK_FD_AFTER_OPEN = false: open 後の fd dataless 再検査なし（hash_original のサイズ上限と SHA 照合は維持）
   {
     moduleName: "noPostOpenRecheck",
     invariant: "inv_opened_original_fd_verified",
     expected: "ng",
-    rationale: "open 後の fd metadata 再検査を外すと TOCTOU 窓での dataless 退避や上限超過がすり抜ける",
+    rationale: "open 後の fd dataless 再検査を外すと TOCTOU 窓でのクラウド未ダウンロード退避がすり抜ける",
   },
   {
     moduleName: "noPostOpenRecheck",

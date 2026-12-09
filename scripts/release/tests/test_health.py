@@ -85,13 +85,15 @@ class HealthCheckTests(unittest.TestCase):
             rogue = root / "crates" / "rogue" / "src"
             rogue.mkdir(parents=True)
             (rogue / "lib.rs").write_text(
-                "struct Fake;\nimpl gfp_estimate_core::update::ExclusiveLockGuard for Fake {}\n",
+                "#[cfg(test)]\nmod tests {}\n"
+                "struct Fake;\n"
+                "impl gfp_estimate_core::update::ExclusiveLockGuard for &Fake {}\n",
                 encoding="utf-8",
             )
             errors, _ = HEALTH.check_repo(root)
             self.assertTrue(
-                any("許可外 `ExclusiveLockGuard` 実装 (`Fake`)" in e for e in errors),
-                f"expected rogue ExclusiveLockGuard error, got: {errors}",
+                any("許可外 `ExclusiveLockGuard` 実装 (`&Fake`)" in e for e in errors),
+                f"expected rogue ExclusiveLockGuard error even after #[cfg(test)] and on ref types, got: {errors}",
             )
 
 

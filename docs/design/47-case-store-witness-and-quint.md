@@ -2,7 +2,7 @@
 
 > **Status**: Draft
 > **Related**: spec 23・25・27・29・36・37、[design/23-case-kdl.md](23-case-kdl.md)、[design/25-estimate-update-contract.md](25-estimate-update-contract.md)、[design/27-estimate-history-archive.md](27-estimate-history-archive.md)、[design/29-estimate-documents.md](29-estimate-documents.md)、[formal/quint/README.md](../../formal/quint/README.md)、`mem_1ChoSX79q3oKZKYoHjiijX`、`mem_1ChqbiAUcEmrget552kLcw`
-> **対象**: `formal/quint/{case_store.qnt, check.ts, README.md}`、`crates/estimate/gfp-estimate-core/src/{update.rs, session/costing/guard.rs, session/review_version/guard.rs}`、`crates/estimate/gfp-estimate-core/tests/update_contract.rs`、`crates/integrations/gfp-case-store/src/{store.rs, store/references.rs, mutation.rs, history.rs}`、`crates/integrations/gfp-case-store/tests/{confirmations.rs, costing.rs, premises.rs, review_versions.rs, strategies.rs}`、`crates/estimate/gfp-estimate/src/estimate_session/{store.rs, case_sources.rs, originals.rs, mcp.rs}`、`apps/desktop/native/src/estimate_workspace.rs`、`scripts/health.py`、`scripts/release/tests/test_health.py`
+> **対象**: `formal/quint/{case_store.qnt, check.ts, README.md}`、`crates/estimate/gfp-estimate-core/src/{update.rs, session/costing/guard.rs, session/review_version/guard.rs}`、`crates/estimate/gfp-estimate-core/tests/update_contract.rs`、`crates/integrations/gfp-case-store/src/{store.rs, store/references.rs, mutation.rs, history.rs}`、`crates/integrations/gfp-case-store/tests/{confirmations.rs, costing.rs, premises.rs, review_versions.rs, strategies.rs}`、`crates/estimate/gfp-estimate/src/estimate_session/{store.rs, case_sources.rs, originals.rs, mcp.rs}`、`apps/desktop/native/src/estimate_workspace.rs`、`scripts/health.py`、`scripts/release/tests/test_health.py`、`docs/{design,guide}/25-estimate-update-contract.md`
 
 ## 目的と設計方針
 
@@ -12,10 +12,10 @@
 
 | 証跡型 | 所有モジュール | 強制する不変条件と検査機構 |
 |---|---|---|
-| `ExclusiveLockGuard` / `ExclusiveCaseLock`（非公開） | `gfp-estimate-core::update` / `gfp-case-store::store` | 共有読取ロック（`FileLock`）からの証跡偽造を拒否（`compile_fail` doctest で検証）。`ExclusiveCaseLock` は `store.rs` 非公開であり、`CaseFile::lock_and_read` で排他取得と現在値再読取を一体で実行する。クレート境界を跨ぐため trait 自体は `pub` だが、非テストコードの実装が `ExclusiveCaseLock` 1 箇所のみであることを `scripts/health.py`（`mise run health`）で機械検査する |
+| `ExclusiveLockGuard` / `ExclusiveCaseLock`（非公開） | `gfp-estimate-core::update` / `gfp-case-store::store` | 共有読取ロック（`FileLock`）からの証跡偽造を拒否（`compile_fail` doctest で検証）。`ExclusiveCaseLock` は `store.rs` 非公開であり、`CaseFile::lock_and_read` で排他取得と現在値再読取・正規化正本パス記録を一体で実行する。クレート境界を跨ぐため trait 自体は `pub` だが、全 `crates/**/src/**/*.rs`・`apps/**/src/**/*.rs` 全体（ファイル末尾まで走査し参照型等も含む）での実装が `ExclusiveCaseLock` 1 箇所のみであることを `scripts/health.py`（`mise run health`）で機械検査する |
 | `ExclusiveLockWitness<'lock>` | `gfp-estimate-core::update` | 排他ガードの借用寿命 `'lock`・正規化案件ルート・再読取スナップショット参照を一体で保持し、保存完了前にロックを解放すると借用検査でコンパイルエラーにする |
 | `LockedCurrentVersion<'lock>` | `gfp-estimate-core::update` | 任意の `CurrentVersion` を包む公開コンストラクタを持たず、`from_locked_snapshot(witness, target)` で排他再読取スナップショットから直接 `(revision, head)` を導出する。`plan_update` の入口を本型に限定し、読取専用の鎖検査は `verify_history_chain` に分離 |
-| `LockedBefore<'lock>` / `LockedCase<'lock>` | `gfp-estimate-core::update` / `gfp-case-store::store` | 任意の `Option<&Value>` を受けるコンストラクタを持たず、常に `ExclusiveLockGuard::locked_snapshot()`（ロック下再読取値）のみを参照して遷移ガード `transition` に渡す。さらに `Archive::{decide, prepare}` は `&LockedCase` の案件ルート一致・`Kind::Sessions` 一致を検証し、`old` / `prior` を `locked` から直接抽出する（外部からの古い写し注入や別案件ロック流用を拒否） |
+| `LockedBefore<'lock>` / `LockedCase<'lock>` | `gfp-estimate-core::update` / `gfp-case-store::store` | 任意の `Option<&Value>` を受けるコンストラクタを持たず、常に `ExclusiveLockGuard::locked_snapshot()`（ロック下再読取値）のみを参照して遷移ガード `transition` に渡す。さらに `Archive::{decide, prepare}` は `&LockedCase` の案件ルート一致・対象 `sessions.kdl` 正規化パス一致・既定ロック領域一致・`Kind::Sessions` 一致を検証し、`old` / `prior` を `locked` から直接抽出する（外部からの古い写し注入や同一案件内別ファイルのロック流用を拒否） |
 | `CostingTarget<'a>` / `ReviewTarget<'a>` | `gfp-estimate-core::session::{costing, review_version}::guard` | 生の `Option<&str>` や `restore: bool` フラグを廃止し、`Ordinary` と専用操作（`Dedicated` / `AppendReview` / `AppendRestore`）を列挙型で明示 |
 | `ValidatedCaseWrite<'lock>` | `gfp-case-store::store` | `validate`・遷移ガード・履歴鎖接続検証・KDL 往復デコード検証を通過した証跡型のみを `CaseFile::save_references` が受け付ける |
 | `LoadedLedger` / `PinStatus` | `gfp-estimate::estimate_session::case_sources` | `PinStatus` のフィールドを非公開化し、単一 `sources.kdl` 読取を表す `LoadedLedger::pin_status(self, pin)` を本番コード唯一の構築経路にする |
@@ -24,7 +24,7 @@
 ## 2. Quint 状態機械モデル検査（`formal/quint/`）
 
 - `formal/quint/case_store.qnt`: 8 つの設計規則フラグ（`ENFORCE_LOCK_EXCLUSION`, `REREAD_UNDER_EXCLUSIVE_LOCK`, `ENFORCE_SETUP_BARRIER`, `CHECK_EXPECTED_AND_OP_ID`, `ENFORCE_MODE_PRIVILEGE_GUARD`, `PUBLISH_INDEX_LAST`, `SINGLE_SNAPSHOT_PIN_READ`, `RECHECK_FD_AFTER_OPEN`）と、フラグを一切参照しない 8 つの純粋状態不変条件を定義。`case_setup::prepare` の非ロック開始・`save_references` 直前のバリア再検査・`AlreadyApplied` 先行分岐・SHA 照合と独立した open 後 fd metadata 再検査を実コードに合わせてモデル化している。
-- `formal/quint/check.ts`: `@informalsystems/quint@0.33.1` 固定・子プロセスタイムアウト付きで `typecheck` と全 19 シナリオの `ok` / `ng`（明示的 `Invariant violated` + exit 1 のみ `ng` 判定）期待表を検証する。`mise run formal`（`mise run ci-local` および GitHub Actions `web` ジョブに統合）で常時実行する。
+- `formal/quint/check.ts`: `@informalsystems/quint@0.33.1` 固定・子プロセスタイムアウト付きで `typecheck` と全 20 シナリオ（安全不変条件 19 件 ＋ 深さ 3 到達性証跡 1 件）の `ok` / `ng`（明示的 `Invariant violated` + exit 1 のみ `ng` 判定）期待表を検証する。`mise run formal`（`mise run ci-local` および GitHub Actions `web` ジョブに統合）で常時実行する。
 
 ## やってはいけない
 
@@ -35,4 +35,4 @@
 
 ## Status log
 
-- 2026-12-09: Draft 作成（`mem_1ChqbiAUcEmrget552kLcw`）。`formal/quint/` の先行モデル（19 シナリオ期待表）と、`gfp-estimate-core` / `gfp-case-store` / `gfp-estimate` の再読取束縛 Witness Type 群・`compile_fail` doctest・`scripts/health.py` 単一実装検査を実装。
+- 2026-12-09: Draft 作成（`mem_1ChqbiAUcEmrget552kLcw`）。`formal/quint/` の先行モデル（20 シナリオ期待表）と、`gfp-estimate-core` / `gfp-case-store` / `gfp-estimate` の再読取・正本パス束縛 Witness Type 群・`compile_fail` doctest・`scripts/health.py` 単一実装検査を実装。

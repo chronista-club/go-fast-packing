@@ -91,7 +91,7 @@ module CaseStoreSpec {
   }
 
   pure val ACTORS = Set("gui", "mcp")
-  pure val OP_IDS = Set(1, 2, 3)
+  pure val OP_IDS = Set(1, 2, 3, 4, 5)
   pure val PAYLOADS = Set(10, 20)
   pure val SHAS = Set(100, 200)
 
@@ -396,7 +396,7 @@ module CaseStoreSpec {
 
   // mutation.rs の実分岐順に一致:
   // 1) archive.decide -> Decision::AlreadyApplied なら遷移ガードや save_references を呼ばず書込なしで完了
-  // 2) 新規更新なら expected 照合 -> Mode 遷移ガード -> save_references 直前の read_unlocked バリア再検査 (references.rs:125,174) -> 索引公開
+  // 2) 新規更新なら expected 照合 -> Mode 遷移ガード -> CaseFile::save_references 内の read_unlocked バリア再検査 -> 索引公開
   action commitExclusiveTx: bool = {
     val tx = activeTx
     val chainIds = reachableIds(history, tx.base.head)
@@ -453,7 +453,7 @@ module CaseStoreSpec {
         all {
           if (CHECK_EXPECTED_AND_OP_ID) (not(hasPriorOp) and expectedMatches) else true,
           guardAllowed,
-          // save_references の atomic 書換直前における read_unlocked バリア再検査 (references.rs:125,174)
+          // CaseFile::save_references の atomic 書換直前における read_unlocked バリア再検査
           if (ENFORCE_SETUP_BARRIER) not(setupPending) else true,
           txActive' = false,
           activeTx' = NO_TX,
@@ -643,17 +643,17 @@ module CaseStoreSpec {
     lastOpenedOriginal' = lastOpenedOriginal,
   }
 
-  // open_and_recheck_fd (fd metadata の dataless / oversized 再検査) と verify_content_and_stamp (SHA 一致検査) を分離。
-  // RECHECK_FD_AFTER_OPEN = false でも SHA 一致検査は維持されるため、静的な SHA 不一致では通過せず、
-  // beginOriginalProbe と finishOriginalProbe の間の TOCTOU 窓で dataless 退避・サイズ超過が起きた場合のみ反例となる。
+  // open_and_recheck_fd (fd metadata の dataless 再検査) と verify_content_and_stamp (hash_original の上限サイズ検査 + SHA 一致検査) を分離。
+  // RECHECK_FD_AFTER_OPEN = false でも hash_original 側のサイズ上限超過遮断と SHA 一致検査は維持されるため、
+  // beginOriginalProbe と finishOriginalProbe の間の TOCTOU 窓で dataless 退避が起きた場合のみ反例となる。
   action finishOriginalProbe: bool = {
-    val fdMetadataOk =
+    val fdDatalessOk =
       if (RECHECK_FD_AFTER_OPEN)
-        (not(diskOriginal.dataless) and not(diskOriginal.oversized))
+        not(diskOriginal.dataless)
       else
         true
-    val shaOk = (diskOriginal.sha == probePending.expectedSha)
-    val fdOk = (fdMetadataOk and shaOk)
+    val hashAndSizeOk = (not(diskOriginal.oversized) and diskOriginal.sha == probePending.expectedSha)
+    val fdOk = (fdDatalessOk and hashAndSizeOk)
     all {
       probePending.active,
       probePending' = { active: false, expectedSha: 100 },
@@ -805,6 +805,10 @@ module CaseStoreSpec {
     inv_pin_status_consistent_snapshot,
     inv_opened_original_fd_verified,
   }
+
+  // 到達性証跡: 現行設計の既定サンプリングで深さ 3 以上のコミット鎖へ実際に到達することを ng (Invariant violated) で確認する
+  val reach_depth_3_witness: bool =
+    committedIds.size() < 3
 }
 
 // 現行設計（全 8 ガード有効）

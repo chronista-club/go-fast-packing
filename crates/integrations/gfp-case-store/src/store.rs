@@ -45,10 +45,12 @@ impl Drop for FileLock {
     }
 }
 
-/// モジュール非公開の排他書込ガード。排他ロックと同一ロック下で読み直した現在値を一体で所有する。
+/// モジュール非公開の排他書込ガード。排他ロックと同一ロック下で読み直した現在値・正本パス識別情報を一体で所有する。
 struct ExclusiveCaseLock {
     _lock: FileLock,
     canonical_root: PathBuf,
+    canonical_kdl_path: PathBuf,
+    uses_default_lock_dir: bool,
     current: Option<Value>,
 }
 
@@ -66,6 +68,8 @@ impl gfp_estimate_core::update::ExclusiveLockGuard for ExclusiveCaseLock {
 pub struct LockedCase<'lock> {
     witness: gfp_estimate_core::update::ExclusiveLockWitness<'lock>,
     kind: Kind,
+    canonical_kdl_path: &'lock Path,
+    uses_default_lock_dir: bool,
 }
 
 impl<'lock> LockedCase<'lock> {
@@ -75,6 +79,14 @@ impl<'lock> LockedCase<'lock> {
 
     pub(crate) fn kind(&self) -> Kind {
         self.kind
+    }
+
+    pub(crate) fn canonical_kdl_path(&self) -> &'lock Path {
+        self.canonical_kdl_path
+    }
+
+    pub(crate) fn uses_default_lock_dir(&self) -> bool {
+        self.uses_default_lock_dir
     }
 
     pub fn locked_before(&self) -> gfp_estimate_core::update::LockedBefore<'lock> {
@@ -254,10 +266,23 @@ impl CaseFile {
         let canonical_root = self
             .root
             .canonicalize()
-            .unwrap_or_else(|_| self.root.clone());
+            .context("案件境界ルートを正規化できません")?;
+        let canonical_parent = self
+            .path
+            .parent()
+            .ok_or_else(|| anyhow::anyhow!("正本の親ディレクトリがありません"))?
+            .canonicalize()
+            .context("正本の親ディレクトリを正規化できません")?;
+        let file_name = self
+            .path
+            .file_name()
+            .ok_or_else(|| anyhow::anyhow!("正本のファイル名がありません"))?;
+        let canonical_kdl_path = canonical_parent.join(file_name);
         Ok(ExclusiveCaseLock {
             _lock: lock,
             canonical_root,
+            canonical_kdl_path,
+            uses_default_lock_dir: self.lock_dir.is_none(),
             current,
         })
     }
@@ -414,14 +439,20 @@ impl CaseFile {
         })
     }
 
+    /// 排他証跡（[`LockedCase`]）を伴い、必要に応じて書込を省略できる更新トランザクション。
+    pub fn transaction_locked_optional<R>(
+        &self,
+        update: impl FnOnce(&LockedCase<'_>) -> Result<(Option<Value>, R)>,
+    ) -> Result<R> {
+        self.transaction_mode(crate::mutation::Mode::Ordinary, update)
+    }
+
     /// 採用済み操作の照合など、排他下で読んだ結果によって書込を省く。
     pub fn transaction_optional<R>(
         &self,
         update: impl FnOnce(Option<Value>) -> Result<(Option<Value>, R)>,
     ) -> Result<R> {
-        self.transaction_mode(crate::mutation::Mode::Ordinary, |locked| {
-            update(locked.cloned_current())
-        })
+        self.transaction_locked_optional(|locked| update(locked.cloned_current()))
     }
 
     fn prepare_validated_write<'lock>(
@@ -466,6 +497,8 @@ impl CaseFile {
         let locked = LockedCase {
             witness,
             kind: self.kind,
+            canonical_kdl_path: &guard.canonical_kdl_path,
+            uses_default_lock_dir: guard.uses_default_lock_dir,
         };
         let (value, result) = update(&locked)?;
         let Some(value) = value else {

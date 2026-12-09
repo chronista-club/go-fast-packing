@@ -4,7 +4,7 @@ use crate::{
     codec::{self, Kind},
     store::CaseFile,
 };
-use anyhow::{Result, bail, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use gfp_estimate_core::update::{
     self, CurrentVersion, Decision, ExclusiveLockWitness, HistoryEntry, Intent,
     LockedCurrentVersion, Target, UpdateRequest, Version,
@@ -74,7 +74,6 @@ pub struct SavedVersion {
 
 pub struct Archive {
     root: PathBuf,
-    canonical_root: PathBuf,
     dir: PathBuf,
 }
 fn digest(bytes: &[u8]) -> String {
@@ -120,17 +119,23 @@ impl Archive {
     pub fn new(root: &Path, estimate_dir: &Path) -> Result<Self> {
         let dir = boundary::relative(root, estimate_dir)?.to_path_buf();
         ensure!(dir.starts_with("GFP"), "履歴は案件のGFP配下に保存します");
-        let canonical_root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
         Ok(Self {
             root: root.into(),
-            canonical_root,
             dir,
         })
     }
 
     fn verify_locked_case(&self, locked: &crate::store::LockedCase<'_>) -> Result<()> {
+        let canonical_root = self
+            .root
+            .canonicalize()
+            .context("案件境界ルートを正規化できません")?;
+        let expected_sessions_kdl = canonical_root.join(&self.dir).join("sessions.kdl");
         ensure!(
-            locked.kind() == Kind::Sessions && locked.witness().case_root() == self.canonical_root,
+            locked.kind() == Kind::Sessions
+                && locked.uses_default_lock_dir()
+                && locked.witness().case_root() == canonical_root
+                && locked.canonical_kdl_path() == expected_sessions_kdl,
             "対象案件の積算正本排他証跡が必要です"
         );
         Ok(())
@@ -615,16 +620,31 @@ impl Archive {
 #[cfg(test)]
 mod tests {
     use super::*;
-    struct UnitTestExclusiveLock {
-        root: PathBuf,
-        snapshot: Option<Value>,
+    fn sessions_file(root: &Path) -> CaseFile {
+        CaseFile::new(root.join("GFP/estimate/sessions.kdl"), Kind::Sessions).scoped(root)
     }
-    impl update::ExclusiveLockGuard for UnitTestExclusiveLock {
-        fn locked_case_root(&self) -> &Path {
-            &self.root
-        }
-        fn locked_snapshot(&self) -> Option<&Value> {
-            self.snapshot.as_ref()
+    fn write_sessions_index(root: &Path, old: Option<&Value>, prior: Option<&State>) {
+        let file = sessions_file(root);
+        std::fs::create_dir_all(root.join("GFP/estimate")).unwrap();
+        match (old, prior) {
+            (None, None) => {
+                let _ = std::fs::remove_file(file.kdl_path());
+            }
+            _ => {
+                let mut sessions = serde_json::Map::new();
+                if let Some(old) = old {
+                    sessions.insert("s".into(), old.clone());
+                }
+                let mut doc = json!({
+                    "version": codec::SESSIONS_VERSION,
+                    "sessions": sessions,
+                });
+                if let Some(prior) = prior {
+                    doc["history"] = json!({ "s": prior });
+                }
+                let encoded = codec::encode(Kind::Sessions, &doc).unwrap();
+                std::fs::write(file.kdl_path(), encoded).unwrap();
+            }
         }
     }
     fn unit_prepare(
@@ -635,33 +655,10 @@ mod tests {
         prior: Option<&State>,
         open: impl FnMut(&Value) -> Result<File>,
     ) -> Result<State> {
-        let snapshot = if old.is_none() && prior.is_none() {
-            None
-        } else {
-            let mut sessions = serde_json::Map::new();
-            if let Some(old) = old {
-                sessions.insert(target.session_id.clone(), old.clone());
-            }
-            let mut doc = json!({
-                "version": codec::SESSIONS_VERSION,
-                "sessions": sessions,
-            });
-            if let Some(prior) = prior {
-                doc["history"] = json!({ target.session_id.clone(): prior });
-            }
-            Some(doc)
-        };
-        let guard = UnitTestExclusiveLock {
-            root: archive.canonical_root.clone(),
-            snapshot,
-        };
-        archive.prepare_from_witness(
-            ExclusiveLockWitness::from_guard(&guard),
-            target,
-            new,
-            None,
-            open,
-        )
+        write_sessions_index(&archive.root, old, prior);
+        sessions_file(&archive.root).transaction_locked_optional(|locked| {
+            Ok((None, archive.prepare(locked, target, new, open)?))
+        })
     }
     fn session(revision: u64) -> Value {
         json!({"id":"s", "revision":revision, "documents":[], "items":[]})
@@ -1034,6 +1031,31 @@ mod tests {
             .transaction_locked(|locked| {
                 archive_a.prepare(locked, &target(), Some(&session(1)), no_pdf)?;
                 Ok((json!({"id":"p"}), ()))
+            })
+            .unwrap_err();
+        assert!(err.to_string().contains("対象案件の積算正本排他証跡"));
+
+        let other_sessions =
+            CaseFile::new(case_a.path().join("GFP/estimate/other.kdl"), Kind::Sessions)
+                .scoped(case_a.path());
+        let err = other_sessions
+            .transaction_locked(|locked| {
+                archive_a.prepare(locked, &target(), Some(&session(1)), no_pdf)?;
+                Ok((json!({"version":codec::SESSIONS_VERSION,"sessions":{}}), ()))
+            })
+            .unwrap_err();
+        assert!(err.to_string().contains("対象案件の積算正本排他証跡"));
+
+        let custom_locks = CaseFile::new(
+            case_a.path().join("GFP/estimate/sessions.kdl"),
+            Kind::Sessions,
+        )
+        .scoped(case_a.path())
+        .with_locks(case_a.path().join("custom-locks"));
+        let err = custom_locks
+            .transaction_locked(|locked| {
+                archive_a.prepare(locked, &target(), Some(&session(1)), no_pdf)?;
+                Ok((json!({"version":codec::SESSIONS_VERSION,"sessions":{}}), ()))
             })
             .unwrap_err();
         assert!(err.to_string().contains("対象案件の積算正本排他証跡"));

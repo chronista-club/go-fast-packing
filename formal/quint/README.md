@@ -10,11 +10,11 @@ mise run formal:quint
 bun formal/quint/check.ts
 ```
 
-環境変数 `SEED`（既定 `0x5eedcafe`）・`SAMPLES`（既定 `600`）・`STEPS`（既定 `28`）・`QUINT_JOBS`（既定 `4`）・`QUINT_TIMEOUT_MS`（既定 `60000` ms）で実行条件を上書きできる（非正整数の指定は即エラー終了）。
+環境変数 `SEED`（既定 `0x5eedcafe`）・`SAMPLES`（既定 `1500`）・`STEPS`（既定 `36`）・`QUINT_JOBS`（既定 `4`）・`QUINT_TIMEOUT_MS`（既定 `60000` ms）で実行条件を上書きできる（非正整数の指定は即エラー終了）。
 
 **合格条件**:
 1. `quint typecheck formal/quint/case_store.qnt` がタイムアウトせず exit 0 で通過すること。
-2. [check.ts](check.ts) の期待表 **全 19 シナリオ（10 モジュール構成 × 8 不変条件）** がすべて期待値（`ok` または `ng`）と一致すること。
+2. [check.ts](check.ts) の期待表 **全 20 シナリオ（10 モジュール構成・安全不変条件 19 件 ＋ 深さ 3 到達性証跡 1 件）** がすべて期待値（`ok` または `ng`）と一致すること。
    - `ok` 期待: `quint run` がタイムアウトせず `[ok]` かつ exit 0 で完了すること。
    - `ng` 期待: `quint run` が exit 1 かつ明示的な `Invariant violated` を出力すること（構文エラー・型エラー・実行時クラッシュ・`QUINT_TIMEOUT_MS` 超過のプロセス強制終了は `error` として即 FAIL 扱い）。
    - 不変条件（`inv_*`）はすべて状態変数のみから計算し、設計規則の `const` フラグを一切参照しない。
@@ -30,18 +30,18 @@ bun formal/quint/check.ts
 | `crates/integrations/gfp-case-store/src/mutation.rs` — `Mode` (`Ordinary` / `Costing` / `Review` / `Restore`)<br>`crates/estimate/gfp-estimate-core/src/session/costing/guard.rs` — `CostingTarget`, `transition`<br>`crates/estimate/gfp-estimate-core/src/session/review_version/guard.rs` — `ReviewTarget`, `transition` | `ENFORCE_MODE_PRIVILEGE_GUARD`, `modeTransitionAllowed`, `commitExclusiveTx` | `inv_protected_ledger_privilege` (`I6`) | `noModePrivilegeGuard` (`ng`) |
 | `crates/integrations/gfp-case-store/src/store/references.rs` — `CaseFile::save_references`（parts 先行公開 → 検証 → 最終 `atomic` 索引書換）<br>`crates/integrations/gfp-case-store/src/history.rs` — `Archive::prepare_with_request` | `PUBLISH_INDEX_LAST`, `beginExclusiveTx` / `abortExclusiveTx` / `commitExclusiveTx` | `inv_index_points_to_committed_state` (`I2`) | `noPublishIndexLast` (`ng`) |
 | `crates/estimate/gfp-estimate/src/estimate_session/case_sources.rs` — `LoadedLedger`, `PinStatus`, `CaseSources::pin_status` | `SINGLE_SNAPSHOT_PIN_READ`, `rescanSources`, `checkPinAtomic`, `beginSplitPinRead` / `finishSplitPinRead` | `inv_pin_status_consistent_snapshot` (`I7`) | `noSingleLedgerPinRead` (`ng`) |
-| `crates/estimate/gfp-estimate/src/estimate_session/originals.rs` — `PrecheckedPath`, `PostOpenCheckedFd`, `VerifiedOriginalFd`, `OpenedOriginal`, `probe`, `resolve_original` | `RECHECK_FD_AFTER_OPEN`（SHA 一致検査は維持したまま open 後 fd metadata 再検査のみ切替）, `mutateDiskOriginal`, `beginOriginalProbe` / `finishOriginalProbe` | `inv_opened_original_fd_verified` (`I8`) | `noPostOpenRecheck` (`ng`) |
-| 上記 8 規則すべて | `caseStoreCurrent` / `caseStoreNaive` | `inv_all_safety` | `caseStoreCurrent` (`ok`) / `caseStoreNaive` (`ng`) |
+| `crates/estimate/gfp-estimate/src/estimate_session/originals.rs` — `PrecheckedPath`, `PostOpenCheckedFd`, `VerifiedOriginalFd`, `OpenedOriginal`, `probe`, `resolve_original` | `RECHECK_FD_AFTER_OPEN`（`hash_original` のサイズ上限と SHA 一致検査は維持したまま open 後 fd の `dataless` 再検査のみ切替）, `mutateDiskOriginal`, `beginOriginalProbe` / `finishOriginalProbe` | `inv_opened_original_fd_verified` (`I8`) | `noPostOpenRecheck` (`ng`) |
+| 上記 8 規則すべて ＋ 到達性証跡 | `caseStoreCurrent` / `caseStoreNaive` | `inv_all_safety` / `reach_depth_3_witness` | `caseStoreCurrent` (`inv_all_safety = ok`, `reach_depth_3_witness = ng`) / `caseStoreNaive` (`inv_all_safety = ng`) |
 
 ## 3. 保証の範囲と信頼境界（Trust Boundary）
 
 ### モデルが検証するもの
 - 共有読取ロックと排他書込ロックの相互排他・排他取得後の現在値再読取・`.setup-pending` バリア（読取開始時および `save_references` の `atomic` 書換直前の再検査）・`expected(revision, head)` 楽観ロック・`operation_id` 冪等再送・`Mode` 権限境界・索引の最終公開順序の組み合わせにより、並行アクター（`gui` / `mcp`）および非同期の `case_setup::prepare` との間で更新消失・履歴鎖切断・未コミット露出・準備中書込・権限越境が起きないこと。
 - `sources.kdl` の単一読取スナップショット（`LoadedLedger`）からの `pin` / `latest` 導出により、並行再スキャンを跨いだ矛盾判定（`pin == latest` なのに未発見と報告する異常）が起きないこと。
-- File Provider 上の原本 PDF に対する `open` 前後の二段検査により、`symlink_metadata` と `open_read` の TOCTOU 窓で `dataless` 退避やサイズ上限超過が起きても、SHA 一致の有無にかかわらず未検証 fd が `OpenedOriginal` として返らないこと。
+- File Provider 上の原本 PDF に対する `open` 前後の二段検査により、`symlink_metadata` と `open_read` の TOCTOU 窓でクラウド未ダウンロード（`dataless`）退避が起きても、SHA・サイズ一致の有無にかかわらず未検証 fd が `OpenedOriginal` として返らないこと。
 
 ### モデルが捨象しているもの（信頼境界の前提）
 - **OS / ファイルシステムの原子性**: ローカル FS 上の `flock`（`std::fs::File::lock` / `try_lock_shared`）および同一ディレクトリ内 `renameat`（`boundary::atomic_write`）が OS 契約どおり排他・原子的に振る舞うことを前提とする（`flock` 非対応のネットワーク共有 FS 等は対象外）。また `case_setup::prepare` が `save_references` の最終 `read_unlocked()` と `atomic()` の極小命令窓に割り込む OS レベルの並走は、`case_setup` が未登録/準備前案件の入口でのみ呼ばれる運用前提に委ねている。
 - **原本検証キャッシュの `Stamp` 識別性**: `originals.rs` の `verify_content_and_stamp` は `(source_path, sha256)` に対して `(len, mtime_ns, ctime_ns, ino, dev)` の 5 つ組 `Stamp` が前回検証時と完全一致する場合に SHA-256 再計算と読取後 `stamp` 再比較を短絡する。モデルでは常に `shaOk` 判定として抽象化しており、同一 `ino`/`dev`/`ctime_ns`/`mtime_ns`/`len` を保ったままバイト列が書き換わらないことを OS ファイルシステムの信頼前提とする。
 - **暗号学的ハッシュとシリアライザ**: SHA-256 の衝突耐性、および KDL エンコーダ/デコーダ（`club-kdl` / `gfp-case-format`）のバイトレベル構文解析は整数 ID・抽象値に捨象している（KDL バイト編集の無損失性は Step 3 の Lean 4 構造モデルで別途扱う）。
-- **有限状態空間の探索範囲**: アクター数（2）・履歴深さ（最大 5 コミット）・スナップショット世代（最大 4）の有界モデル上でのランダムシミュレーション検査（既定 600 サンプル × 28 ステップ）であり、無制限ステップに対する網羅証明や `unsafe` / ABI / メモリ安全性の証明ではない。
+- **有限状態空間の探索範囲**: アクター数（2）・操作 ID 候補（5 種 = 履歴深さ上限 5 コミット）・スナップショット世代（最大 4）の有界モデル上でのランダムシミュレーション検査（既定 1500 サンプル × 36 ステップ、`reach_depth_3_witness` で深さ 3 以上の履歴鎖への実到達を毎回確認）であり、無制限ステップに対する網羅証明や `unsafe` / ABI / メモリ安全性の証明ではない。

@@ -38,9 +38,10 @@ RETIRED_STATUS_RE = re.compile(r">\s*\*\*Status\*\*:\s*Retired\b", re.IGNORECASE
 PROPRIETARY_RE = re.compile(r"License\*\*:\s*Proprietary|All Rights Reserved", re.IGNORECASE)
 SUBHEADING_RE = re.compile(r"(?m)^##+\s")
 EXCLUSIVE_LOCK_GUARD_IMPL_RE = re.compile(
-    r"\bimpl(?:\s*<[^>]*>)?\s+[A-Za-z0-9_:]*ExclusiveLockGuard\s+for\s+([A-Za-z0-9_:]+)"
+    r"\bimpl\b[^;{]*?\bExclusiveLockGuard\b\s+for\s+([^\{;]+)"
 )
-CFG_TEST_MOD_RE = re.compile(r"(?m)^\s*#\[cfg\(test\)\]\s*(?:pub(?:\([^)]*\))?\s+)?mod\b")
+BLOCK_COMMENT_RE = re.compile(r"/\*[\s\S]*?\*/")
+LINE_COMMENT_RE = re.compile(r"(?m)^\s*//.*$|//.*$")
 ALLOWED_LOCK_GUARD_IMPL = (
     Path("crates/integrations/gfp-case-store/src/store.rs"),
     "ExclusiveCaseLock",
@@ -218,19 +219,18 @@ def check_repo(repo: Path) -> tuple[list[str], str]:
     for rs_file in rust_prod_files:
         rel_rs = rs_file.relative_to(repo)
         rs_raw = rs_file.read_text(encoding="utf-8")
-        prod_part = CFG_TEST_MOD_RE.split(rs_raw, maxsplit=1)[0]
-        prod_no_line_comments = re.sub(r"(?m)^\s*//.*$", "", prod_part)
-        for m in EXCLUSIVE_LOCK_GUARD_IMPL_RE.finditer(prod_no_line_comments):
-            target_ty = m.group(1)
+        rs_no_comments = LINE_COMMENT_RE.sub("", BLOCK_COMMENT_RE.sub("", rs_raw))
+        for m in EXCLUSIVE_LOCK_GUARD_IMPL_RE.finditer(rs_no_comments):
+            target_ty = " ".join(m.group(1).split()).split(" where ", 1)[0].strip()
             lock_guard_impls.append((rel_rs, target_ty))
             if (rel_rs, target_ty) != ALLOWED_LOCK_GUARD_IMPL:
                 errors.append(
-                    f"{rel_rs}: 本番コードでの許可外 `ExclusiveLockGuard` 実装 (`{target_ty}`) が検出されました "
+                    f"{rel_rs}: `src/` 配下での許可外 `ExclusiveLockGuard` 実装 (`{target_ty}`) が検出されました "
                     f"(許可: `{ALLOWED_LOCK_GUARD_IMPL[0]}` の `{ALLOWED_LOCK_GUARD_IMPL[1]}` のみ)"
                 )
     if (repo / ALLOWED_LOCK_GUARD_IMPL[0]).exists() and lock_guard_impls != [ALLOWED_LOCK_GUARD_IMPL]:
         errors.append(
-            f"`ExclusiveLockGuard` の本番実装数が不正です: {lock_guard_impls} "
+            f"`ExclusiveLockGuard` の `src/` 内実装数が不正です: {lock_guard_impls} "
             f"(期待: `[{ALLOWED_LOCK_GUARD_IMPL}]`)"
         )
 
