@@ -308,9 +308,20 @@ fn a_new_valid_baseline_cannot_cut_off_the_existing_adoption_chain() {
             project_id: "p".into(),
             session_id: "s".into(),
         };
-        let replacement = archive
-            .prepare(&target, None, Some(&value["sessions"]["s"]), None, no_pdf)
-            .unwrap();
+        let replacement = {
+            let guard = file.exclusive_lock().unwrap();
+            let witness = gfp_estimate_core::update::ExclusiveLockWitness::from_guard(&guard);
+            archive
+                .prepare(
+                    witness,
+                    &target,
+                    None,
+                    Some(&value["sessions"]["s"]),
+                    None,
+                    no_pdf,
+                )
+                .unwrap()
+        };
         value["history"]["s"] = serde_json::to_value(replacement).unwrap();
         let before = tree(root);
         let result = if writer == "save" {

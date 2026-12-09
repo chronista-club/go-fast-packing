@@ -1,7 +1,140 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
+use std::marker::PhantomData;
 use uuid::Uuid;
+
+/// 案件正本の排他ロックを保存完了まで保持するガード型だけが実装する証跡トレイト。
+/// 共有読取ロックや未ロック値には実装しない。
+pub trait ExclusiveLockGuard {
+    fn assert_holds_exclusive_case_lock(&self);
+}
+
+/// 排他ロックガードの保持寿命 `'lock` に束縛されたゼロコスト証跡トークン。
+///
+/// ロックを早期解放した後に証跡や派生スナップショットを使おうとすると借用検査でコンパイルエラーになる:
+/// ```compile_fail
+/// use gfp_estimate_core::update::{
+///     CurrentVersion, ExclusiveLockGuard, ExclusiveLockWitness, LockedCurrentVersion, Target,
+///     UpdateRequest, Version, Intent, plan_update,
+/// };
+/// use serde_json::json;
+/// use std::collections::HashMap;
+/// use uuid::Uuid;
+///
+/// struct DummyGuard;
+/// impl ExclusiveLockGuard for DummyGuard {
+///     fn assert_holds_exclusive_case_lock(&self) {}
+/// }
+///
+/// let guard = DummyGuard;
+/// let witness = ExclusiveLockWitness::from_guard(&guard);
+/// let cur = CurrentVersion {
+///     target: Target { project_id: "p".into(), session_id: "s".into() },
+///     version: Version { revision: 1, head: None },
+/// };
+/// let locked = LockedCurrentVersion::new(witness, cur.clone());
+/// drop(guard); // 排他ロックを先に手放すと以降の plan_update はコンパイル不能
+/// let req = UpdateRequest {
+///     target: cur.target,
+///     expected: cur.version,
+///     operation_id: Uuid::now_v7(),
+///     intent: Intent { kind: "k".into(), reason: "r".into(), data: json!({}) },
+/// };
+/// let _ = plan_update(&locked, &HashMap::new(), &req, Uuid::now_v7());
+/// ```
+#[derive(Clone, Copy, Debug)]
+pub struct ExclusiveLockWitness<'lock>(PhantomData<&'lock ()>);
+
+impl<'lock> ExclusiveLockWitness<'lock> {
+    pub fn from_guard<G: ExclusiveLockGuard>(guard: &'lock G) -> Self {
+        guard.assert_holds_exclusive_case_lock();
+        Self(PhantomData)
+    }
+}
+
+/// 排他ロック取得後に読み直した現在版の証跡ラッパー。
+///
+/// 生の [`CurrentVersion`] を直接 [`plan_update`] へ渡すコードはコンパイルできない:
+/// ```compile_fail
+/// use gfp_estimate_core::update::{
+///     CurrentVersion, Target, UpdateRequest, Version, Intent, plan_update,
+/// };
+/// use serde_json::json;
+/// use std::collections::HashMap;
+/// use uuid::Uuid;
+///
+/// let unlocked = CurrentVersion {
+///     target: Target { project_id: "p".into(), session_id: "s".into() },
+///     version: Version { revision: 1, head: None },
+/// };
+/// let req = UpdateRequest {
+///     target: unlocked.target.clone(),
+///     expected: unlocked.version.clone(),
+///     operation_id: Uuid::now_v7(),
+///     intent: Intent { kind: "k".into(), reason: "r".into(), data: json!({}) },
+/// };
+/// let _ = plan_update(&unlocked, &HashMap::new(), &req, Uuid::now_v7());
+/// ```
+#[derive(Clone, Debug)]
+pub struct LockedCurrentVersion<'lock> {
+    witness: ExclusiveLockWitness<'lock>,
+    current: CurrentVersion,
+}
+
+impl<'lock> LockedCurrentVersion<'lock> {
+    pub fn new(witness: ExclusiveLockWitness<'lock>, current: CurrentVersion) -> Self {
+        Self { witness, current }
+    }
+
+    pub fn witness(&self) -> ExclusiveLockWitness<'lock> {
+        self.witness
+    }
+
+    pub fn get(&self) -> &CurrentVersion {
+        &self.current
+    }
+}
+
+/// 排他ロック取得後に読み直した正本スナップショット（`before`）の証跡ラッパー。
+///
+/// ロック解放後に遷移ガードへ渡そうとすると借用検査でコンパイルエラーになる:
+/// ```compile_fail
+/// use gfp_estimate_core::update::{ExclusiveLockGuard, ExclusiveLockWitness, LockedBefore};
+/// use gfp_estimate_core::session::costing::guard::{CostingTarget, transition};
+/// use serde_json::json;
+///
+/// struct DummyGuard;
+/// impl ExclusiveLockGuard for DummyGuard {
+///     fn assert_holds_exclusive_case_lock(&self) {}
+/// }
+///
+/// let before_val = json!({"version": 13, "sessions": {}});
+/// let after_val = json!({"version": 13, "sessions": {}});
+/// let guard = DummyGuard;
+/// let locked_before = LockedBefore::new(ExclusiveLockWitness::from_guard(&guard), Some(&before_val));
+/// drop(guard);
+/// let _ = transition(locked_before, &after_val, CostingTarget::Ordinary);
+/// ```
+#[derive(Clone, Copy, Debug)]
+pub struct LockedBefore<'lock> {
+    witness: ExclusiveLockWitness<'lock>,
+    before: Option<&'lock Value>,
+}
+
+impl<'lock> LockedBefore<'lock> {
+    pub fn new(witness: ExclusiveLockWitness<'lock>, before: Option<&'lock Value>) -> Self {
+        Self { witness, before }
+    }
+
+    pub fn witness(&self) -> ExclusiveLockWitness<'lock> {
+        self.witness
+    }
+
+    pub fn value(&self) -> Option<&'lock Value> {
+        self.before
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -120,23 +253,16 @@ fn validate_request(request: &UpdateRequest) -> Result<(), &'static str> {
     Ok(())
 }
 
-// current は保存まで保持する排他を取得した後に読み直した現在版を渡す（古い写しでは並行更新を見落とす）。
-pub fn plan_update(
+fn walk_adopted_chain<'a>(
     current: &CurrentVersion,
-    history: &HashMap<Uuid, HistoryEntry>,
-    request: &UpdateRequest,
-    change_id: Uuid,
-) -> Result<Decision, UpdateError> {
-    validate_request(request).map_err(UpdateError::InvalidRequest)?;
+    history: &'a HashMap<Uuid, HistoryEntry>,
+    match_operation_id: Option<Uuid>,
+) -> Result<Option<&'a HistoryEntry>, UpdateError> {
     if !valid_target(&current.target) || !valid_version(&current.version) {
         return Err(UpdateError::InvalidCurrent(
             "対象・版・履歴先頭を確認してください",
         ));
     }
-    if current.target != request.target {
-        return Err(UpdateError::WrongTarget);
-    }
-
     let mut cursor = &current.version;
     let mut visited = HashSet::new();
     let mut operations = HashSet::new();
@@ -163,11 +289,40 @@ pub fn plan_update(
                 "採用済みの鎖に同じ操作IDが複数あります",
             ));
         }
-        if entry.request.operation_id == request.operation_id {
+        if Some(entry.request.operation_id) == match_operation_id {
             prior_operation = Some(entry);
         }
         cursor = &entry.request.expected;
     }
+    Ok(prior_operation)
+}
+
+/// 読取時の採用済み履歴鎖整合性検査（次版採番を行わないため `u64::MAX` 最終版も許容）。
+pub fn verify_history_chain(
+    current: &CurrentVersion,
+    history: &HashMap<Uuid, HistoryEntry>,
+) -> Result<(), UpdateError> {
+    walk_adopted_chain(current, history, None).map(|_| ())
+}
+
+pub fn plan_update(
+    current: &LockedCurrentVersion<'_>,
+    history: &HashMap<Uuid, HistoryEntry>,
+    request: &UpdateRequest,
+    change_id: Uuid,
+) -> Result<Decision, UpdateError> {
+    let current = current.get();
+    validate_request(request).map_err(UpdateError::InvalidRequest)?;
+    if !valid_target(&current.target) || !valid_version(&current.version) {
+        return Err(UpdateError::InvalidCurrent(
+            "対象・版・履歴先頭を確認してください",
+        ));
+    }
+    if current.target != request.target {
+        return Err(UpdateError::WrongTarget);
+    }
+
+    let prior_operation = walk_adopted_chain(current, history, Some(request.operation_id))?;
     if let Some(entry) = prior_operation {
         if entry.request != *request {
             return Err(UpdateError::OperationReused(request.operation_id));

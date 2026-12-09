@@ -92,13 +92,31 @@ pub fn validate_read(value: &Value) -> Result<()> {
     }
     Ok(())
 }
-// before は保存まで保持する排他を取得した後に読み直した値を渡す（古い写しでは並行更新を見落とす）。
+/// 確認版・復元台帳の追記権限証跡。通常更新は [`Self::Ordinary`] とし、生の `bool` フラグを受け付けない。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReviewTarget<'a> {
+    Ordinary,
+    AppendReview(&'a str),
+    AppendRestore(&'a str),
+}
+
+impl<'a> ReviewTarget<'a> {
+    fn session_and_restore(self) -> (Option<&'a str>, bool) {
+        match self {
+            Self::Ordinary => (None, false),
+            Self::AppendReview(id) => (Some(id), false),
+            Self::AppendRestore(id) => (Some(id), true),
+        }
+    }
+}
+
 pub fn transition(
-    before: Option<&Value>,
+    before: crate::update::LockedBefore<'_>,
     after: &Value,
-    target: Option<&str>,
-    restore: bool,
+    review_target: ReviewTarget<'_>,
 ) -> Result<()> {
+    let before = before.value();
+    let (target, restore) = review_target.session_and_restore();
     validate_read(after)?;
     let empty = Map::new();
     let old = before.map(sessions).transpose()?.unwrap_or(&empty);

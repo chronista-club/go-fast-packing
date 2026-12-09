@@ -183,8 +183,8 @@ impl EstimateSessionStore {
         let docs_dir = self.docs_dir.clone();
         self.locked(true, move |path, has_lock, root| {
             anyhow::ensure!(has_lock, "積算正本の排他がないため書き込みません");
-            case_file(path, root).transaction(|current| {
-                let current = current.unwrap_or_else(
+            case_file(path, root).transaction_locked(|locked| {
+                let current = locked.cloned_current().unwrap_or_else(
                     || serde_json::json!({"version": SESSIONS_VERSION, "sessions": {}}),
                 );
                 let raw =
@@ -203,17 +203,18 @@ impl EstimateSessionStore {
                 if let Some(history) = current.get("history") {
                     value["history"] = history.clone();
                 }
+                let preflight_before =
+                    gfp_estimate_core::update::LockedBefore::new(locked.witness(), Some(&current));
                 // 旧操作の拒否は履歴・採用PDFの書込より前、同じCaseFile排他下で行う。
                 gfp_estimate_core::session::review_version::guard::transition(
-                    Some(&current),
+                    preflight_before,
                     &value,
-                    None,
-                    false,
+                    gfp_estimate_core::session::review_version::guard::ReviewTarget::Ordinary,
                 )?;
                 gfp_estimate_core::session::costing::guard::transition(
-                    Some(&current),
+                    preflight_before,
                     &value,
-                    None,
+                    gfp_estimate_core::session::costing::guard::CostingTarget::Ordinary,
                 )?;
                 if let Some(root) = root {
                     let archive = gfp_case_store::history::Archive::new(
@@ -250,14 +251,20 @@ impl EstimateSessionStore {
                         let docs = docs_dir
                             .clone()
                             .unwrap_or_else(|| path.parent().unwrap().join("docs"));
-                        let state =
-                            archive.prepare(&target, old, new, history.get(&id), |doc| {
+                        let state = archive.prepare(
+                            locked.witness(),
+                            &target,
+                            old,
+                            new,
+                            history.get(&id),
+                            |doc| {
                                 let doc: SessionDocument = serde_json::from_value(doc.clone())?;
                                 let temporary =
                                     super::originals::snapshot_original(Some(&case), &docs, &doc)?;
                                 // 開いた fd を保持するため temporary が drop で unlink された後も同じ bytes を読める。
                                 Ok(std::fs::File::open(temporary.as_ref())?)
-                            })?;
+                            },
+                        )?;
                         history.insert(id, state);
                     }
                     value["history"] = serde_json::to_value(history)?;

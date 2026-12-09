@@ -1,10 +1,25 @@
 use gfp_estimate_core::update::{
-    CurrentVersion, Decision, HistoryEntry, Intent, Target, UpdateError, UpdateRequest, Version,
-    plan_update,
+    CurrentVersion, Decision, ExclusiveLockGuard, ExclusiveLockWitness, HistoryEntry, Intent,
+    LockedBefore, LockedCurrentVersion, Target, UpdateError, UpdateRequest, Version, plan_update,
+    verify_history_chain,
 };
 use serde_json::json;
 use std::collections::HashMap;
 use uuid::Uuid;
+
+struct TestExclusiveLock;
+impl ExclusiveLockGuard for TestExclusiveLock {
+    fn assert_holds_exclusive_case_lock(&self) {}
+}
+
+fn lock_witness() -> ExclusiveLockWitness<'static> {
+    static LOCK: TestExclusiveLock = TestExclusiveLock;
+    ExclusiveLockWitness::from_guard(&LOCK)
+}
+
+fn locked(current: &CurrentVersion) -> LockedCurrentVersion<'static> {
+    LockedCurrentVersion::new(lock_witness(), current.clone())
+}
 
 fn current() -> CurrentVersion {
     CurrentVersion {
@@ -37,7 +52,7 @@ fn prepare(
     history: &HashMap<Uuid, HistoryEntry>,
     req: &UpdateRequest,
 ) -> HistoryEntry {
-    match plan_update(current, history, req, Uuid::now_v7()).unwrap() {
+    match plan_update(&locked(current), history, req, Uuid::now_v7()).unwrap() {
         Decision::Prepare(entry) => entry,
         other => panic!("未適用の更新であるべき: {other:?}"),
     }
@@ -74,7 +89,7 @@ fn rejects_stale_revision_and_same_revision_with_different_head() {
     let mut stale = request(&current);
     stale.expected.revision -= 1;
     assert_eq!(
-        plan_update(&current, &history, &stale, Uuid::now_v7()),
+        plan_update(&locked(&current), &history, &stale, Uuid::now_v7()),
         Err(UpdateError::Conflict {
             expected: stale.expected.clone(),
             actual: current.version.clone()
@@ -83,7 +98,7 @@ fn rejects_stale_revision_and_same_revision_with_different_head() {
     stale.expected.revision = current.version.revision;
     stale.expected.head = Some(Uuid::now_v7());
     assert!(matches!(
-        plan_update(&current, &history, &stale, Uuid::now_v7()),
+        plan_update(&locked(&current), &history, &stale, Uuid::now_v7()),
         Err(UpdateError::Conflict { .. })
     ));
 }
@@ -99,7 +114,7 @@ fn rejects_a_different_project_or_estimate_session() {
             req.target.session_id = "plan-b".into();
         }
         assert_eq!(
-            plan_update(&current, &HashMap::new(), &req, Uuid::now_v7()),
+            plan_update(&locked(&current), &HashMap::new(), &req, Uuid::now_v7()),
             Err(UpdateError::WrongTarget)
         );
     }
@@ -113,12 +128,12 @@ fn an_unpublished_history_file_is_not_a_success_receipt() {
     let entry = prepare(&current, &history, &req);
     history.insert(entry.id, entry.clone());
     assert_eq!(
-        plan_update(&current, &history, &req, entry.id),
+        plan_update(&locked(&current), &history, &req, entry.id),
         Ok(Decision::Prepare(entry.clone()))
     );
     current.version = entry.result.clone();
     assert_eq!(
-        plan_update(&current, &history, &req, Uuid::now_v7()),
+        plan_update(&locked(&current), &history, &req, Uuid::now_v7()),
         Ok(Decision::AlreadyApplied {
             applied: entry.result.clone(),
             current: current.version.clone()
@@ -138,7 +153,7 @@ fn an_old_operation_is_acknowledged_after_later_updates_without_rewinding() {
     let entry = prepare(&current, &history, &second);
     publish(&mut current, &mut history, entry);
     assert_eq!(
-        plan_update(&current, &history, &first, Uuid::now_v7()),
+        plan_update(&locked(&current), &history, &first, Uuid::now_v7()),
         Ok(Decision::AlreadyApplied {
             applied,
             current: current.version.clone()
@@ -163,7 +178,7 @@ fn reusing_an_operation_id_with_changed_input_or_reason_is_an_error() {
             _ => changed.expected = current.version.clone(),
         }
         assert_eq!(
-            plan_update(&current, &history, &changed, Uuid::now_v7()),
+            plan_update(&locked(&current), &history, &changed, Uuid::now_v7()),
             Err(UpdateError::OperationReused(first.operation_id))
         );
     }
@@ -181,7 +196,7 @@ fn a_missing_ancestor_blocks_even_a_receipt_at_the_current_head() {
     publish(&mut current, &mut history, entry);
     history.remove(&missing);
     assert_eq!(
-        plan_update(&current, &history, &second, Uuid::now_v7()),
+        plan_update(&locked(&current), &history, &second, Uuid::now_v7()),
         Err(UpdateError::MissingHistory(missing))
     );
 }
@@ -206,7 +221,7 @@ fn rejects_broken_history_links_and_foreign_targets() {
         history.insert(id, entry);
         assert!(
             matches!(
-                plan_update(&current, &history, &req, Uuid::now_v7()),
+                plan_update(&locked(&current), &history, &req, Uuid::now_v7()),
                 Err(UpdateError::InvalidHistory(_))
             ),
             "variant {variant}"
@@ -223,7 +238,7 @@ fn orphan_and_other_plan_history_do_not_affect_the_selected_plan() {
     orphan.request.target.session_id = "another-plan".into();
     let history = HashMap::from([(orphan.id, orphan)]);
     assert!(matches!(
-        plan_update(&current, &history, &req, Uuid::now_v7()),
+        plan_update(&locked(&current), &history, &req, Uuid::now_v7()),
         Ok(Decision::Prepare(_))
     ));
 }
@@ -236,7 +251,7 @@ fn history_id_collision_does_not_overwrite_an_immutable_record() {
     let id = entry.id;
     let history = HashMap::from([(id, entry)]);
     assert_eq!(
-        plan_update(&current, &history, &req, id),
+        plan_update(&locked(&current), &history, &req, id),
         Err(UpdateError::HistoryIdReused(id))
     );
 }
@@ -255,7 +270,7 @@ fn rejects_invalid_identity_empty_intent_and_revision_overflow() {
         }
         assert!(
             matches!(
-                plan_update(&current, &HashMap::new(), &req, Uuid::now_v7()),
+                plan_update(&locked(&current), &HashMap::new(), &req, Uuid::now_v7()),
                 Err(UpdateError::InvalidRequest(_))
             ),
             "variant {variant}"
@@ -264,8 +279,13 @@ fn rejects_invalid_identity_empty_intent_and_revision_overflow() {
     let mut current = current;
     current.version.revision = u64::MAX;
     assert_eq!(
+        verify_history_chain(&current, &HashMap::new()),
+        Ok(()),
+        "読取専用の履歴鎖検証は u64::MAX の最終版でも overflow エラーにしない"
+    );
+    assert_eq!(
         plan_update(
-            &current,
+            &locked(&current),
             &HashMap::new(),
             &request(&current),
             Uuid::now_v7()
@@ -286,7 +306,7 @@ fn a_duplicate_operation_in_the_committed_chain_is_corruption() {
     second.request.operation_id = first_req.operation_id;
     publish(&mut current, &mut history, second);
     assert!(matches!(
-        plan_update(&current, &history, &first_req, Uuid::now_v7()),
+        plan_update(&locked(&current), &history, &first_req, Uuid::now_v7()),
         Err(UpdateError::InvalidHistory(_))
     ));
 }
@@ -312,7 +332,7 @@ fn reloading_contract_data_preserves_receipt_identity_and_rejects_unknown_fields
     let retried: UpdateRequest =
         serde_json::from_str(&serde_json::to_string(&req).unwrap()).unwrap();
     assert!(matches!(
-        plan_update(&current, &history, &retried, Uuid::now_v7()),
+        plan_update(&locked(&current), &history, &retried, Uuid::now_v7()),
         Ok(Decision::AlreadyApplied { .. })
     ));
     let mut unknown = serde_json::to_value(&req).unwrap();
@@ -332,12 +352,21 @@ fn rejects_invalid_current_metadata_and_new_history_identity() {
             _ => current.version.head = Some(Uuid::nil()),
         }
         assert!(matches!(
-            plan_update(&current, &HashMap::new(), &req, Uuid::now_v7()),
+            plan_update(&locked(&current), &HashMap::new(), &req, Uuid::now_v7()),
             Err(UpdateError::InvalidCurrent(_))
         ));
     }
     assert!(matches!(
-        plan_update(&base, &HashMap::new(), &req, Uuid::nil()),
+        plan_update(&locked(&base), &HashMap::new(), &req, Uuid::nil()),
         Err(UpdateError::InvalidRequest(_))
     ));
+}
+
+#[test]
+fn locked_before_witness_preserves_observed_snapshot_under_guard_lifetime() {
+    let guard = TestExclusiveLock;
+    let witness = ExclusiveLockWitness::from_guard(&guard);
+    let snap = json!({"version": 13, "sessions": {}});
+    let before = LockedBefore::new(witness, Some(&snap));
+    assert_eq!(before.value(), Some(&snap));
 }

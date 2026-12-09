@@ -6,7 +6,8 @@ use crate::{
 };
 use anyhow::{Result, bail, ensure};
 use gfp_estimate_core::update::{
-    self, CurrentVersion, Decision, HistoryEntry, Intent, Target, UpdateRequest, Version,
+    self, CurrentVersion, Decision, ExclusiveLockWitness, HistoryEntry, Intent,
+    LockedCurrentVersion, Target, UpdateRequest, Version,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -396,29 +397,13 @@ impl Archive {
             cursor = record.previous;
             entries.insert(record.entry.id, record.entry);
         }
-        let request = UpdateRequest {
-            target: target.clone(),
-            expected: current.clone(),
-            operation_id: Uuid::now_v7(),
-            intent: Intent {
-                kind: "validate".into(),
-                reason: "履歴鎖の検証".into(),
-                data: json!({}),
-            },
-        };
-        // 増分不能な最終版でも読取は可能。coreの鎖検証が済んだ後のoverflowだけを許容。
-        match update::plan_update(
+        update::verify_history_chain(
             &CurrentVersion {
                 target: target.clone(),
                 version: current,
             },
             &entries,
-            &request,
-            Uuid::now_v7(),
-        ) {
-            Ok(_) | Err(update::UpdateError::RevisionOverflow) => (),
-            Err(e) => return Err(e.into()),
-        }
+        )?;
         Ok(versions)
     }
     /// 新しい履歴が旧head/currentまで接続していることを確認する。
@@ -449,18 +434,20 @@ impl Archive {
     /// currentの採用は呼出元の索引transactionで行う。ここで返るStateはまだ候補。
     pub fn prepare(
         &self,
+        lock: ExclusiveLockWitness<'_>,
         target: &Target,
         old: Option<&Value>,
         new: Option<&Value>,
         prior: Option<&State>,
         open: impl FnMut(&Value) -> Result<File>,
     ) -> Result<State> {
-        self.prepare_with_request(target, old, new, prior, None, open)
+        self.prepare_with_request(lock, target, old, new, prior, None, open)
     }
 
     /// 現在値と採用済み鎖を検証して、呼出元の操作ID・期待版を照合する。
     pub(crate) fn decide(
         &self,
+        lock: ExclusiveLockWitness<'_>,
         old: &Value,
         prior: Option<&State>,
         request: &UpdateRequest,
@@ -480,14 +467,18 @@ impl Archive {
             cursor = record.previous;
             entries.insert(record.entry.id, record.entry);
         }
-        Ok(update::plan_update(
-            &CurrentVersion {
+        let locked_current = LockedCurrentVersion::new(
+            lock,
+            CurrentVersion {
                 target: request.target.clone(),
                 version: Version {
                     revision: revision(old)?,
                     head: prior.and_then(|p| p.head.as_ref().map(|r| r.id)),
                 },
             },
+        );
+        Ok(update::plan_update(
+            &locked_current,
             &entries,
             request,
             Uuid::now_v7(),
@@ -496,6 +487,7 @@ impl Archive {
 
     pub(crate) fn prepare_with_request(
         &self,
+        lock: ExclusiveLockWitness<'_>,
         target: &Target,
         old: Option<&Value>,
         new: Option<&Value>,
@@ -556,15 +548,15 @@ impl Archive {
             },
         };
         let request = request.unwrap_or(&generated_request);
-        let Decision::Prepare(entry) = update::plan_update(
-            &CurrentVersion {
+        let locked_current = LockedCurrentVersion::new(
+            lock,
+            CurrentVersion {
                 target: target.clone(),
                 version: current,
             },
-            &entries,
-            request,
-            Uuid::now_v7(),
-        )?
+        );
+        let Decision::Prepare(entry) =
+            update::plan_update(&locked_current, &entries, request, Uuid::now_v7())?
         else {
             bail!("新規更新の判定が不正です")
         };
@@ -593,6 +585,14 @@ impl Archive {
 #[cfg(test)]
 mod tests {
     use super::*;
+    struct UnitTestExclusiveLock;
+    impl update::ExclusiveLockGuard for UnitTestExclusiveLock {
+        fn assert_holds_exclusive_case_lock(&self) {}
+    }
+    fn test_lock() -> ExclusiveLockWitness<'static> {
+        static GUARD: UnitTestExclusiveLock = UnitTestExclusiveLock;
+        ExclusiveLockWitness::from_guard(&GUARD)
+    }
     fn session(revision: u64) -> Value {
         json!({"id":"s", "revision":revision, "documents":[], "items":[]})
     }
@@ -617,12 +617,18 @@ mod tests {
         let mut next = old.clone();
         next["revision"] = json!(2);
         let state = archive
-            .prepare(&target(), Some(&old), Some(&next), None, |_| {
-                Ok(File::open(&input)?)
-            })
+            .prepare(
+                test_lock(),
+                &target(),
+                Some(&old),
+                Some(&next),
+                None,
+                |_| Ok(File::open(&input)?),
+            )
             .unwrap();
         let orphan = archive
             .prepare(
+                test_lock(),
                 &target(),
                 Some(&next),
                 Some(&{
@@ -656,9 +662,14 @@ mod tests {
         update["revision"] = json!(3);
         assert!(
             archive
-                .prepare(&target(), Some(&next), Some(&update), Some(&state), |_| Ok(
-                    File::open(&input)?
-                ))
+                .prepare(
+                    test_lock(),
+                    &target(),
+                    Some(&next),
+                    Some(&update),
+                    Some(&state),
+                    |_| Ok(File::open(&input)?)
+                )
                 .is_err()
         );
         let mut wrong = target();
@@ -731,10 +742,18 @@ mod tests {
         let baseline = session(244);
         let updated = session(245);
         let adopted = archive
-            .prepare(&target(), Some(&baseline), Some(&updated), None, no_pdf)
+            .prepare(
+                test_lock(),
+                &target(),
+                Some(&baseline),
+                Some(&updated),
+                None,
+                no_pdf,
+            )
             .unwrap();
         let _orphan = archive
             .prepare(
+                test_lock(),
                 &target(),
                 Some(&updated),
                 Some(&session(246)),
@@ -758,6 +777,7 @@ mod tests {
         assert!(
             archive
                 .prepare(
+                    test_lock(),
                     &target(),
                     Some(&drift),
                     Some(&session(246)),
@@ -788,7 +808,7 @@ mod tests {
         ]);
         let mut opens = 0;
         let saved = archive
-            .prepare(&target(), None, Some(&value), None, |_| {
+            .prepare(test_lock(), &target(), None, Some(&value), None, |_| {
                 opens += 1;
                 Ok(File::open(&input)?)
             })
@@ -798,7 +818,14 @@ mod tests {
         let mut next = value.clone();
         next["revision"] = json!(2);
         let updated = archive
-            .prepare(&target(), Some(&value), Some(&next), Some(&saved), no_pdf)
+            .prepare(
+                test_lock(),
+                &target(),
+                Some(&value),
+                Some(&next),
+                Some(&saved),
+                no_pdf,
+            )
             .unwrap();
         let versions = archive.versions(&updated, &target()).unwrap();
         assert_eq!(versions[1].snapshot.documents.len(), 2);
@@ -816,6 +843,7 @@ mod tests {
         let archive = Archive::new(dir.path(), &dir.path().join("GFP/estimate")).unwrap();
         let state = archive
             .prepare(
+                test_lock(),
                 &target(),
                 Some(&session(1)),
                 Some(&session(2)),
@@ -824,13 +852,27 @@ mod tests {
             )
             .unwrap();
         let deleted = archive
-            .prepare(&target(), Some(&session(2)), None, Some(&state), no_pdf)
+            .prepare(
+                test_lock(),
+                &target(),
+                Some(&session(2)),
+                None,
+                Some(&state),
+                no_pdf,
+            )
             .unwrap();
         assert!(deleted.deleted);
         assert_eq!(archive.versions(&deleted, &target()).unwrap().len(), 2);
         assert!(
             archive
-                .prepare(&target(), None, Some(&session(1)), Some(&deleted), no_pdf)
+                .prepare(
+                    test_lock(),
+                    &target(),
+                    None,
+                    Some(&session(1)),
+                    Some(&deleted),
+                    no_pdf
+                )
                 .is_err()
         );
         let record = archive.record(state.head.as_ref().unwrap()).unwrap();
@@ -850,6 +892,7 @@ mod tests {
         let archive = Archive::new(dir.path(), &dir.path().join("GFP/estimate")).unwrap();
         let state = archive
             .prepare(
+                test_lock(),
                 &target(),
                 Some(&session(1)),
                 Some(&session(2)),
@@ -886,13 +929,21 @@ mod tests {
         let file =
             CaseFile::new(root.join("GFP/estimate/sessions.kdl"), Kind::Sessions).scoped(root);
         let state = archive
-            .prepare(&target(), None, Some(&session(1)), None, no_pdf)
+            .prepare(
+                test_lock(),
+                &target(),
+                None,
+                Some(&session(1)),
+                None,
+                no_pdf,
+            )
             .unwrap();
         file.save(&json!({"version":codec::SESSIONS_VERSION,"sessions":{"s":session(1)},"history":{"s":state}})).unwrap();
         let original = file.read_value().unwrap();
-        let result: Result<()> = file.transaction(|value| {
-            assert_eq!(value, original);
+        let result: Result<()> = file.transaction_locked(|locked| {
+            assert_eq!(locked.cloned_current(), original);
             archive.prepare(
+                locked.witness(),
                 &target(),
                 Some(&session(1)),
                 Some(&session(2)),
@@ -923,7 +974,14 @@ mod tests {
         let archive = Archive::new(dir.path(), &dir.path().join("GFP/estimate")).unwrap();
         assert!(
             archive
-                .prepare(&target(), None, Some(&session(1)), None, no_pdf)
+                .prepare(
+                    test_lock(),
+                    &target(),
+                    None,
+                    Some(&session(1)),
+                    None,
+                    no_pdf
+                )
                 .is_err()
         );
         assert_eq!(std::fs::read_dir(outside.path()).unwrap().count(), 0);
