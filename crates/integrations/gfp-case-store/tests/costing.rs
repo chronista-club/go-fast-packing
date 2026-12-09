@@ -302,8 +302,6 @@ fn a_new_valid_baseline_cannot_cut_off_the_existing_adoption_chain() {
         value["sessions"]["s"]["project_name"] = json!("新しいbaselineを装う");
         let rev = value["sessions"]["s"]["revision"].as_u64().unwrap();
         value["sessions"]["s"]["revision"] = json!(rev + 1);
-        let archive =
-            gfp_case_store::history::Archive::new(root, &root.join("GFP/estimate")).unwrap();
         let target = gfp_estimate_core::update::Target {
             project_id: "p".into(),
             session_id: "s".into(),
@@ -323,7 +321,6 @@ fn a_new_valid_baseline_cannot_cut_off_the_existing_adoption_chain() {
         let rogue_dir = root.join("GFP/estimate/history/snapshots");
         std::fs::create_dir_all(&rogue_dir).unwrap();
         std::fs::write(rogue_dir.join(format!("{rogue_sha}.kdl")), &rogue_snap).unwrap();
-        let _ = archive;
         let replacement = json!({
             "current": { "sha256": rogue_sha, "size": rogue_snap.len() as u64 },
             "head": Value::Null,

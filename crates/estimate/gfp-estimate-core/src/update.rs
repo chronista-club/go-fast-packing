@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
 /// 案件正本の排他ロックを保存完了まで保持し、排他取得後に読み直したスナップショットを所有するガード型だけが実装する証跡トレイト。
-/// 共有読取ロックや未ロック値には実装しない（非テストコードで単一実装であることを `mise run health` で機械検査する）。
+/// 共有読取ロックや未ロック値には実装しない（非テストコード全体で単一実装であることを `mise run formal:witness` の `rustdoc` 名前解決検査で機械保証する）。
 pub trait ExclusiveLockGuard {
     /// 排他ロックが保護する案件境界ルート（正規化済みパス）。
     fn locked_case_root(&self) -> &std::path::Path;
