@@ -15,7 +15,7 @@ Go Fast Packing (GFP) のアーキテクチャ・仕様（`spec/`）・設計（
 | [spec/26-session-kdl-references.md](spec/26-session-kdl-references.md) / [design/26-session-kdl-references.md](design/26-session-kdl-references.md) / [guide/26-session-kdl-references.md](guide/26-session-kdl-references.md) | 積算案ごとの内容アドレス KDL 分割保存と参照解決 |
 | [design/47-case-store-witness-and-quint.md](design/47-case-store-witness-and-quint.md) | 案件正本・版照合・台帳/原本検証の Witness Type（コンパイル時証跡型）と Quint 状態機械モデル（`formal/quint/`） |
 | [design/48-plan-store-and-pdf-jobs-witness-and-quint.md](design/48-plan-store-and-pdf-jobs-witness-and-quint.md) | 図面履歴ストア（`cad-plan/src/store.rs`）と PDF ジョブ寿命（`gfp-estimate/src/pdf_jobs.rs`）の Witness Type と Quint 状態機械モデル |
-| [design/49-kdl-edit-lean4-proof.md](design/49-kdl-edit-lean4-proof.md) | 無損失 KDL バイト編集核（`cad-plan/src/edit/*`）の Lean 4 構成的定理証明（`formal/lean/`、33 定理・0 公理） |
+| [design/49-kdl-edit-lean4-proof.md](design/49-kdl-edit-lean4-proof.md) | 無損失 KDL バイト編集核（`cad-plan/src/edit/*`）の Lean 4 構成的定理証明（`formal/lean/`、34 定理・0 公理） |
 
 ## 建築 CAD・GPU 描画・法令 MCP
 

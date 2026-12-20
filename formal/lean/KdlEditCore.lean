@@ -423,39 +423,128 @@ theorem removeAt_eq_filterNotSingle {α : Type} (xs : List α) (k : Nat) :
 
 #print axioms removeAt_eq_filterNotSingle
 
-/-- 行内隣接ノード列 + 末尾コメントのレンダリングモデル (`text.rs::remove_node` の `paired_start` と `tail_has_comment` に対応)。 -/
-def renderInlineNodes {α : Type} (sep : List α) (nodes : List (List α)) (comment : List α) : List α :=
-  let body :=
-    match nodes with
-    | []      => []
-    | n :: ns => ns.foldl (fun acc m => acc ++ sep ++ m) n
-  body ++ comment
+/-- 実装 `text.rs::remove_node` の `paired_start` 分岐（直前ノードの `; ` 区切りから対象ノード本体までを削除）。 -/
+def removeInlinePairedSecond {α : Type} (xs : List α) (pairStart stop : Nat) : List α :=
+  replaceRange xs pairStart stop []
 
-/-- 正定理 3b: 2 ノード `n0; n1` + コメントから降順 `[1, 0]` で両方を削除しても末尾コメント `comment` が 1 バイトも失われない。 -/
-theorem remove_two_inline_nodes_desc_preserves_comment {α : Type}
-    (sep n0 n1 comment : List α) :
-    renderInlineNodes sep (removeAll [n0, n1] [1, 0]) comment = comment :=
-  rfl
+/-- 実装 `text.rs::remove_node` の `tail_has_comment` 分岐（対象ノード＋終端を置換しつつ `tail ++ term` を復元）。 -/
+def removeNodeWithTailComment {α : Type} (xs : List α) (start stop : Nat) (tail term : List α) : List α :=
+  replaceRange xs start stop (tail ++ term)
 
-#print axioms remove_two_inline_nodes_desc_preserves_comment
+/-- 比較用（誤実装）: `tail_has_comment` 分岐を省略して終端ごと空置換してしまう削除。 -/
+def naiveRemoveNodeDroppingComment {α : Type} (xs : List α) (start stop : Nat) : List α :=
+  replaceRange xs start stop []
 
-/-- 正定理 3c: 3 ノード `n0; n1; n2` + コメントから降順 `[2, 0]` で両端を削除すると中央ノード `n1` とコメントがそのまま残る。 -/
-theorem remove_outer_inline_nodes_desc_preserves_middle_and_comment {α : Type}
-    (sep n0 n1 n2 comment : List α) :
-    renderInlineNodes sep (removeAll [n0, n1, n2] [2, 0]) comment = n1 ++ comment :=
-  rfl
+/-- 正定理 3b (`paired_start` 分岐): フラット列 `prefix ++ n0 ++ sep ++ n1 ++ tail ++ term ++ after` から
+    共有区切り `sep` と第 2 ノード `n1` の区間を削除すると、第 1 ノード `n0` と末尾コメント `tail ++ term` が 1 バイトも失われない。 -/
+theorem removeInlinePairedSecond_preserves_first_and_comment {α : Type}
+    (pre n0 sep n1 tail term after : List α) :
+    let flat := pre ++ n0 ++ sep ++ n1 ++ tail ++ term ++ after
+    let pairStart := (pre ++ n0).length
+    let stop := pairStart + (sep ++ n1).length
+    removeInlinePairedSecond flat pairStart stop = pre ++ n0 ++ tail ++ term ++ after := by
+  dsimp only [removeInlinePairedSecond, replaceRange]
+  have h1 : pre ++ n0 ++ sep ++ n1 ++ tail ++ term ++ after =
+      (pre ++ n0) ++ (sep ++ n1 ++ tail ++ term ++ after) := by
+    rw [append_assoc_eq (pre ++ n0) sep n1]
+    rw [append_assoc_eq (pre ++ n0) (sep ++ n1) tail]
+    rw [append_assoc_eq (pre ++ n0) (sep ++ n1 ++ tail) term]
+    rw [append_assoc_eq (pre ++ n0) (sep ++ n1 ++ tail ++ term) after]
+  have h2 : pre ++ n0 ++ sep ++ n1 ++ tail ++ term ++ after =
+      ((pre ++ n0) ++ (sep ++ n1)) ++ (tail ++ term ++ after) := by
+    rw [append_assoc_eq (pre ++ n0) sep n1]
+    rw [append_assoc_eq ((pre ++ n0) ++ (sep ++ n1)) tail term]
+    rw [append_assoc_eq ((pre ++ n0) ++ (sep ++ n1)) (tail ++ term) after]
+  have htake : takeN (pre ++ n0).length (pre ++ n0 ++ sep ++ n1 ++ tail ++ term ++ after) = pre ++ n0 := by
+    rw [h1]
+    exact takeN_append_exact (pre ++ n0) (sep ++ n1 ++ tail ++ term ++ after)
+  have hdrop : dropN ((pre ++ n0).length + (sep ++ n1).length)
+      (pre ++ n0 ++ sep ++ n1 ++ tail ++ term ++ after) = tail ++ term ++ after := by
+    rw [h2]
+    have hlen : ((pre ++ n0) ++ (sep ++ n1)).length = (pre ++ n0).length + (sep ++ n1).length :=
+      length_append_eq (pre ++ n0) (sep ++ n1)
+    rw [← hlen]
+    exact dropN_append_exact ((pre ++ n0) ++ (sep ++ n1)) (tail ++ term ++ after)
+  rw [htake, hdrop, append_nil_eq]
+  rw [← append_assoc_eq (pre ++ n0) (tail ++ term) after]
+  rw [← append_assoc_eq (pre ++ n0) tail term]
 
-#print axioms remove_outer_inline_nodes_desc_preserves_middle_and_comment
+#print axioms removeInlinePairedSecond_preserves_first_and_comment
 
-/-- 正定理 3d: 3 ノード `n0; n1; n2` + コメントから降順 `[1, 0]` で隣接 2 ノードを削除すると `n2` とコメントがそのまま残る。 -/
-theorem remove_adjacent_inline_nodes_desc_preserves_tail_and_comment {α : Type}
-    (sep n0 n1 n2 comment : List α) :
-    renderInlineNodes sep (removeAll [n0, n1, n2] [1, 0]) comment = n2 ++ comment :=
-  rfl
+/-- 正定理 3c (`tail_has_comment` 分岐): フラット列 `prefix ++ n0 ++ tail ++ term ++ after` から
+    `removeNodeWithTailComment` で `n0` を削除すると、前後と末尾コメント `tail ++ term` がそのまま保存される。 -/
+theorem removeNodeWithTailComment_preserves_comment {α : Type}
+    (pre n0 tail term after : List α) :
+    let flat := pre ++ n0 ++ tail ++ term ++ after
+    let start := pre.length
+    let stop := start + (n0 ++ tail ++ term).length
+    removeNodeWithTailComment flat start stop tail term = pre ++ tail ++ term ++ after := by
+  dsimp only [removeNodeWithTailComment, replaceRange]
+  have h1 : pre ++ n0 ++ tail ++ term ++ after = pre ++ (n0 ++ tail ++ term ++ after) := by
+    rw [append_assoc_eq pre n0 tail]
+    rw [append_assoc_eq pre (n0 ++ tail) term]
+    rw [append_assoc_eq pre (n0 ++ tail ++ term) after]
+  have h2 : pre ++ n0 ++ tail ++ term ++ after = (pre ++ (n0 ++ tail ++ term)) ++ after := by
+    rw [h1, ← append_assoc_eq pre (n0 ++ tail ++ term) after]
+  have htake : takeN pre.length (pre ++ n0 ++ tail ++ term ++ after) = pre := by
+    rw [h1]
+    exact takeN_append_exact pre (n0 ++ tail ++ term ++ after)
+  have hdrop : dropN (pre.length + (n0 ++ tail ++ term).length)
+      (pre ++ n0 ++ tail ++ term ++ after) = after := by
+    rw [h2]
+    have hlen : (pre ++ (n0 ++ tail ++ term)).length = pre.length + (n0 ++ tail ++ term).length :=
+      length_append_eq pre (n0 ++ tail ++ term)
+    rw [← hlen]
+    exact dropN_append_exact (pre ++ (n0 ++ tail ++ term)) after
+  rw [htake, hdrop]
+  rw [← append_assoc_eq pre tail term]
 
-#print axioms remove_adjacent_inline_nodes_desc_preserves_tail_and_comment
+#print axioms removeNodeWithTailComment_preserves_comment
 
-/-- 反例定理 3e: 昇順 `[0, 1]` で隣接 2 ノードを削除すると、`n0` 削除後に添字が詰まって
+/-- 正定理 3d (2 段階の逆順フラット削除): `pre ++ n0 ++ sep ++ n1 ++ tail ++ term ++ after` に対し
+    後ろから `removeInlinePairedSecond`（`n1` と共有 `; ` を削除）→ `removeNodeWithTailComment`（`n0` を削除）の
+    2 段を適用すると、末尾コメント `tail ++ term` と前後テキストが完全に保存される。 -/
+theorem remove_inline_pair_desc_preserves_comment {α : Type}
+    (pre n0 sep n1 tail term after : List α) :
+    let flat0 := pre ++ n0 ++ sep ++ n1 ++ tail ++ term ++ after
+    let flat1 := removeInlinePairedSecond flat0 (pre ++ n0).length ((pre ++ n0).length + (sep ++ n1).length)
+    removeNodeWithTailComment flat1 pre.length (pre.length + (n0 ++ tail ++ term).length) tail term =
+      pre ++ tail ++ term ++ after := by
+  dsimp only
+  rw [removeInlinePairedSecond_preserves_first_and_comment]
+  exact removeNodeWithTailComment_preserves_comment pre n0 tail term after
+
+#print axioms remove_inline_pair_desc_preserves_comment
+
+/-- 反例定理 3e (`tail_has_comment` 分岐省略によるコメント消失): 終端ごと空置換する誤実装では
+    `tail ++ term` が完全に失われ `pre ++ after` だけが残る。 -/
+theorem naiveRemoveNodeDroppingComment_loses_comment {α : Type}
+    (pre n0 tail term after : List α) :
+    let flat := pre ++ n0 ++ tail ++ term ++ after
+    naiveRemoveNodeDroppingComment flat pre.length (pre.length + (n0 ++ tail ++ term).length) =
+      pre ++ after := by
+  dsimp only [naiveRemoveNodeDroppingComment, replaceRange]
+  have h1 : pre ++ n0 ++ tail ++ term ++ after = pre ++ (n0 ++ tail ++ term ++ after) := by
+    rw [append_assoc_eq pre n0 tail]
+    rw [append_assoc_eq pre (n0 ++ tail) term]
+    rw [append_assoc_eq pre (n0 ++ tail ++ term) after]
+  have h2 : pre ++ n0 ++ tail ++ term ++ after = (pre ++ (n0 ++ tail ++ term)) ++ after := by
+    rw [h1, ← append_assoc_eq pre (n0 ++ tail ++ term) after]
+  have htake : takeN pre.length (pre ++ n0 ++ tail ++ term ++ after) = pre := by
+    rw [h1]
+    exact takeN_append_exact pre (n0 ++ tail ++ term ++ after)
+  have hdrop : dropN (pre.length + (n0 ++ tail ++ term).length)
+      (pre ++ n0 ++ tail ++ term ++ after) = after := by
+    rw [h2]
+    have hlen : (pre ++ (n0 ++ tail ++ term)).length = pre.length + (n0 ++ tail ++ term).length :=
+      length_append_eq pre (n0 ++ tail ++ term)
+    rw [← hlen]
+    exact dropN_append_exact (pre ++ (n0 ++ tail ++ term)) after
+  rw [htake, hdrop, append_nil_eq]
+
+#print axioms naiveRemoveNodeDroppingComment_loses_comment
+
+/-- 反例定理 3f: 昇順 `[0, 1]` で隣接 2 ノードを削除すると、`n0` 削除後に添字が詰まって
     期待する `[3]` ではなく `3` を誤削除した `[2]` が残ってしまう。 -/
 theorem remove_adjacent_inline_nodes_asc_removes_wrong_node :
     removeAll ([1, 2, 3] : List Nat) [0, 1] = [2] :=

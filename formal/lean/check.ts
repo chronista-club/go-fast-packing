@@ -34,7 +34,7 @@ const FORBIDDEN_PATTERNS: Array<{ name: string; re: RegExp }> = [
   { name: "unsafe", re: /\bunsafe\s/ },
 ];
 
-/** Lean 4 のネスト付きブロックコメント `/- ... -/` と行コメント `-- ...` を除去する。 */
+/** Lean 4 のネスト付きブロックコメント `/- ... -/` と行コメント `-- ...` を除去する（文字列・文字リテラル対応）。 */
 function stripLeanComments(src: string): string {
   let out = "";
   let i = 0;
@@ -71,6 +71,18 @@ function stripLeanComments(src: string): string {
       inString = true;
       out += ch;
       i++;
+    } else if (ch === "'" && i + 2 < src.length) {
+      // Lean の文字リテラル ('a', '\"', '\n' 等) が文字列スキャナを誤同期させないよう保護する
+      if (next === "\\" && i + 3 < src.length && src[i + 3] === "'") {
+        out += src.slice(i, i + 4);
+        i += 4;
+      } else if (next !== "'" && next !== "\n" && src[i + 2] === "'") {
+        out += src.slice(i, i + 3);
+        i += 3;
+      } else {
+        out += ch;
+        i++;
+      }
     } else if (ch === "/" && next === "-") {
       blockDepth = 1;
       i += 2;
@@ -84,17 +96,32 @@ function stripLeanComments(src: string): string {
   return out;
 }
 
-function collectTheorems(cleanedSrc: string): string[] {
+/** `namespace` / `end` ブロックを追跡して全定理の完全修飾名を収集する。 */
+function collectQualifiedTheorems(cleanedSrc: string): string[] {
+  const nsStack: string[] = [];
   const names: string[] = [];
-  const re = /^\s*(?:private\s+)?theorem\s+([A-Za-z_][A-Za-z0-9_']*)\b/gm;
-  for (const m of cleanedSrc.matchAll(re)) {
-    names.push(m[1]);
+  for (const line of cleanedSrc.split(/\r?\n/)) {
+    const nsMatch = /^\s*namespace\s+([A-Za-z_][A-Za-z0-9_.]*)\b/.exec(line);
+    if (nsMatch) {
+      nsStack.push(nsMatch[1]);
+      continue;
+    }
+    const endMatch = /^\s*end\s+([A-Za-z_][A-Za-z0-9_.]*)\b/.exec(line);
+    if (endMatch && nsStack.length > 0 && nsStack[nsStack.length - 1] === endMatch[1]) {
+      nsStack.pop();
+      continue;
+    }
+    const thmMatch = /^\s*(?:private\s+)?theorem\s+([A-Za-z_][A-Za-z0-9_']*)\b/.exec(line);
+    if (thmMatch) {
+      const prefix = nsStack.length > 0 ? `${nsStack.join(".")}.` : "";
+      names.push(`${prefix}${thmMatch[1]}`);
+    }
   }
   return names;
 }
 
-async function runLean(file: string): Promise<{ code: number; stdout: string; stderr: string }> {
-  const proc = Bun.spawn(["lean", "-DwarningAsError=true", file], {
+async function runLeanCmd(args: string[]): Promise<{ code: number; stdout: string; stderr: string }> {
+  const proc = Bun.spawn(["lean", ...args], {
     cwd: HERE,
     stdout: "pipe",
     stderr: "pipe",
@@ -110,6 +137,18 @@ async function runLean(file: string): Promise<{ code: number; stdout: string; st
 async function main() {
   const started = performance.now();
   const expectedToolchain = readFileSync(TOOLCHAIN_FILE, "utf8").trim();
+  const versionMatch = /:v?([0-9]+\.[0-9]+\.[0-9]+)$/.exec(expectedToolchain);
+  const verRes = await runLeanCmd(["--version"]);
+  if (verRes.code !== 0) {
+    console.error(`❌ Failed to run \`lean --version\`: ${verRes.stderr}`);
+    process.exit(1);
+  }
+  if (versionMatch && !verRes.stdout.includes(`version ${versionMatch[1]}`)) {
+    console.error(
+      `❌ Lean version mismatch: expected ${expectedToolchain} (${versionMatch[1]}), got: ${verRes.stdout.trim()}`,
+    );
+    process.exit(1);
+  }
   console.log(`🔬 Lean 4 constructive proof check (toolchain=${expectedToolchain})`);
 
   let totalTheorems = 0;
@@ -125,14 +164,14 @@ async function main() {
       }
     }
 
-    const declared = collectTheorems(cleaned);
+    const declared = collectQualifiedTheorems(cleaned);
     if (declared.length === 0) {
       console.error(`❌ No theorems found in ${file}`);
       process.exit(1);
     }
 
     // 2. Lean カーネル検証 (-DwarningAsError=true)
-    const res = await runLean(file);
+    const res = await runLeanCmd(["-DwarningAsError=true", file]);
     if (res.code !== 0) {
       console.error(`❌ Lean verification failed for ${file} (exit ${res.code}):`);
       if (res.stdout.trim()) console.error(res.stdout);
@@ -140,7 +179,7 @@ async function main() {
       process.exit(1);
     }
 
-    // 3. `#print axioms` 完全ホワイトリスト検査（空公理のみ許容）
+    // 3. `#print axioms` 完全ホワイトリスト検査（完全修飾名一致・空公理のみ許容）
     const axiomLines = res.stdout
       .split(/\r?\n/)
       .map((l) => l.trim())
@@ -152,9 +191,7 @@ async function main() {
         console.error(`❌ Unexpected or non-empty axiom output in ${file}:\n  ${line}`);
         process.exit(1);
       }
-      const fullName = m[1];
-      const shortName = fullName.includes(".") ? fullName.slice(fullName.lastIndexOf(".") + 1) : fullName;
-      verifiedClean.add(shortName);
+      verifiedClean.add(m[1]);
     }
 
     for (const thm of declared) {
