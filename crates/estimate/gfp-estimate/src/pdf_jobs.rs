@@ -3,7 +3,7 @@ use std::{
     sync::{Arc, LazyLock},
     time::Duration,
 };
-use tokio::sync::Semaphore;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 static JOBS: LazyLock<PdfJobs> = LazyLock::new(|| PdfJobs::new(4, Duration::from_secs(120)));
 
@@ -12,12 +12,26 @@ struct PdfJobs {
     timeout: Duration,
 }
 
+/// blocking 側で実行枠 (`OwnedSemaphorePermit`) を保持し、かつ開始前の取消・期限検査を
+/// 通過した作業にだけ渡される証跡型。[`AcquiredSlot::spawn_blocking_work`] 経由でのみ生成される。
 pub(crate) struct JobControl {
     deadline: std::time::Instant,
     cancelled: Arc<AtomicBool>,
 }
 
 impl JobControl {
+    fn new_checked(
+        deadline: std::time::Instant,
+        cancelled: Arc<AtomicBool>,
+    ) -> anyhow::Result<Self> {
+        let control = Self {
+            deadline,
+            cancelled,
+        };
+        control.check()?;
+        Ok(control)
+    }
+
     pub(crate) fn check(&self) -> anyhow::Result<()> {
         anyhow::ensure!(
             !self.cancelled.load(Ordering::Relaxed),
@@ -28,6 +42,35 @@ impl JobControl {
             "PDF処理がタイムアウトしました"
         );
         Ok(())
+    }
+}
+
+/// 取得済み Semaphore 枠を async 側へ残さず blocking スレッドへ移譲するための線形証跡型。
+struct AcquiredSlot {
+    permit: OwnedSemaphorePermit,
+    deadline: std::time::Instant,
+    cancelled: Arc<AtomicBool>,
+}
+
+impl AcquiredSlot {
+    /// `self` を消費して `permit` を blocking スレッドへ移譲し、作業クロージャと
+    /// 一時ファイル・子プロセスの解放（drop）がすべて終わった後にのみ枠を返却する。
+    fn spawn_blocking_work<T: Send + 'static>(
+        self,
+        work: impl FnOnce(JobControl) -> anyhow::Result<T> + Send + 'static,
+    ) -> tokio::task::JoinHandle<anyhow::Result<T>> {
+        let Self {
+            permit,
+            deadline,
+            cancelled,
+        } = self;
+        tokio::task::spawn_blocking(move || {
+            // 先頭で束縛することで、Rust の逆順 drop により work・control・一時ファイル・child の
+            // 解放完了（パニック巻き戻し時も含む）の後にのみ _permit が Semaphore へ返却される。
+            let _permit = permit;
+            let control = JobControl::new_checked(deadline, cancelled)?;
+            work(control)
+        })
     }
 }
 
@@ -53,26 +96,32 @@ impl PdfJobs {
         self.run_controlled(move |_| work()).await
     }
 
+    async fn acquire_slot(
+        &self,
+        deadline: tokio::time::Instant,
+    ) -> anyhow::Result<(AcquiredSlot, CancelOnDrop)> {
+        let permit = tokio::time::timeout_at(deadline, self.slots.clone().acquire_owned())
+            .await
+            .map_err(|_| anyhow::anyhow!("PDF処理の受付待ちがタイムアウトしました"))??;
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let cancel_on_drop = CancelOnDrop(cancelled.clone());
+        Ok((
+            AcquiredSlot {
+                permit,
+                deadline: deadline.into_std(),
+                cancelled,
+            },
+            cancel_on_drop,
+        ))
+    }
+
     async fn run_controlled<T: Send + 'static>(
         &self,
         work: impl FnOnce(JobControl) -> anyhow::Result<T> + Send + 'static,
     ) -> anyhow::Result<T> {
         let deadline = tokio::time::Instant::now() + self.timeout;
-        let permit = tokio::time::timeout_at(deadline, self.slots.clone().acquire_owned())
-            .await
-            .map_err(|_| anyhow::anyhow!("PDF処理の受付待ちがタイムアウトしました"))??;
-        let cancelled = Arc::new(AtomicBool::new(false));
-        let _cancel_on_drop = CancelOnDrop(cancelled.clone());
-        let control = JobControl {
-            deadline: deadline.into_std(),
-            cancelled,
-        };
-        let task = tokio::task::spawn_blocking(move || {
-            // 応答 future の drop 後も child 回収と一時ファイル解放まで枠を保持する。
-            let _permit = permit;
-            control.check()?;
-            work(control)
-        });
+        let (slot, _cancel_on_drop) = self.acquire_slot(deadline).await?;
+        let task = slot.spawn_blocking_work(work);
         tokio::time::timeout_at(deadline, task)
             .await
             .map_err(|_| {
