@@ -70,8 +70,16 @@ impl AcquiredSlot {
             // _permit が Semaphore へ返却される（Rust のローカル変数逆順 drop）。
             let _permit = permit;
             let work = work;
+            let cancelled_after = cancelled.clone();
             let control = JobControl::new_checked(deadline, cancelled)?;
-            work(control)
+            let output = work(control)?;
+            if cancelled_after.load(Ordering::Relaxed) {
+                // 応答 future が既にキャンセル／タイムアウト済みの場合は、戻り値が所有する
+                // 一時ファイル等も _permit 返却より前にこの場で破棄する。
+                drop(output);
+                anyhow::bail!("PDF処理が取り消されました");
+            }
+            Ok(output)
         })
     }
 }
@@ -323,6 +331,64 @@ mod tests {
             );
             assert_eq!(jobs.slots.available_permits(), 1);
         });
+    }
+
+    #[tokio::test]
+    async fn cancelled_after_work_ok_drops_returned_resource_before_releasing_permit() {
+        #[derive(Debug)]
+        struct ReturnDropProbe {
+            slots: Arc<Semaphore>,
+            permit_held_on_drop: Arc<AtomicBool>,
+            dropped: Arc<AtomicBool>,
+        }
+        impl Drop for ReturnDropProbe {
+            fn drop(&mut self) {
+                self.permit_held_on_drop
+                    .store(self.slots.available_permits() == 0, Ordering::SeqCst);
+                self.dropped.store(true, Ordering::SeqCst);
+            }
+        }
+
+        let jobs = Arc::new(PdfJobs::new(1, Duration::from_secs(5)));
+        let permit_held_on_drop = Arc::new(AtomicBool::new(false));
+        let dropped = Arc::new(AtomicBool::new(false));
+        let started = Arc::new(Notify::new());
+        let began = started.clone();
+        let (release, wait) = std::sync::mpsc::channel();
+
+        let worker_jobs = jobs.clone();
+        let slots = jobs.slots.clone();
+        let held_flag = permit_held_on_drop.clone();
+        let drop_flag = dropped.clone();
+        let request = tokio::spawn(async move {
+            worker_jobs
+                .run(move || {
+                    began.notify_one();
+                    wait.recv_timeout(Duration::from_secs(5))?;
+                    Ok(ReturnDropProbe {
+                        slots,
+                        permit_held_on_drop: held_flag,
+                        dropped: drop_flag,
+                    })
+                })
+                .await
+        });
+
+        tokio::time::timeout(Duration::from_secs(5), started.notified())
+            .await
+            .unwrap();
+        request.abort();
+        assert!(request.await.unwrap_err().is_cancelled());
+
+        // 応答 future キャンセル後に work が Ok(ReturnDropProbe) を返しても、
+        // 戻り値の破棄が _permit 返却より先に完了することを確認する。
+        release.send(()).unwrap();
+        jobs.run(|| Ok(())).await.unwrap();
+        assert!(dropped.load(Ordering::SeqCst));
+        assert!(
+            permit_held_on_drop.load(Ordering::SeqCst),
+            "キャンセル競合時の戻り値資源も Semaphore 枠返却前に破棄する"
+        );
     }
 
     #[tokio::test]

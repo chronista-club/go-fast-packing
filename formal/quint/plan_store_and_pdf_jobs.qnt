@@ -34,8 +34,6 @@ module PlanStoreAndPdfJobs {
     actor: str,
     observedVersion: int,
     lockedDocVersion: int,
-    editSucceeded: bool,
-    capturedBeforeEdit: bool,
   }
 
   type PdfJob = {
@@ -103,8 +101,6 @@ module PlanStoreAndPdfJobs {
     actor: "",
     observedVersion: 0,
     lockedDocVersion: 0,
-    editSucceeded: false,
-    capturedBeforeEdit: false,
   }
 
   pure val IDLE_PDF_JOB: PdfJob = {
@@ -273,8 +269,6 @@ module PlanStoreAndPdfJobs {
         actor: a,
         observedVersion: expected,
         lockedDocVersion: planDocVersion,
-        editSucceeded: false,
-        capturedBeforeEdit: earlyCapture,
       },
       planReaders' = planReaders,
       planDocExists' = planDocExists,
@@ -347,7 +341,8 @@ module PlanStoreAndPdfJobs {
     }
   }
 
-  // 1h. undo / redo (move_head): 排他ロック下で外部変更を取り込み、head を 1 つ前後へ移動
+  // 1h. undo / redo (move_head): 排他ロック下で外部変更を取り込み、移動可能なら head を前後へ移動、
+  // 移動不能（NoUndo / NoRedo）でも外部変更を取り込んだ場合は index と snapshot を保存して終了する
   action planMoveHead(a: str, forward: bool): bool = {
     val expected = planCachedVersion.get(a)
     val expectedOk = not(CHECK_PLAN_EXPECTED_VERSION) or (expected == planDocVersion)
@@ -363,7 +358,9 @@ module PlanStoreAndPdfJobs {
     val canMove =
       if (forward) capturedEntries.length() > 0 and capturedHead + 1 < capturedEntries.length()
       else capturedEntries.length() > 0 and capturedHead > 0
-    val nextHead = if (forward) capturedHead + 1 else capturedHead - 1
+    val nextHead =
+      if (canMove) (if (forward) capturedHead + 1 else capturedHead - 1)
+      else capturedHead
     val targetVer = if (canMove) capturedEntries[nextHead].version else planDocVersion
     val addedSnaps = if (needsCapture) Set(planDocVersion) else Set()
     val isStale = expected != planDocVersion
@@ -371,7 +368,7 @@ module PlanStoreAndPdfJobs {
       not(planTx.active),
       ENFORCE_PLAN_LOCK_EXCLUSION implies (planReaders == 0 and planWriter == ""),
       expectedOk,
-      canMove,
+      canMove or (needsCapture and capturedEntries.length() > 0),
       planDocVersion' = targetVer,
       planEntries' = capturedEntries,
       planHead' = nextHead,
@@ -379,8 +376,8 @@ module PlanStoreAndPdfJobs {
       planCommittedSnapshots' = planCommittedSnapshots.union(addedSnaps),
       planCachedVersion' = planCachedVersion.set(a, targetVer),
       planStaleOverwriteOccurred' = (planStaleOverwriteOccurred or isStale),
-      planUndoCount' = if (not(forward)) planUndoCount + 1 else planUndoCount,
-      planRedoCount' = if (forward) planRedoCount + 1 else planRedoCount,
+      planUndoCount' = if (canMove and not(forward)) planUndoCount + 1 else planUndoCount,
+      planRedoCount' = if (canMove and forward) planRedoCount + 1 else planRedoCount,
       planReaders' = planReaders,
       planWriter' = planWriter,
       planDocExists' = planDocExists,

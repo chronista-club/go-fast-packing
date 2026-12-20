@@ -51,7 +51,7 @@ bun formal/quint/check.ts
 - `sources.kdl` の単一読取スナップショット（`LoadedLedger`）からの `pin` / `latest` 導出により、並行再スキャンを跨いだ矛盾判定（`pin == latest` なのに未発見と報告する異常）が起きないこと。
 - File Provider 上の原本 PDF に対する `open` 前後の二段検査により、`symlink_metadata` と `open_read` の TOCTOU 窓でクラウド未ダウンロード（`dataless`）退避が起きても、SHA・サイズ一致の有無にかかわらず未検証 fd が `OpenedOriginal` として返らないこと。
 - `cad-plan/src/store.rs` の図面履歴ストアにおいて、共有読取ロックと排他書込ロックの相互排他・`expected` 照合による旧版上書き拒否・編集クロージャ失敗時に孤立 baseline snapshot をディスクへ残さない順序不変条件・undo/redo と外部変更取り込みの整合が保たれること。
-- `gfp-estimate/src/pdf_jobs.rs` において、応答 future のキャンセル／タイムアウト後も blocking 側の child 回収・一時ファイル解放まで `OwnedSemaphorePermit` を保持して同時実行上限（モデル上 `MAX_PDF_SLOTS = 2`、実装上 4）を超えず、待機中に取消または期限切れとなったジョブは開始しないこと。
+- `gfp-estimate/src/pdf_jobs.rs` において、応答 future のキャンセル／タイムアウト後も blocking 側の child 回収・未消費/返却破棄一時ファイルの解放まで `OwnedSemaphorePermit` を保持して同時実行上限（モデル上 `MAX_PDF_SLOTS = 2`、実装上 4）を超えず、待機中に取消または期限切れとなったジョブは開始しないこと（正常応答時に `extract_upload` が原本保存のため呼出元へ返す入力 `NamedTempFile` は、worker 完了後に呼出元所有へ移るため枠保持対象外）。
 
 ### モデルが捨象しているもの（信頼境界の前提）
 - **OS / ファイルシステムの原子性と未参照候補ファイル**: ローカル FS 上の `flock`（`std::fs::File::lock` / `try_lock_shared`）および同一ディレクトリ内 `renameat`（`boundary::atomic_write`）が OS 契約どおり排他・原子的に振る舞うことを前提とする（`flock` 非対応のネットワーク共有 FS 等は対象外）。`save_references` の最終 `read_unlocked()` 再検査より先に出力される内容アドレス指定の不変候補ファイル（`Archive::prepare` の snapshot/entry や `.parts` の `publish_new`）は、中断時には正本索引が切り替わらず未参照のまま残るため正本状態を汚染しない。また `case_setup::prepare` が最終 `read_unlocked()` と `atomic()` の極小命令窓に割り込む OS レベルの並走は、`case_setup` が未登録/準備前案件の入口でのみ呼ばれる運用前提に委ねている。
