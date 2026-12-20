@@ -39,7 +39,7 @@ module PlanStoreAndPdfJobs {
   }
 
   type PdfJob = {
-    // "Idle" | "Queued" | "Running"
+    // "Idle" | "Queued" | "Cleaning" | "Running"
     phase: str,
     holdsPermit: bool,
     callerActive: bool,
@@ -453,17 +453,23 @@ module PlanStoreAndPdfJobs {
   }
 
   // 2d. blocking pool でタスク開始: control.check() で取消・期限切れを検査
+  // 失敗時はまず work のキャプチャ資源（一時ファイル等）を解放する Cleaning 段階へ遷移し、
+  // その後 pdfFinishCleanup で permit を返却する（HOLD_PERMIT_UNTIL_WORKER_CLEANUP = false なら早期返却を許す）
   action pdfStartWorker(r: str): bool = {
     val j = pdfJobs.get(r)
     val expiredOrCancelled = j.cancelled or (tick >= j.deadlineTick)
+    val earlyReleaseOnAbort = not(HOLD_PERMIT_UNTIL_WORKER_CLEANUP) and j.holdsPermit
     all {
       j.phase == "Queued",
       if (RECHECK_DEADLINE_AND_CANCEL_BEFORE_WORK and expiredOrCancelled) all {
-        // 開始せずに一時ファイル解放 → permit 返却して Idle へ戻る
         pdfPermitsAvailable' =
-          if (j.holdsPermit) pdfPermitsAvailable + 1
+          if (earlyReleaseOnAbort) pdfPermitsAvailable + 1
           else pdfPermitsAvailable,
-        pdfJobs' = pdfJobs.set(r, IDLE_PDF_JOB),
+        pdfJobs' = pdfJobs.set(r, {
+          ...j,
+          phase: "Cleaning",
+          holdsPermit: if (earlyReleaseOnAbort) false else j.holdsPermit,
+        }),
         pdfCompletedAfterDetach' = pdfCompletedAfterDetach,
       } else all {
         // worker / child プロセスを起動
@@ -476,6 +482,21 @@ module PlanStoreAndPdfJobs {
         }),
         pdfCompletedAfterDetach' = pdfCompletedAfterDetach,
       },
+      tick' = tick,
+      unchangedPlan,
+    }
+  }
+
+  // 2d'. 開始前検査失敗時の後始末完了: work のキャプチャ資源（tempAlive）を解放した後に permit を返却
+  action pdfFinishPreStartCleanup(r: str): bool = {
+    val j = pdfJobs.get(r)
+    all {
+      j.phase == "Cleaning",
+      pdfPermitsAvailable' =
+        if (j.holdsPermit) pdfPermitsAvailable + 1
+        else pdfPermitsAvailable,
+      pdfJobs' = pdfJobs.set(r, IDLE_PDF_JOB),
+      pdfCompletedAfterDetach' = pdfCompletedAfterDetach,
       tick' = tick,
       unchangedPlan,
     }
@@ -521,6 +542,8 @@ module PlanStoreAndPdfJobs {
     pdfCallerCancelOrTimeout(r),
     nondet r = PDF_REQS.oneOf()
     pdfStartWorker(r),
+    nondet r = PDF_REQS.oneOf()
+    pdfFinishPreStartCleanup(r),
     nondet r = PDF_REQS.oneOf()
     pdfFinishAndReapWorker(r),
   }

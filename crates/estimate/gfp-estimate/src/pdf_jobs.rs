@@ -65,9 +65,11 @@ impl AcquiredSlot {
             cancelled,
         } = self;
         tokio::task::spawn_blocking(move || {
-            // 先頭で束縛することで、Rust の逆順 drop により work・control・一時ファイル・child の
-            // 解放完了（パニック巻き戻し時も含む）の後にのみ _permit が Semaphore へ返却される。
+            // _permit を先頭、work を直後にローカル束縛することで、new_checked()? の早期 return や
+            // パニック巻き戻し時を含め、work が所有する一時ファイル・child の解放完了後にのみ
+            // _permit が Semaphore へ返却される（Rust のローカル変数逆順 drop）。
             let _permit = permit;
+            let work = work;
             let control = JobControl::new_checked(deadline, cancelled)?;
             work(control)
         })
@@ -257,6 +259,69 @@ mod tests {
                 !ran.load(Ordering::SeqCst),
                 "期限切れの待機作業は開始しない"
             );
+        });
+    }
+
+    #[test]
+    fn expired_work_drops_captured_resources_before_releasing_permit() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        struct DropOrderProbe {
+            slots: Arc<Semaphore>,
+            permit_held_on_drop: Arc<AtomicBool>,
+            dropped: Arc<AtomicBool>,
+        }
+        impl Drop for DropOrderProbe {
+            fn drop(&mut self) {
+                self.permit_held_on_drop
+                    .store(self.slots.available_permits() == 0, Ordering::SeqCst);
+                self.dropped.store(true, Ordering::SeqCst);
+            }
+        }
+
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .max_blocking_threads(1)
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let started = Arc::new(Notify::new());
+            let began = started.clone();
+            let (release, wait) = std::sync::mpsc::channel();
+            let blocker = tokio::task::spawn_blocking(move || {
+                began.notify_one();
+                wait.recv_timeout(Duration::from_secs(5)).unwrap();
+            });
+            started.notified().await;
+
+            let jobs = PdfJobs::new(1, Duration::from_millis(50));
+            let permit_held_on_drop = Arc::new(AtomicBool::new(false));
+            let dropped = Arc::new(AtomicBool::new(false));
+            let probe = DropOrderProbe {
+                slots: jobs.slots.clone(),
+                permit_held_on_drop: permit_held_on_drop.clone(),
+                dropped: dropped.clone(),
+            };
+            let result = jobs
+                .run(move || {
+                    let _probe = probe;
+                    Ok(())
+                })
+                .await;
+            release.send(()).unwrap();
+            blocker.await.unwrap();
+            // 期限切れタスクの blocking 側終了（drop 完了）を待つ。
+            tokio::task::spawn_blocking(|| ()).await.unwrap();
+
+            assert!(result.is_err());
+            assert!(
+                dropped.load(Ordering::SeqCst),
+                "未実行 work のキャプチャ資源が解放される"
+            );
+            assert!(
+                permit_held_on_drop.load(Ordering::SeqCst),
+                "開始前検査失敗時もキャプチャ資源の drop 完了まで Semaphore 枠を保持する"
+            );
+            assert_eq!(jobs.slots.available_permits(), 1);
         });
     }
 

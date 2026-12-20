@@ -2,7 +2,7 @@
 /**
  * Quint 状態機械モデル検査ランナー (`@informalsystems/quint@0.33.1` 固定)
  *
- * - 現行設計 (`caseStoreCurrent`) が全不変条件で `ok` になること
+ * - 現行設計 (`caseStoreCurrent` / `planJobsCurrent`) が全不変条件で `ok` になること
  * - 設計規則フラグを 1 つずつ外した比較モードが、対応する不変条件で期待通り
  *   `ng` (`Invariant violated` かつ exit 1) になり、かつ無関係な不変条件では `ok` を保つこと
  *   を機械検証する（構文/型/実行時エラーやプロセスハングのタイムアウトは `error` として即 FAIL 扱い）。
