@@ -33,4 +33,4 @@
 
 ## Status log
 
-- 2026-12-20: Draft 作成（`mem_1CiCS8AHHSGmotuA6XpjKp`）。`formal/quint/plan_store_and_pdf_jobs.qnt`（14 シナリオ期待表、総計 34 シナリオ）、`cad-plan/src/store.rs` の `LockedPlanWrite` / `PreparedEdit`、`gfp-estimate/src/pdf_jobs.rs` の `AcquiredSlot` / `JobControl::new_checked` を実装。
+- 2026-12-20: Draft 作成（`mem_1CiCS8AHHSGmotuA6XpjKp`）。`formal/quint/plan_store_and_pdf_jobs.qnt`（14 シナリオ期待表、総計 34 シナリオ）、`cad-plan/src/store.rs` の `LockedPlanWrite` / `PreparedEdit`、`gfp-estimate/src/pdf_jobs.rs` の `AcquiredSlot` / `PermittedOutput` / `JobControl::new_checked` を実装。

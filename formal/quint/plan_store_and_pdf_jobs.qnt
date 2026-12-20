@@ -226,7 +226,7 @@ module PlanStoreAndPdfJobs {
     unchangedPdf,
   }
 
-  // 1d. 外部エディタによる plan.gfp 直接編集（ロックを持たない外部書換）
+  // 1d. 外部エディタによる plan.gfp 直接編集（advisory flock 非参加の外部書換はトランザクション間に発生する運用前提）
   action planExternalEdit = all {
     not(planTx.active),
     planWriter == "",
