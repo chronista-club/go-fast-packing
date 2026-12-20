@@ -655,7 +655,12 @@ fn is_heif_bytes(bytes: &[u8]) -> bool {
     } else {
         raw_size.min(bytes.len())
     };
-    box_end >= 16 && bytes[16..box_end].chunks_exact(4).any(is_brand)
+    box_end >= 16
+        && bytes[16..box_end]
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .any(|b| is_brand(b))
 }
 
 const MAX_SKETCH_BYTES: usize = 32 * 1024 * 1024;
@@ -677,7 +682,7 @@ fn heic_to_jpeg(bytes: &[u8]) -> Result<Vec<u8>, String> {
             .to_rgba8()
             .map_err(|e| format!("HEIC 画像の色変換に失敗しました: {e}"))?;
         let mut out = Vec::with_capacity(rgba.width * rgba.height * 3);
-        for px in rgba.data.chunks_exact(4) {
+        for px in rgba.data.as_chunks::<4>().0 {
             let a = u16::from(px[3]);
             let blend = |c: u8| -> u8 {
                 if rgba.premultiplied {
