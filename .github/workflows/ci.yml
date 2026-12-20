@@ -100,6 +100,14 @@ jobs:
       - name: Run Lean 4 constructive proof verification
         run: bun formal/lean/check.ts
 
+      - name: Install Quint Rust evaluator (avoid unauthenticated GitHub API rate limit)
+        run: |
+          EVAL_DIR="$HOME/.quint/rust-evaluator-v0.7.1"
+          mkdir -p "$EVAL_DIR"
+          curl -fsSL "https://github.com/quint-co/quint/releases/download/evaluator/v0.7.1/quint_evaluator-x86_64-unknown-linux-gnu.tar.gz" \
+            | tar -xz -C "$EVAL_DIR"
+          chmod +x "$EVAL_DIR/quint_evaluator"
+
       - name: Run Quint formal state-machine verification
         run: bun formal/quint/check.ts
 
