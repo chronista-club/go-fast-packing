@@ -91,6 +91,23 @@ jobs:
       - name: Typecheck + test apps/desktop/ui
         run: cd apps/desktop/ui && bunx tsc --noEmit && bun test
 
+      - name: Install Lean 4 toolchain (elan)
+        run: |
+          TOOLCHAIN=$(cat formal/lean/lean-toolchain)
+          curl -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain "$TOOLCHAIN"
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+
+      - name: Run Lean 4 constructive proof verification
+        run: bun formal/lean/check.ts
+
+      - name: Install Quint Rust evaluator (avoid unauthenticated GitHub API rate limit)
+        run: |
+          EVAL_DIR="$HOME/.quint/rust-evaluator-v0.7.1"
+          mkdir -p "$EVAL_DIR"
+          curl -fsSL "https://github.com/quint-co/quint/releases/download/evaluator/v0.7.1/quint_evaluator-x86_64-unknown-linux-gnu.tar.gz" \
+            | tar -xz -C "$EVAL_DIR"
+          chmod +x "$EVAL_DIR/quint_evaluator"
+
       - name: Run Quint formal state-machine verification
         run: bun formal/quint/check.ts
 

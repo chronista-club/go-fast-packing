@@ -142,3 +142,30 @@ fn coordinate(value: Option<&KdlValue>, name: &str) -> Result<f64, EditError> {
     }
     Ok(value)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::quoted_entry;
+    use kdl::{KdlDocument, KdlNode, KdlNodeFormat, KdlValue};
+
+    #[test]
+    fn quoted_entry_roundtrips_all_ascii_and_kdlv2_special_chars() {
+        let mut cases: Vec<String> = (0u8..=127u8).map(|b| (b as char).to_string()).collect();
+        cases.push("日本語'壁\"\\\0\r\n\t終端".to_owned());
+        cases.push("''''\"\"\"\"\\\\\\0\\u{0}".to_owned());
+        for original in cases {
+            let mut node = KdlNode::new("n");
+            node.set_format(KdlNodeFormat::default());
+            node.push(quoted_entry(None, &original));
+            let rendered = format!("{node}\n");
+            let parsed = KdlDocument::parse_v2(&rendered).unwrap_or_else(|e| {
+                panic!("KDL v2 parse failed for {original:?} -> {rendered:?}: {e}")
+            });
+            let actual = parsed.nodes()[0]
+                .get(0)
+                .and_then(KdlValue::as_string)
+                .expect("文字列値として往復する");
+            assert_eq!(actual, original.as_str(), "rendered={rendered:?}");
+        }
+    }
+}
