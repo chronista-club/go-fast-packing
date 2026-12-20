@@ -158,13 +158,17 @@ else
 fi
 '''
 
+[tasks."formal:lean"]
+description = "Lean 4 構成的定理証明と空公理検証 (formal/lean/)"
+run = "bun formal/lean/check.ts"
+
 [tasks."formal:quint"]
 description = "Quint 状態機械モデル検査と比較モード期待表検証 (formal/quint/)"
 run = "bun formal/quint/check.ts"
 
 [tasks.formal]
 description = "全形式検証スイートを実行"
-run = "mise run formal:quint"
+run = "mise run formal:lean && mise run formal:quint"
 
 [tasks.health]
 description = "リポジトリ健全性セルフチェック (<1s: 常駐指示・Markdown リンク/パス・mise タスク・docs 構造・lockfile 点検)"

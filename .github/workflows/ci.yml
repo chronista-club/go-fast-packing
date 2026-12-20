@@ -91,6 +91,15 @@ jobs:
       - name: Typecheck + test apps/desktop/ui
         run: cd apps/desktop/ui && bunx tsc --noEmit && bun test
 
+      - name: Install Lean 4 toolchain (elan)
+        run: |
+          TOOLCHAIN=$(cat formal/lean/lean-toolchain)
+          curl -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain "$TOOLCHAIN"
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+
+      - name: Run Lean 4 constructive proof verification
+        run: bun formal/lean/check.ts
+
       - name: Run Quint formal state-machine verification
         run: bun formal/quint/check.ts
 

@@ -135,3 +135,38 @@ pub(super) fn insert_into_empty(text: &str, nodes: &KdlDocument, node: &KdlNode)
     next.insert_str(offset, &insertion);
     next
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{insert_after, newline_prefix, newline_suffix, remove_node};
+    use kdl::{KdlDocument, KdlNode, KdlNodeFormat};
+
+    #[test]
+    fn newline_matching_prefers_crlf_over_cr() {
+        assert_eq!(newline_prefix("\r\nnext"), Some("\r\n"));
+        assert_eq!(newline_prefix("\rnext"), Some("\r"));
+        assert_eq!(newline_prefix("\nnext"), Some("\n"));
+        assert_eq!(newline_prefix("plain"), None);
+        assert_eq!(newline_suffix("abc\r\n"), "\r\n");
+        assert_eq!(newline_suffix("abc\r"), "\r");
+        assert_eq!(newline_suffix("abc\n"), "\n");
+    }
+
+    #[test]
+    fn insert_after_then_remove_node_roundtrips_byte_exact_with_comments_and_crlf() {
+        let mut added = KdlNode::new("added");
+        added.set_format(KdlNodeFormat::default());
+        for original in [
+            "    // 先頭コメント\r\n    a 1\r\n    b 2 // 末尾コメント\r\n",
+            "    a 1; b 2 // 行内コメント\n",
+            "    a 1;\n    b 2;\n",
+        ] {
+            let doc = KdlDocument::parse_v2(original).unwrap();
+            let inserted = insert_after(original, &doc.nodes()[0], &added);
+            let reparsed = KdlDocument::parse_v2(&inserted).unwrap();
+            assert_eq!(reparsed.nodes().len(), 3);
+            let restored = remove_node(&inserted, &reparsed, 1);
+            assert_eq!(restored, original);
+        }
+    }
+}
