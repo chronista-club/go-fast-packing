@@ -81,9 +81,12 @@ export function resolveFloorSketch(
       path: saved.latest_path,
       mtime_ms: savedLatestFile ? fileMtimeMs(savedLatestFile) : (saved.latest_mtime_ms ?? null),
     };
-  } else if (candidates.length > 0) {
-    // 階名付きのファイルがまだ無い場合は、資料台帳の最新手書きファイルを候補として見せる
-    latest = { path: candidates[0].path, mtime_ms: fileMtimeMs(candidates[0]) };
+  } else {
+    // 階名付きのファイルがまだ無い場合は、別階に紐付いていない資料台帳ファイルだけを候補にする
+    const untagged = candidates.find(f => inferFloorFromSketchPath(f.path) == null);
+    if (untagged) {
+      latest = { path: untagged.path, mtime_ms: fileMtimeMs(untagged) };
+    }
   }
 
   const applied: ResolvedSketchRef | null = saved?.applied_path

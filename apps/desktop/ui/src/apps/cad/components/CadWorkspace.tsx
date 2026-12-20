@@ -46,18 +46,26 @@ const EDIT_TIMEOUT_MS = 15_000;
 
 export default function CadWorkspace(props: Props) {
   const initialLayout = createMemo(() => layoutForCadStep(props.step));
-  const viewMode = createMemo<CadViewMode>(() => initialLayout().view);
-  // ボトムドロワーの開閉状態: 既定は step 由来（quantities/export は開、plan/axo/elevation/underlay は閉じてキャンバスを主役に）
-  // ただしユーザーがタブを押したら明示切替を優先する。
+  // 主ビュー（平面 / 立体 / 展開図）とボトムパネル（下図・検証・数量・清書・履歴・タスク）を独立して保持する。
+  // 立体・展開図を見ている最中に補助パネルを開いても主ビューが平面へ戻らない。
+  const [viewMode, setViewMode] = createSignal<CadViewMode>(layoutForCadStep(props.step).view);
   const [panelChoice, setPanelChoice] = createSignal<CadPanelId | "closed" | null>(null);
+  let selfSyncedStep: CadStep | null = null;
   createEffect(createMemo(() => !!props.tasksOpen), (open) => {
     if (open) setPanelChoice("tasks");
   });
   createEffect(createMemo(() => props.step), (step, prev) => {
-    if (prev !== undefined) {
-      setPanelChoice(null);
-      if (step !== "plan") setPlacing(null);
+    if (prev === undefined) return;
+    if (step !== "plan") setPlacing(null);
+    if (selfSyncedStep === step) {
+      selfSyncedStep = null;
+      return;
     }
+    selfSyncedStep = null;
+    if (step === "plan" || step === "axo" || step === "elevation") {
+      setViewMode(step);
+    }
+    setPanelChoice(null);
   });
   const activePanel = createMemo<CadPanelId | null>(() => {
     const choice = panelChoice();
@@ -68,21 +76,30 @@ export default function CadWorkspace(props: Props) {
     return fromStep === "underlay" ? null : fromStep;
   });
   const selectView = (next: CadViewMode) => {
+    setViewMode(next);
     setPanelChoice(prev => (prev === "underlay" || prev === "quantities" || prev === "export" ? "closed" : prev));
-    props.onStep(next);
+    if (props.step !== next) {
+      selfSyncedStep = next;
+      props.onStep(next);
+    }
   };
   const togglePanel = (id: CadPanelId) => {
     if (activePanel() === id) {
       setPanelChoice("closed");
       if (props.step === "underlay" || props.step === "quantities" || props.step === "export") {
-        props.onStep(viewMode());
+        const nextStep = viewMode();
+        selfSyncedStep = nextStep;
+        props.onStep(nextStep);
       }
       return;
     }
     setPanelChoice(id);
-    const mapped = cadStepForLayout(viewMode(), id);
-    if (mapped !== props.step && (id === "underlay" || id === "quantities" || id === "export")) {
-      props.onStep(mapped);
+    if (id === "underlay" || id === "quantities" || id === "export") {
+      const mapped = cadStepForLayout(viewMode(), id);
+      if (mapped !== props.step) {
+        selfSyncedStep = mapped;
+        props.onStep(mapped);
+      }
     }
   };
   const activeContextStep = createMemo<CadStep>(() => cadStepForLayout(viewMode(), activePanel()));
@@ -405,7 +422,7 @@ export default function CadWorkspace(props: Props) {
       setSession(documentChanged);
     },
   );
-  createEffect(projectKey, (_, prev) => { if (prev !== undefined) { clearTimeout(timer); setSession(IDLE); setDraft(null); setPlacing(null); setPanelChoice(null); } });
+  createEffect(projectKey, (_, prev) => { if (prev !== undefined) { clearTimeout(timer); setSession(IDLE); setDraft(null); setPlacing(null); setPanelChoice(null); setViewMode(layoutForCadStep(props.step).view); } });
   createEffect(viewMode, (mode, prev) => { if (prev !== undefined && mode !== "plan") { setPlacing(null); setDraft(null); } });
   const changes = () => { const p = preview(); return p ? areaChanges(props.plan.documents.find(d => d.path === p.document)?.report, p.report) : []; };
 
@@ -537,6 +554,7 @@ export default function CadWorkspace(props: Props) {
         <Show when={askStatus()}><p class="cad-ask-status cad-hud-pill" role="status">{askStatus()}</p></Show>
         <Show when={selectable() && editStatus()}>{status => <p class="cad-ask-status cad-edit-status cad-hud-pill" role={status().error ? "alert" : "status"}>{status().text}</p>}</Show>
         <Show when={preview()}><p class="cad-preview-banner cad-hud-pill" role="status">プレビュー中: 図面文書へまだ書いていません。右下のパネルで採用するか、やめるかを選んでください。</p></Show>
+        <Show when={props.plan.error}>{e => <p class="sources-error cad-hud-pill" role="alert">{e()}</p>}</Show>
         <Show when={parseError()}>{e => <p class="sources-error cad-hud-pill" role="alert">図面文書を読めません: {e()}。直すときは plan_read の parse_error を見て plan_patch で（plan_write で書き直さない）。</p>}</Show>
       </div>
 

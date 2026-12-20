@@ -184,7 +184,13 @@ pub fn apply_update(
                     .clone()
                     .ok_or_else(|| anyhow::anyhow!("反映対象の手書きファイルがありません"))?,
             };
-            let mtime = input.mtime_ms.or(entry.latest_mtime_ms);
+            let mtime = input.mtime_ms.or_else(|| {
+                if entry.latest_path.as_deref() == Some(path.as_str()) {
+                    entry.latest_mtime_ms
+                } else {
+                    None
+                }
+            });
             entry.latest_path.get_or_insert_with(|| path.clone());
             if entry.latest_path.as_deref() == Some(path.as_str())
                 && entry.latest_mtime_ms.is_none()

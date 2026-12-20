@@ -83,4 +83,21 @@ describe("CAD SketchState（手書き取り込み・反映状態）", () => {
     };
     expect(sketchPendingCount(["1F", "2F"], state, files)).toBe(1);
   });
+
+  test("他階のタグ付き手書きファイルは未取込の階へ漏れない", () => {
+    const files = [img("手書き/sketch-1F-001.jpg", "2026-12-21T01:00:00Z")];
+    const state: SketchStateView = {
+      floors: [{
+        floor: "1F",
+        latest_path: "手書き/sketch-1F-001.jpg",
+        latest_mtime_ms: Date.parse("2026-12-21T01:00:00Z"),
+        applied_path: "手書き/sketch-1F-001.jpg",
+        applied_mtime_ms: Date.parse("2026-12-21T01:00:00Z"),
+      }],
+    };
+    const floor2 = resolveFloorSketch("2F", state, files);
+    expect(floor2.status).toBe("empty");
+    expect(floor2.latest).toBeNull();
+    expect(sketchPendingCount(["1F", "2F"], state, files)).toBe(0);
+  });
 });

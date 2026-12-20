@@ -2198,6 +2198,11 @@ body.plan-viewer-open { background:transparent; }
     padding: 24px;
     overflow: auto;
     min-width: 0;
+    height: 100%;
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    overflow-wrap: anywhere;
 }
 
 /* Viewport-First CAD レイアウト: 中央にフルハイト図面キャンバスを常時表示し、HUD とボトムドロワーを重ねる */
@@ -2415,12 +2420,6 @@ body.plan-viewer-open { background:transparent; }
 .cad-sketch-badge--pending { background: rgba(59, 130, 246, .2); color: #60a5fa; }
 .cad-sketch-badge--diff { background: rgba(234, 179, 8, .24); color: #facc15; }
 .cad-sketch-badge--synced { background: rgba(34, 197, 94, .2); color: #4ade80; }
-    height: 100%;
-    box-sizing: border-box;
-    display: flex;
-    flex-direction: column;
-    overflow-wrap: anywhere;
-}
 .estimate-workspace .creo-btn, .cad-workspace .creo-btn, .delivery-workspace .creo-btn { font-family: inherit; max-width: 100%; white-space: normal; }
 .estimate-workspace :is(button,select,summary):focus-visible, .cad-workspace :is(button, select, summary):focus-visible, .delivery-workspace :is(button, select, summary):focus-visible { outline: 2px solid var(--color-brand-primary); outline-offset: 3px; }
 .estimate-workspace-heading { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }

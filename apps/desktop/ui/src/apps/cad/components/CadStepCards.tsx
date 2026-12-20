@@ -71,7 +71,7 @@ export default function CadStepCards(props: Props) {
   const sketchPaths = createMemo(() => sketches().map(f => f.path));
   const [retakeFile, setRetakeFile] = createSignal("");
   const [retakeFloor, setRetakeFloor] = createSignal("");
-  const [gridModule, setGridModule] = createSignal<GridModuleMm>(null);
+  const [gridModuleOverride, setGridModuleOverride] = createSignal<GridModuleMm | "unset">("unset");
   const [importingId, setImportingId] = createSignal<string | null>(null);
   const [savingStateId, setSavingStateId] = createSignal<string | null>(null);
   const [importStatus, setImportStatus] = createSignal<{ text: string; error: boolean } | null>(null);
@@ -89,6 +89,13 @@ export default function CadStepCards(props: Props) {
       retakeFile() || null,
     ),
   );
+  const gridModule = (): GridModuleMm => {
+    const ov = gridModuleOverride();
+    return ov === "unset" ? resolvedSketch().grid_module_mm : ov;
+  };
+  createEffect(retakeFloorChosen, (_, prev) => {
+    if (prev !== undefined) setGridModuleOverride("unset");
+  });
   const retakeChosen = () => {
     const explicit = retakeFile();
     if (explicit && sketchPaths().includes(explicit)) return explicit;
@@ -109,7 +116,8 @@ export default function CadStepCards(props: Props) {
   const importSketchFile = async (file: File | null | undefined) => {
     const projectId = props.projectId ?? props.sources?.project_id;
     if (!file || !projectId || importingId() || !window.ipc) return;
-    const targetPath = importedSketchPath(sketchPaths(), retakeChosen(), retakeFloorChosen(), file.name);
+    const targetFloor = retakeFloorChosen();
+    const targetPath = importedSketchPath(sketchPaths(), retakeChosen(), targetFloor, file.name);
     const reqId = requestId();
     setImportingId(reqId);
     setImportStatus(null);
@@ -125,7 +133,7 @@ export default function CadStepCards(props: Props) {
           request_id: reqId,
           target_path: targetPath,
           data_base64: b64,
-          floor: retakeFloorChosen(),
+          floor: targetFloor,
         },
       }));
     } catch (e) {
@@ -206,6 +214,7 @@ export default function CadStepCards(props: Props) {
     setImportStatus(null);
     setRetakeFile("");
     setRetakeFloor("");
+    setGridModuleOverride("unset");
     setElevSketchFile("");
     setElevSketchFloor("");
     setElevSketchRoom("");
@@ -274,7 +283,7 @@ export default function CadStepCards(props: Props) {
             value={gridModule() == null ? "" : String(gridModule())}
             onChange={e => {
               const v = e.currentTarget.value;
-              setGridModule(v === "910" ? 910 : v === "1000" ? 1000 : null);
+              setGridModuleOverride(v === "910" ? 910 : v === "1000" ? 1000 : null);
             }}
           >
             <option value="">指定なし（図面の表記に従う）</option>
