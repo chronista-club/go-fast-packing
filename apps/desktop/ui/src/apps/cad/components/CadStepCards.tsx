@@ -72,7 +72,7 @@ export default function CadStepCards(props: Props) {
   const [retakeFile, setRetakeFile] = createSignal("");
   const [retakeFloor, setRetakeFloor] = createSignal("");
   const [gridModuleOverride, setGridModuleOverride] = createSignal<GridModuleMm | "unset">("unset");
-  const [importingId, setImportingId] = createSignal<string | null>(null);
+  const [importing, setImporting] = createSignal<{ id: string; floor: string } | null>(null);
   const [savingStateId, setSavingStateId] = createSignal<string | null>(null);
   const [importStatus, setImportStatus] = createSignal<{ text: string; error: boolean } | null>(null);
   let fileInputEl: HTMLInputElement | undefined;
@@ -94,12 +94,15 @@ export default function CadStepCards(props: Props) {
     return ov === "unset" ? resolvedSketch().grid_module_mm : ov;
   };
   createEffect(retakeFloorChosen, (_, prev) => {
-    if (prev !== undefined) setGridModuleOverride("unset");
+    if (prev !== undefined) {
+      setGridModuleOverride("unset");
+      setRetakeFile("");
+    }
   });
   const retakeChosen = () => {
     const explicit = retakeFile();
     if (explicit && sketchPaths().includes(explicit)) return explicit;
-    return resolvedSketch().latest?.path ?? sketchPaths()[0] ?? "";
+    return resolvedSketch().latest?.path ?? "";
   };
   const nextRetakeName = () => nextSketchFilename(sketchPaths(), retakeChosen(), retakeFloorChosen());
   const retakePage = () => {
@@ -115,15 +118,15 @@ export default function CadStepCards(props: Props) {
 
   const importSketchFile = async (file: File | null | undefined) => {
     const projectId = props.projectId ?? props.sources?.project_id;
-    if (!file || !projectId || importingId() || !window.ipc) return;
+    if (!file || !projectId || importing() || !window.ipc) return;
     const targetFloor = retakeFloorChosen();
     const targetPath = importedSketchPath(sketchPaths(), retakeChosen(), targetFloor, file.name);
     const reqId = requestId();
-    setImportingId(reqId);
+    setImporting({ id: reqId, floor: targetFloor });
     setImportStatus(null);
     try {
       const buffer = await file.arrayBuffer();
-      if ((props.projectId ?? props.sources?.project_id) !== projectId || importingId() !== reqId) return;
+      if ((props.projectId ?? props.sources?.project_id) !== projectId || importing()?.id !== reqId) return;
       const b64 = bytesToBase64(new Uint8Array(buffer));
       window.ipc.postMessage(JSON.stringify({
         kind: "pane",
@@ -137,8 +140,8 @@ export default function CadStepCards(props: Props) {
         },
       }));
     } catch (e) {
-      if (importingId() !== reqId) return;
-      setImportingId(null);
+      if (importing()?.id !== reqId) return;
+      setImporting(null);
       setImportStatus({ text: `ファイルの読み取りに失敗しました: ${String(e)}`, error: true });
     }
   };
@@ -146,15 +149,18 @@ export default function CadStepCards(props: Props) {
   const onSketchImported = (e: Event) => {
     const detail = (e as CustomEvent<SketchImportedEvent>).detail;
     const activeProject = props.projectId ?? props.sources?.project_id;
-    if (!detail || detail.request_id !== importingId() || (activeProject && detail.project_id !== activeProject)) return;
-    setImportingId(null);
+    const pending = importing();
+    if (!detail || !pending || detail.request_id !== pending.id || (activeProject && detail.project_id !== activeProject)) return;
+    setImporting(null);
     if (detail.error || !detail.path) {
       setImportStatus({ text: detail.error ?? "取り込みに失敗しました。", error: true });
       return;
     }
-    setRetakeFile(detail.path);
+    if (pending.floor === retakeFloorChosen()) {
+      setRetakeFile(detail.path);
+      props.onRenderPage?.(detail.path, 1);
+    }
     setImportStatus({ text: `案件フォルダへ ${detail.path} として保存し、最新の手書き状態へ記録しました。`, error: false });
-    props.onRenderPage?.(detail.path, 1);
   };
   const onSketchStateSaved = (e: Event) => {
     const detail = (e as CustomEvent<SketchStateSavedEvent>).detail;
@@ -209,7 +215,7 @@ export default function CadStepCards(props: Props) {
   const projectKey = createMemo(() => props.projectId ?? props.sources?.project_id ?? "");
   createEffect(projectKey, (_, prev) => {
     if (prev === undefined) return;
-    setImportingId(null);
+    setImporting(null);
     setSavingStateId(null);
     setImportStatus(null);
     setRetakeFile("");
@@ -267,13 +273,14 @@ export default function CadStepCards(props: Props) {
           <CUButton
             variant="secondary"
             size="s"
-            disabled={!!importingId()}
+            disabled={!!importing()}
             onClick={() => fileInputEl?.click()}
           >
-            {importingId() ? "取り込み中…" : "写真・PDFを取り込む"}
+            {importing() ? "取り込み中…" : "写真・PDFを取り込む"}
           </CUButton>
           <label>手書き・撮り直し資料<select aria-label="手書き・撮り直し資料" value={retakeChosen()} onChange={e => setRetakeFile(e.currentTarget.value)} disabled={!sketchPaths().length}>
             <Show when={sketchPaths().length} fallback={<option value="">画像・PDF 資料がありません</option>}>
+              <Show when={!retakeChosen()}><option value="">この階の手書き未選択</option></Show>
               <For each={sketchPaths()}>{(path, idx) => <option value={path}>{idx() === 0 ? `${path}（最新）` : path}</option>}</For>
             </Show>
           </select></label>

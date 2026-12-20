@@ -83,7 +83,14 @@ export function resolveFloorSketch(
     };
   } else {
     // 階名付きのファイルがまだ無い場合は、別階に紐付いていない資料台帳ファイルだけを候補にする
-    const untagged = candidates.find(f => inferFloorFromSketchPath(f.path) == null);
+    const assignedElsewhere = new Set(
+      (state?.floors ?? [])
+        .filter(f => f.floor !== floor)
+        .flatMap(f => [f.latest_path, f.applied_path].filter((p): p is string => !!p)),
+    );
+    const untagged = candidates.find(
+      f => inferFloorFromSketchPath(f.path) == null && !assignedElsewhere.has(f.path),
+    );
     if (untagged) {
       latest = { path: untagged.path, mtime_ms: fileMtimeMs(untagged) };
     }

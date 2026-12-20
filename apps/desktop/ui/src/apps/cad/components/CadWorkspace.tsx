@@ -555,6 +555,7 @@ export default function CadWorkspace(props: Props) {
         <Show when={selectable() && editStatus()}>{status => <p class="cad-ask-status cad-edit-status cad-hud-pill" role={status().error ? "alert" : "status"}>{status().text}</p>}</Show>
         <Show when={preview()}><p class="cad-preview-banner cad-hud-pill" role="status">プレビュー中: 図面文書へまだ書いていません。右下のパネルで採用するか、やめるかを選んでください。</p></Show>
         <Show when={props.plan.error}>{e => <p class="sources-error cad-hud-pill" role="alert">{e()}</p>}</Show>
+        <Show when={activePanel() !== "underlay" && props.plan.sketch_state?.error}>{e => <p class="sources-error cad-hud-pill" role="alert">{e()}</p>}</Show>
         <Show when={parseError()}>{e => <p class="sources-error cad-hud-pill" role="alert">図面文書を読めません: {e()}。直すときは plan_read の parse_error を見て plan_patch で（plan_write で書き直さない）。</p>}</Show>
       </div>
 
