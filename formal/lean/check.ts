@@ -148,7 +148,7 @@ async function main() {
     console.error(`❌ Failed to run \`lean --version\`: ${verRes.stderr}`);
     process.exit(1);
   }
-  const actualMatch = /\bversion\s+([0-9]+\.[0-9]+\.[0-9]+)\b/.exec(verRes.stdout);
+  const actualMatch = /\bversion\s+([^\s,)]+)/.exec(verRes.stdout);
   if (!actualMatch || actualMatch[1] !== expectedVersion) {
     console.error(
       `❌ Lean version mismatch: expected ${expectedToolchain} (${expectedVersion}), got: ${verRes.stdout.trim()}`,

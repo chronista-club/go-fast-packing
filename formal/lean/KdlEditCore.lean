@@ -282,7 +282,7 @@ theorem dropN_takeN_comm {α : Type} (e1 s2 : Nat) (xs : List α) :
 
 #print axioms dropN_takeN_comm
 
-/-- 正定理 2d (非重複 2 区間の降順適用): `s1 ≤ e1 ≤ s2 ≤ e2 ≤ xs.length` のとき、
+/-- 正定理 2d (非重複 2 区間の降順適用): `s1 ≤ e1 ≤ s2 ≤ xs.length` のとき、
     後ろの区間 `(s2, e2)` を先に置換してから前の区間 `(s1, e1)` を置換すると、
     前方のオフセットが一切ずれず、中間の無関係区間 `takeN (s2 - e1) (dropN e1 xs)` と
     前後テキストがそのまま保存された正規結果になる。 -/
@@ -550,7 +550,7 @@ theorem remove_inline_pair_desc_preserves_comment {α : Type}
 
 #print axioms remove_inline_pair_desc_preserves_comment
 
-/-- 反例定理 3e (`tail_has_comment` 分岐省略によるコメント消失): 終端ごと空置換する誤実装では
+/-- 反例定理 3f (`tail_has_comment` 分岐省略によるコメント消失): 終端ごと空置換する誤実装では
     `tail ++ term` が完全に失われ `pre ++ after` だけが残る。 -/
 theorem naiveRemoveNodeDroppingComment_loses_comment {α : Type}
     (pre n0 tail term after : List α) :
@@ -578,7 +578,7 @@ theorem naiveRemoveNodeDroppingComment_loses_comment {α : Type}
 
 #print axioms naiveRemoveNodeDroppingComment_loses_comment
 
-/-- 反例定理 3f: 昇順 `[0, 1]` で隣接 2 ノードを削除すると、`n0` 削除後に添字が詰まって
+/-- 反例定理 3g: 昇順 `[0, 1]` で隣接 2 ノードを削除すると、`n0` 削除後に添字が詰まって
     期待する `[3]` ではなく `3` を誤削除した `[2]` が残ってしまう。 -/
 theorem remove_adjacent_inline_nodes_asc_removes_wrong_node :
     removeAll ([1, 2, 3] : List Nat) [0, 1] = [2] :=
