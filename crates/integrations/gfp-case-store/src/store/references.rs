@@ -115,9 +115,10 @@ impl CaseFile {
 
     pub(super) fn save_references(
         &self,
-        data: &str,
+        write: ValidatedCaseWrite<'_>,
         mut hook: impl FnMut(u8) -> Result<()>,
     ) -> Result<()> {
+        let data = write.data.as_str();
         let mut nodes = Document::parse(data)?.into_owned().into_nodes();
         let root = &mut nodes[0];
         // 旧裸mapは通常のschema更新が行われるまで単体KDLを維持する。

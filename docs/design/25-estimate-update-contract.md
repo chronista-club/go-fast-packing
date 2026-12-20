@@ -14,7 +14,8 @@
 |---|---|
 | `Target` | 案件IDと積算案ID。会話ID・STEP・タスクIDとは別 |
 | `Version` | revisionと履歴先頭ID。旧案は明示的な`head: null` |
-| `CurrentVersion` | 排他取得後に読み直した対象と現在版 |
+| `CurrentVersion` | 対象と現在版のデータ表現（読取専用の鎖検査 `verify_history_chain` で使用） |
+| `ExclusiveLockWitness<'lock>` / `LockedCurrentVersion<'lock>` | 保存完了まで保持する排他ガードの寿命 `'lock` に束縛された現在版証跡（`plan_update` の必須入力） |
 | `UpdateRequest` | 対象、期待版、操作ID、`Intent`を束ねた要求 |
 | `Intent` | 操作種別、理由、構造化した入力。業務ルールは接続側で検証する |
 | `HistoryEntry` | 履歴ID、要求全体、結果版、契約版。履歴本体の判定メタデータ |
@@ -73,3 +74,4 @@ map全体の走査や更新日時による選択は行わない。別案や未�
 - 2026-10-31: B2-1の更新判定と決定論的な失敗状態の試験を追加。制御型の`head`欠損を拒否。
   sessions v6、実案件、アプリの保存入口は変更していない。
 - 2026-11-05: design 28の確認事項更新を、採用済み履歴鎖・期待版・操作ID照合へ接続。既存writerの履歴を含めて再送を判定する。条件採用や依存再計算は未接続。
+- 2026-12-09: `plan_update` の入力を `LockedCurrentVersion<'lock>` 証跡型へ昇格し、読取専用の履歴鎖検査を `verify_history_chain` に分離（[design/47-case-store-witness-and-quint.md](47-case-store-witness-and-quint.md)）。

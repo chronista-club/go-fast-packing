@@ -7,7 +7,9 @@ use crate::{
 };
 use anyhow::{Result, ensure};
 use gfp_estimate_core::{
-    session::EstimateSession,
+    session::{
+        EstimateSession, costing::guard::CostingTarget, review_version::guard::ReviewTarget,
+    },
     update::{Decision, UpdateRequest, Version},
 };
 use serde_json::Value;
@@ -21,20 +23,18 @@ pub(crate) enum Mode<'a> {
     Restore(&'a str),
 }
 impl<'a> Mode<'a> {
-    pub(crate) fn costing_target(self) -> Option<&'a str> {
+    pub(crate) fn costing_target(self) -> CostingTarget<'a> {
         match self {
-            Self::Costing(id) | Self::Restore(id) => Some(id),
-            _ => None,
+            Self::Costing(id) | Self::Restore(id) => CostingTarget::Dedicated(id),
+            Self::Ordinary | Self::Review(_) => CostingTarget::Ordinary,
         }
     }
-    pub(crate) fn review_target(self) -> Option<&'a str> {
+    pub(crate) fn review_target(self) -> ReviewTarget<'a> {
         match self {
-            Self::Review(id) | Self::Restore(id) => Some(id),
-            _ => None,
+            Self::Ordinary | Self::Costing(_) => ReviewTarget::Ordinary,
+            Self::Review(id) => ReviewTarget::AppendReview(id),
+            Self::Restore(id) => ReviewTarget::AppendRestore(id),
         }
-    }
-    pub(crate) fn restoring(self) -> bool {
-        matches!(self, Self::Restore(_))
     }
 }
 
@@ -117,8 +117,10 @@ fn execute_inner(
     )?;
     CaseFile::new(path, Kind::Sessions)
         .scoped(root)
-        .transaction_mode(mode, |value| {
-            let mut value = value.ok_or_else(|| anyhow::anyhow!("積算がありません"))?;
+        .transaction_mode(mode, |locked| {
+            let mut value = locked
+                .cloned_current()
+                .ok_or_else(|| anyhow::anyhow!("積算がありません"))?;
             // 旧裸mapの全案を索引に包む。選択案だけをsessionsへ追加すると他案が不可視になる。
             if value.get("version").is_none() {
                 value = serde_json::json!({"version":codec::SESSIONS_VERSION,"sessions":value});
@@ -128,7 +130,7 @@ fn execute_inner(
                 "更新対象の案件が一致しません"
             );
             let (old, mut session, prior) = selected(&value, &request.target.session_id)?;
-            let decision = archive.decide(&old, prior.as_ref(), request)?;
+            let decision = archive.decide(locked, request)?;
             if let Decision::AlreadyApplied { applied, current } = decision {
                 return Ok((
                     None,
@@ -147,20 +149,20 @@ fn execute_inner(
                 .ok_or_else(|| anyhow::anyhow!("版番号の上限です"))?;
             session.updated_at = chrono::Utc::now();
             let new = serde_json::to_value(&session)?;
-            // 拒否を履歴/PDF/parts公開より先に行う。CaseFileの最終検査も同じbeforeを使う。
+            // 拒否を履歴/PDF/parts公開より先に行う。CaseFileの最終検査も同じlocked_beforeを使う。
             let mut proposed = value.clone();
             proposed["sessions"][&request.target.session_id] = new.clone();
             proposed["version"] = serde_json::json!(codec::SESSIONS_VERSION);
+            let preflight_before = locked.locked_before();
             gfp_estimate_core::session::costing::guard::transition(
-                Some(&value),
+                preflight_before,
                 &proposed,
                 mode.costing_target(),
             )?;
             gfp_estimate_core::session::review_version::guard::transition(
-                Some(&value),
+                preflight_before,
                 &proposed,
                 mode.review_target(),
-                mode.restoring(),
             )?;
             if matches!(mode, Mode::Costing(_)) {
                 let mut before =
@@ -183,10 +185,9 @@ fn execute_inner(
                 }
             }
             let state = archive.prepare_with_request(
+                locked,
                 &request.target,
-                Some(&old),
                 Some(&new),
-                prior.as_ref(),
                 Some(request),
                 open,
             )?;

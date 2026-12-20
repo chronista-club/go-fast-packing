@@ -32,7 +32,7 @@ MD_REF_DEF_RE = re.compile(r"(?m)^\s{0,3}\[([^\]^]+)\]:\s*<?([^\s>]+)>?")
 MD_REF_USE_RE = re.compile(r"!?\[([^\]]+)\]\[([^\]]*)\]")
 MISE_RUN_RE = re.compile(r"\bmise\s+run\s+([a-zA-Z0-9_:-]+)")
 BACKTICK_PATH_RE = re.compile(
-    r"`((?:apps|crates|docs|scripts|\.mise|\.github)/[A-Za-z0-9_./-]+)`"
+    r"`((?:apps|crates|docs|formal|scripts|\.mise|\.github)/[A-Za-z0-9_./-]+)`"
 )
 RETIRED_STATUS_RE = re.compile(r">\s*\*\*Status\*\*:\s*Retired\b", re.IGNORECASE)
 PROPRIETARY_RE = re.compile(r"License\*\*:\s*Proprietary|All Rights Reserved", re.IGNORECASE)

@@ -394,25 +394,27 @@ mod tests {
                 "extract":{},"is_primary":false,"uploaded_at":"2026-11-05T00:00:00Z",
                 "sha256":format!("{:x}",Sha256::digest(b"%PDF second fixture")),"size":19}],"items":[]});
         let archive = Archive::new(root, &root.join("GFP/estimate")).unwrap();
-        let state = archive
-            .prepare(
-                &gfp_estimate_core::update::Target {
-                    project_id: "p".into(),
-                    session_id: "s".into(),
-                },
-                None,
-                Some(&session),
-                None,
-                |doc| {
-                    Ok(std::fs::File::open(
-                        root.join(doc["source_path"].as_str().unwrap()),
-                    )?)
-                },
-            )
-            .unwrap();
         CaseFile::new(root.join("GFP/estimate/sessions.kdl"), Kind::Sessions)
             .scoped(root)
-            .save(&serde_json::json!({"version":8,"sessions":{"s":session},"history":{"s":state}}))
+            .transaction_locked(|locked| {
+                let state = archive.prepare(
+                    locked,
+                    &gfp_estimate_core::update::Target {
+                        project_id: "p".into(),
+                        session_id: "s".into(),
+                    },
+                    Some(&session),
+                    |doc| {
+                        Ok(std::fs::File::open(
+                            root.join(doc["source_path"].as_str().unwrap()),
+                        )?)
+                    },
+                )?;
+                Ok((
+                    serde_json::json!({"version":8,"sessions":{"s":session},"history":{"s":state}}),
+                    (),
+                ))
+            })
             .unwrap();
         dir
     }
@@ -814,21 +816,22 @@ mod tests {
         .scoped(root)
         .save(&serde_json::json!({"id":"p"}))
         .unwrap();
-        let state = archive
-            .prepare(
+        file.save(&value).unwrap();
+        file.transaction_locked(|locked| {
+            let state = archive.prepare(
+                locked,
                 &gfp_estimate_core::update::Target {
                     project_id: "p".into(),
                     session_id: "older".into(),
                 },
-                Some(&old),
                 Some(&new),
-                None,
                 |_| anyhow::bail!("no documents"),
-            )
-            .unwrap();
-        value["sessions"]["older"] = new;
-        value["history"] = serde_json::json!({"older":state});
-        file.save(&value).unwrap();
+            )?;
+            value["sessions"]["older"] = new;
+            value["history"] = serde_json::json!({"older":state});
+            Ok((value, ()))
+        })
+        .unwrap();
         let before = tree_bytes(root);
         let view = serde_json::to_value(gather(root, Some("older"))).unwrap();
         assert_eq!(view["versions"][0]["revision"], 4);

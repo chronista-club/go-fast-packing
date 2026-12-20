@@ -1,3 +1,5 @@
+#![allow(unsafe_code)]
+
 use std::collections::{HashMap, VecDeque};
 use std::ffi::c_void;
 use std::sync::mpsc;

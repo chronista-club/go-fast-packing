@@ -202,20 +202,22 @@ fn metadata_context_preserves_version_while_strict_context_and_writes_reject_mis
     let sha = format!("{:x}", Sha256::digest(bytes));
     let source = root.join("source.pdf");
     std::fs::write(&source, bytes).unwrap();
-    let mut value = file.read_value().unwrap().unwrap();
-    value["sessions"]["s"]["documents"] = json!([{"id":"doc","filename":"source.pdf","sha256":sha,"size":bytes.len(),"extract":{},"is_primary":true,"uploaded_at":"2026-11-05T00:00:00Z"}]);
+    let mut seeded = file.read_value().unwrap().unwrap();
+    seeded["sessions"]["s"]["documents"] = json!([{"id":"doc","filename":"source.pdf","sha256":sha,"size":bytes.len(),"extract":{},"is_primary":true,"uploaded_at":"2026-11-05T00:00:00Z"}]);
+    file.save(&json!({"version":7,"sessions":{}})).unwrap();
     let archive = Archive::new(root, path.parent().unwrap()).unwrap();
-    let state = archive
-        .prepare(
-            &request.target,
-            None,
-            Some(&value["sessions"]["s"]),
-            None,
-            |_| Ok(File::open(&source)?),
-        )
+    let value = file
+        .transaction_locked(|locked| {
+            let state = archive.prepare(
+                locked,
+                &request.target,
+                Some(&seeded["sessions"]["s"]),
+                |_| Ok(File::open(&source)?),
+            )?;
+            seeded["history"] = json!({"s":state});
+            Ok((seeded.clone(), seeded))
+        })
         .unwrap();
-    value["history"] = json!({"s":state});
-    file.save(&value).unwrap();
     let before = file.read().unwrap();
     let blob = root.join(format!("GFP/estimate/source-versions/{sha}.pdf"));
     for tampered in [true, false] {

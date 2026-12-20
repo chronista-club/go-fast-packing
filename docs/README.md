@@ -13,6 +13,7 @@ Go Fast Packing (GFP) のアーキテクチャ・仕様（`spec/`）・設計（
 | [spec/22-package-workspace.md](spec/22-package-workspace.md) / [design/22-package-workspace.md](design/22-package-workspace.md) | 共通 4 機能・専門 6 パッケージの画面構成・共通「成果品・納品」画面・コード配置・Portal 分離 |
 | [spec/23-case-kdl.md](spec/23-case-kdl.md) / [design/23-case-kdl.md](design/23-case-kdl.md) / [guide/23-case-kdl.md](guide/23-case-kdl.md) | 案件正本・アプリ管理情報の KDL 専用保存契約とバックアップ保全 |
 | [spec/26-session-kdl-references.md](spec/26-session-kdl-references.md) / [design/26-session-kdl-references.md](design/26-session-kdl-references.md) / [guide/26-session-kdl-references.md](guide/26-session-kdl-references.md) | 積算案ごとの内容アドレス KDL 分割保存と参照解決 |
+| [design/47-case-store-witness-and-quint.md](design/47-case-store-witness-and-quint.md) | 案件正本・版照合・台帳/原本検証の Witness Type（コンパイル時証跡型）と Quint 状態機械モデル（`formal/quint/`） |
 
 ## 建築 CAD・GPU 描画・法令 MCP
 

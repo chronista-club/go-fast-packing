@@ -41,7 +41,10 @@ class HealthCheckTests(unittest.TestCase):
     def test_detects_broken_links_across_repo_stray_docs_lockfiles_and_wrapper_drift(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            (root / "AGENTS.md").write_text("# AGENTS\n`mise run ghost-task`\n", encoding="utf-8")
+            (root / "AGENTS.md").write_text(
+                "# AGENTS\n`mise run ghost-task`\n`formal/missing_check.py`\n",
+                encoding="utf-8",
+            )
             (root / "CLAUDE.md").write_text("# CLAUDE\n\n@AGENTS.md\n\n## 二重管理セクション\n", encoding="utf-8")
             (root / "mise.toml").write_text("[tasks.check]\nrun = 'true'\n", encoding="utf-8")
             (root / "Cargo.toml").write_text("[workspace]\n[patch.crates-io]\nfoo = { path = '../foo' }\n", encoding="utf-8")
@@ -63,6 +66,7 @@ class HealthCheckTests(unittest.TestCase):
             self.assertIn("sample/README.md: リンク切れ [missing-ref-doc.md]", joined)
             self.assertIn("sample/README.md: 未定義の参照リンク [no-such-def]", joined)
             self.assertIn("未定義の mise タスク参照 `mise run ghost-task`", joined)
+            self.assertIn("AGENTS.md: 存在しないパス参照 `formal/missing_check.py`", joined)
             self.assertIn("STRAY.md", joined)
             self.assertIn("Proprietary", joined)
             self.assertIn("design/01-unindexed.md", joined)

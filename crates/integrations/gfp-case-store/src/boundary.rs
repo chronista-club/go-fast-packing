@@ -214,6 +214,7 @@ pub fn remove_file(root: &Path, relative: &Path) -> io::Result<()> {
 }
 
 /// 移行中の競合を上書きせず止める。既存ファイル・ディレクトリは置換しない。
+#[cfg_attr(windows, allow(unsafe_code))]
 pub fn rename_new(root: &Path, from: &Path, to: &Path) -> io::Result<()> {
     let from = components(from)?;
     let to = components(to)?;

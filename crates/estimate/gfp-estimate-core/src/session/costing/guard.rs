@@ -172,12 +172,29 @@ pub fn validate_read(value: &Value) -> Result<()> {
     Ok(())
 }
 
-/// beforeは必ず同じ排他下で読んだ値。専用targetは外部入力の解除フラグから作らない。
+/// 金額更新権限の証跡。通常更新は [`Self::Ordinary`] とし、専用操作経路のみが対象案を指定する。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CostingTarget<'a> {
+    Ordinary,
+    Dedicated(&'a str),
+}
+
+impl<'a> CostingTarget<'a> {
+    fn session_id(self) -> Option<&'a str> {
+        match self {
+            Self::Ordinary => None,
+            Self::Dedicated(id) => Some(id),
+        }
+    }
+}
+
 pub fn transition(
-    before: Option<&Value>,
+    before: crate::update::LockedBefore<'_>,
     after: &Value,
-    costing_target: Option<&str>,
+    target: CostingTarget<'_>,
 ) -> Result<()> {
+    let before = before.value();
+    let costing_target = target.session_id();
     validate_read(after)?;
     let empty = Map::new();
     let old = before.map(sessions).transpose()?.unwrap_or(&empty);
