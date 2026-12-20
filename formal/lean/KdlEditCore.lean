@@ -427,9 +427,14 @@ theorem removeAt_eq_filterNotSingle {α : Type} (xs : List α) (k : Nat) :
 def removeInlinePairedSecond {α : Type} (xs : List α) (pairStart stop : Nat) : List α :=
   replaceRange xs pairStart stop []
 
-/-- 実装 `text.rs::remove_node` の `tail_has_comment` 分岐（対象ノード＋終端を置換しつつ `tail ++ term` を復元）。 -/
-def removeNodeWithTailComment {α : Type} (xs : List α) (start stop : Nat) (tail term : List α) : List α :=
-  replaceRange xs start stop (tail ++ term)
+/-- 実装 `text.rs::remove_node` の `tail_has_comment` 分岐（対象ノード＋終端を置換しつつ `tail` を復元し、
+    `format.terminator != ";"` のときのみ `term` を復元する — `text.rs:90-95` に対応）。 -/
+def removeNodeWithTailComment {α : Type} (xs : List α) (start stop : Nat)
+    (tail term : List α) (isSemicolonTerm : Bool) : List α :=
+  let rep := match isSemicolonTerm with
+    | true  => tail
+    | false => tail ++ term
+  replaceRange xs start stop rep
 
 /-- 比較用（誤実装）: `tail_has_comment` 分岐を省略して終端ごと空置換してしまう削除。 -/
 def naiveRemoveNodeDroppingComment {α : Type} (xs : List α) (start stop : Nat) : List α :=
@@ -471,14 +476,14 @@ theorem removeInlinePairedSecond_preserves_first_and_comment {α : Type}
 
 #print axioms removeInlinePairedSecond_preserves_first_and_comment
 
-/-- 正定理 3c (`tail_has_comment` 分岐): フラット列 `prefix ++ n0 ++ tail ++ term ++ after` から
-    `removeNodeWithTailComment` で `n0` を削除すると、前後と末尾コメント `tail ++ term` がそのまま保存される。 -/
+/-- 正定理 3c (`tail_has_comment`・非セミコロン終端): `isSemicolonTerm = false` のとき、
+    `pre ++ n0 ++ tail ++ term ++ after` から `n0` を削除すると前後と `tail ++ term` が保存される。 -/
 theorem removeNodeWithTailComment_preserves_comment {α : Type}
     (pre n0 tail term after : List α) :
     let flat := pre ++ n0 ++ tail ++ term ++ after
     let start := pre.length
     let stop := start + (n0 ++ tail ++ term).length
-    removeNodeWithTailComment flat start stop tail term = pre ++ tail ++ term ++ after := by
+    removeNodeWithTailComment flat start stop tail term false = pre ++ tail ++ term ++ after := by
   dsimp only [removeNodeWithTailComment, replaceRange]
   have h1 : pre ++ n0 ++ tail ++ term ++ after = pre ++ (n0 ++ tail ++ term ++ after) := by
     rw [append_assoc_eq pre n0 tail]
@@ -501,14 +506,43 @@ theorem removeNodeWithTailComment_preserves_comment {α : Type}
 
 #print axioms removeNodeWithTailComment_preserves_comment
 
-/-- 正定理 3d (2 段階の逆順フラット削除): `pre ++ n0 ++ sep ++ n1 ++ tail ++ term ++ after` に対し
-    後ろから `removeInlinePairedSecond`（`n1` と共有 `; ` を削除）→ `removeNodeWithTailComment`（`n0` を削除）の
+/-- 正定理 3d (`tail_has_comment`・セミコロン終端): `isSemicolonTerm = true`（`format.terminator == ";"`）のとき、
+    `tail`（コメント）を保存しつつセミコロン終端 `term` を復元しない（`text.rs:93-94` と一致）。 -/
+theorem removeNodeWithTailComment_semicolon_omits_term {α : Type}
+    (pre n0 tail term after : List α) :
+    let flat := pre ++ n0 ++ tail ++ term ++ after
+    let start := pre.length
+    let stop := start + (n0 ++ tail ++ term).length
+    removeNodeWithTailComment flat start stop tail term true = pre ++ tail ++ after := by
+  dsimp only [removeNodeWithTailComment, replaceRange]
+  have h1 : pre ++ n0 ++ tail ++ term ++ after = pre ++ (n0 ++ tail ++ term ++ after) := by
+    rw [append_assoc_eq pre n0 tail]
+    rw [append_assoc_eq pre (n0 ++ tail) term]
+    rw [append_assoc_eq pre (n0 ++ tail ++ term) after]
+  have h2 : pre ++ n0 ++ tail ++ term ++ after = (pre ++ (n0 ++ tail ++ term)) ++ after := by
+    rw [h1, ← append_assoc_eq pre (n0 ++ tail ++ term) after]
+  have htake : takeN pre.length (pre ++ n0 ++ tail ++ term ++ after) = pre := by
+    rw [h1]
+    exact takeN_append_exact pre (n0 ++ tail ++ term ++ after)
+  have hdrop : dropN (pre.length + (n0 ++ tail ++ term).length)
+      (pre ++ n0 ++ tail ++ term ++ after) = after := by
+    rw [h2]
+    have hlen : (pre ++ (n0 ++ tail ++ term)).length = pre.length + (n0 ++ tail ++ term).length :=
+      length_append_eq pre (n0 ++ tail ++ term)
+    rw [← hlen]
+    exact dropN_append_exact (pre ++ (n0 ++ tail ++ term)) after
+  rw [htake, hdrop]
+
+#print axioms removeNodeWithTailComment_semicolon_omits_term
+
+/-- 正定理 3e (2 段階の逆順フラット削除): `pre ++ n0 ++ sep ++ n1 ++ tail ++ term ++ after` に対し
+    後ろから `removeInlinePairedSecond`（`n1` と共有 `; ` を削除）→ `removeNodeWithTailComment`（非セミコロン終端）の
     2 段を適用すると、末尾コメント `tail ++ term` と前後テキストが完全に保存される。 -/
 theorem remove_inline_pair_desc_preserves_comment {α : Type}
     (pre n0 sep n1 tail term after : List α) :
     let flat0 := pre ++ n0 ++ sep ++ n1 ++ tail ++ term ++ after
     let flat1 := removeInlinePairedSecond flat0 (pre ++ n0).length ((pre ++ n0).length + (sep ++ n1).length)
-    removeNodeWithTailComment flat1 pre.length (pre.length + (n0 ++ tail ++ term).length) tail term =
+    removeNodeWithTailComment flat1 pre.length (pre.length + (n0 ++ tail ++ term).length) tail term false =
       pre ++ tail ++ term ++ after := by
   dsimp only
   rw [removeInlinePairedSecond_preserves_first_and_comment]

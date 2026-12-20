@@ -137,15 +137,21 @@ async function runLeanCmd(args: string[]): Promise<{ code: number; stdout: strin
 async function main() {
   const started = performance.now();
   const expectedToolchain = readFileSync(TOOLCHAIN_FILE, "utf8").trim();
-  const versionMatch = /:v?([0-9]+\.[0-9]+\.[0-9]+)$/.exec(expectedToolchain);
+  const expectedMatch = /:v?([0-9]+\.[0-9]+\.[0-9]+)$/.exec(expectedToolchain);
+  if (!expectedMatch) {
+    console.error(`❌ Invalid lean-toolchain format in ${TOOLCHAIN_FILE}: ${JSON.stringify(expectedToolchain)}`);
+    process.exit(1);
+  }
+  const expectedVersion = expectedMatch[1];
   const verRes = await runLeanCmd(["--version"]);
   if (verRes.code !== 0) {
     console.error(`❌ Failed to run \`lean --version\`: ${verRes.stderr}`);
     process.exit(1);
   }
-  if (versionMatch && !verRes.stdout.includes(`version ${versionMatch[1]}`)) {
+  const actualMatch = /\bversion\s+([0-9]+\.[0-9]+\.[0-9]+)\b/.exec(verRes.stdout);
+  if (!actualMatch || actualMatch[1] !== expectedVersion) {
     console.error(
-      `❌ Lean version mismatch: expected ${expectedToolchain} (${versionMatch[1]}), got: ${verRes.stdout.trim()}`,
+      `❌ Lean version mismatch: expected ${expectedToolchain} (${expectedVersion}), got: ${verRes.stdout.trim()}`,
     );
     process.exit(1);
   }
