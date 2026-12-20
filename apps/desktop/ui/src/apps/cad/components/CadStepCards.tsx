@@ -2,19 +2,21 @@ import { createEffect, createMemo, createSignal, For, onCleanup, onSettled, Show
 import { CUButton } from "@chronista-club/creo-ui/controls";
 import { pageKey, type PageEvent } from "../../estimate/estimate";
 import { requestId } from "../../../integrations/agent-chat/ai-settings";
-import { formatUpdated, type PlanDocument, type PlanFloorReport } from "../plan";
+import { formatUpdated, type PlanDocument, type PlanFloorReport, type SketchStateView } from "../plan";
 import type { SourcesEvent } from "../../../workspace/sources";
 import {
   EXPORT_FORMATS, areaGap, elevationSketchPrompt, exportLabel, exportPrompt, formatM2, formatMm,
   importedSketchPath, keepLabel, nextSketchFilename, quantitiesHandoffPrompt, quantitiesPrompt,
-  roomLinkLabel, roomsWithoutElevation, sketchActionLabel, sketchFiles, sketchRetakePrompt,
+  roomLinkLabel, roomsWithoutElevation, sketchActionLabel, sketchFiles,
   tracePrompt, unfoldPrompt, unlinkedElevations, type CadStep, type GridModuleMm,
 } from "../workspace";
+import { resolveFloorSketch, sketchReflectPrompt, sketchStatusLabel } from "../sketch-state";
 
 type Props = {
   projectId?: string;
   step: CadStep;
   document: PlanDocument | null;
+  sketchState?: SketchStateView | null;
   sources: SourcesEvent | null;
   pages?: Map<string, PageEvent | null>;
   onRenderPage?: (file: string, page: number) => void;
@@ -30,6 +32,12 @@ type SketchImportedEvent = {
   project_id: string;
   request_id: string;
   path: string | null;
+  error: string | null;
+};
+
+type SketchStateSavedEvent = {
+  project_id: string;
+  request_id: string;
   error: string | null;
 };
 
@@ -65,13 +73,26 @@ export default function CadStepCards(props: Props) {
   const [retakeFloor, setRetakeFloor] = createSignal("");
   const [gridModule, setGridModule] = createSignal<GridModuleMm>(null);
   const [importingId, setImportingId] = createSignal<string | null>(null);
+  const [savingStateId, setSavingStateId] = createSignal<string | null>(null);
   const [importStatus, setImportStatus] = createSignal<{ text: string; error: boolean } | null>(null);
   let fileInputEl: HTMLInputElement | undefined;
-  const retakeChosen = () => sketchPaths().includes(retakeFile()) ? retakeFile() : (sketchPaths()[0] ?? "");
   const retakeFloorChosen = () => {
     const typed = retakeFloor().trim();
     if (typed) return typed;
     return floorNames()[0] ?? "1F";
+  };
+  const resolvedSketch = createMemo(() =>
+    resolveFloorSketch(
+      retakeFloorChosen(),
+      props.sketchState,
+      props.sources?.snapshot?.files,
+      retakeFile() || null,
+    ),
+  );
+  const retakeChosen = () => {
+    const explicit = retakeFile();
+    if (explicit && sketchPaths().includes(explicit)) return explicit;
+    return resolvedSketch().latest?.path ?? sketchPaths()[0] ?? "";
   };
   const nextRetakeName = () => nextSketchFilename(sketchPaths(), retakeChosen(), retakeFloorChosen());
   const retakePage = () => {
@@ -104,6 +125,7 @@ export default function CadStepCards(props: Props) {
           request_id: reqId,
           target_path: targetPath,
           data_base64: b64,
+          floor: retakeFloorChosen(),
         },
       }));
     } catch (e) {
@@ -123,11 +145,50 @@ export default function CadStepCards(props: Props) {
       return;
     }
     setRetakeFile(detail.path);
-    setImportStatus({ text: `案件フォルダへ ${detail.path} として保存し、選択しました。`, error: false });
+    setImportStatus({ text: `案件フォルダへ ${detail.path} として保存し、最新の手書き状態へ記録しました。`, error: false });
     props.onRenderPage?.(detail.path, 1);
   };
-  onSettled(() => window.addEventListener("gfp:sketch-imported", onSketchImported));
-  onCleanup(() => window.removeEventListener("gfp:sketch-imported", onSketchImported));
+  const onSketchStateSaved = (e: Event) => {
+    const detail = (e as CustomEvent<SketchStateSavedEvent>).detail;
+    const activeProject = props.projectId ?? props.sources?.project_id;
+    if (!detail || detail.request_id !== savingStateId() || (activeProject && detail.project_id !== activeProject)) return;
+    setSavingStateId(null);
+    if (detail.error) {
+      setImportStatus({ text: detail.error, error: true });
+    } else {
+      setImportStatus({ text: "手書きの反映状態を保存しました。", error: false });
+    }
+  };
+  const updateSketchState = (action: "mark_applied" | "clear_applied") => {
+    const projectId = props.projectId ?? props.sources?.project_id;
+    if (!projectId || savingStateId() || !window.ipc) return;
+    const reqId = requestId();
+    const resolved = resolvedSketch();
+    setSavingStateId(reqId);
+    setImportStatus(null);
+    window.ipc.postMessage(JSON.stringify({
+      kind: "pane",
+      cmd: {
+        type: "sketch_state_update",
+        project_id: projectId,
+        request_id: reqId,
+        floor: retakeFloorChosen(),
+        action,
+        path: action === "mark_applied" ? (retakeChosen() || resolved.latest?.path || undefined) : undefined,
+        mtime_ms: action === "mark_applied" ? (resolved.latest?.mtime_ms ?? undefined) : undefined,
+        plan_version: action === "mark_applied" ? (props.document?.version ?? undefined) : undefined,
+        grid_module_mm: gridModule() ?? undefined,
+      },
+    }));
+  };
+  onSettled(() => {
+    window.addEventListener("gfp:sketch-imported", onSketchImported);
+    window.addEventListener("gfp:sketch-state-saved", onSketchStateSaved);
+  });
+  onCleanup(() => {
+    window.removeEventListener("gfp:sketch-imported", onSketchImported);
+    window.removeEventListener("gfp:sketch-state-saved", onSketchStateSaved);
+  });
 
   const [elevSketchFile, setElevSketchFile] = createSignal("");
   const [elevSketchFloor, setElevSketchFloor] = createSignal("");
@@ -141,6 +202,7 @@ export default function CadStepCards(props: Props) {
   createEffect(projectKey, (_, prev) => {
     if (prev === undefined) return;
     setImportingId(null);
+    setSavingStateId(null);
     setImportStatus(null);
     setRetakeFile("");
     setRetakeFloor("");
@@ -165,13 +227,21 @@ export default function CadStepCards(props: Props) {
           if (dropped) void importSketchFile(dropped);
         }}
       >
-        <p class="workflow-eyebrow">手書き図面から CAD に落とし込む（初回・撮り直し）</p>
-        <p>紙の手書き図面（写真・スキャン PDF）から Agent が階を起こし、撮り直し写真から差分だけを更新できます（最新の資料を既定で選びます）。</p>
-        <ol class="cad-sketch-steps" aria-label="手書き図面からCAD化の3ステップ">
-          <li><strong>1. 資料を用意</strong> — 「写真・PDFを取り込む」を押すかファイルをドロップすると、次の連番 <code>{nextRetakeName()}</code> で案件フォルダへ自動保存されます。</li>
-          <li><strong>2. CAD に起こす</strong> — 下の資料・階・基準グリッドを選んでボタンを押すと、初回は新規作成、2 回目以降は手書きの追記・修正差分だけを反映する相談文が入ります。</li>
-          <li><strong>3. 確かめる・直す</strong> — 図面ができたら平面 STEP で面積・違反を確かめ、ドラッグや壁・開口・部屋分割で直接手直しできます。</li>
-        </ol>
+        <p class="workflow-eyebrow">手書き図面の状態と CAD 反映（{retakeFloorChosen()}）</p>
+        <div class="cad-sketch-state-bar" aria-label="手書き状態の同期状況">
+          <span class={`cad-sketch-badge cad-sketch-badge--${resolvedSketch().status}`}>
+            {sketchStatusLabel(resolvedSketch().status)}
+          </span>
+          <Show when={resolvedSketch().latest} fallback={<span>手書き未取込（ドロップまたは「写真・PDFを取り込む」で <code>{nextRetakeName()}</code> として保存）</span>}>
+            {lat => <span>直近: <code>{lat().path}</code></span>}
+          </Show>
+          <Show when={resolvedSketch().applied}>
+            {app => <span>前回反映: <code>{app().path}</code><Show when={resolvedSketch().applied_at_ms}>{t => ` (${formatUpdated(t())})`}</Show></span>}
+          </Show>
+        </div>
+        <Show when={props.sketchState?.error}>
+          {err => <p class="sources-error" role="alert">{err()}</p>}
+        </Show>
         <div class="cad-trace-form">
           <input
             ref={el => (fileInputEl = el)}
@@ -215,15 +285,30 @@ export default function CadStepCards(props: Props) {
             variant="outline"
             size="s"
             disabled={!retakeChosen() || !retakeFloorChosen() || !!parseError()}
-            onClick={() => props.onAsk(sketchRetakePrompt(retakeChosen(), retakeFloorChosen(), floorNames().includes(retakeFloorChosen()), gridModule()))}
+            onClick={() => {
+              const prompt = sketchReflectPrompt(resolvedSketch(), gridModule(), floorNames().includes(retakeFloorChosen()));
+              if (prompt) props.onAsk(prompt);
+            }}
           >
-            {sketchActionLabel(floorNames().includes(retakeFloorChosen()))}
+            {resolvedSketch().status === "diff"
+              ? "最新の手書き差分をCADに反映（チャットで頼む）"
+              : sketchActionLabel(floorNames().includes(retakeFloorChosen()))}
           </CUButton>
+          <Show when={resolvedSketch().status === "pending" || resolvedSketch().status === "diff"}>
+            <CUButton variant="ghost" size="s" disabled={!!savingStateId() || !window.ipc} onClick={() => updateSketchState("mark_applied")}>
+              {savingStateId() ? "保存中…" : "反映済みにする"}
+            </CUButton>
+          </Show>
+          <Show when={resolvedSketch().status === "synced"}>
+            <CUButton variant="ghost" size="s" disabled={!!savingStateId() || !window.ipc} onClick={() => updateSketchState("clear_applied")}>
+              未反映に戻す
+            </CUButton>
+          </Show>
           <Show when={props.onRescanSources}>
             {rescan => <CUButton variant="ghost" size="s" disabled={!!props.sources?.scanning} onClick={() => rescan()()}>{props.sources?.scanning ? "スキャン中…" : "資料を再スキャン"}</CUButton>}
           </Show>
           <Show when={props.onOpenPlanStep}>
-            {openPlan => <CUButton variant="ghost" size="s" onClick={() => openPlan()()}>平面STEPで確認・直接編集する</CUButton>}
+            {openPlan => <CUButton variant="ghost" size="s" onClick={() => openPlan()()}>平面で確認・直接編集する</CUButton>}
           </Show>
         </div>
         <Show when={importStatus()}>{st => <p class="cad-ask-status" role={st().error ? "alert" : "status"}>{st().text}</p>}</Show>

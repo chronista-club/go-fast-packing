@@ -2193,11 +2193,228 @@ body.plan-viewer-open { background:transparent; }
 .cad-workspace-card ul { margin:6px 0; padding-left:1.2em; }
 .cad-workspace-card li .creo-btn { margin-left:10px; }
 
-.estimate-workspace, .cad-workspace, .delivery-workspace {
+.estimate-workspace, .delivery-workspace {
     container-type: inline-size;
     padding: 24px;
     overflow: auto;
     min-width: 0;
+}
+
+/* Viewport-First CAD レイアウト: 中央にフルハイト図面キャンバスを常時表示し、HUD とボトムドロワーを重ねる */
+.cad-workspace {
+    container-type: inline-size;
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    min-height: 0;
+    min-width: 0;
+    padding: 0;
+    overflow: hidden;
+    position: relative;
+}
+.cad-topbar {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    padding: 6px 12px;
+    border-bottom: 1px solid var(--color-surface-border-subtle);
+    background: var(--color-surface-bg-subtle);
+}
+.cad-view-tabs { display: flex; align-items: center; gap: 4px; }
+.cad-topbar-doc {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    font-size: 12px;
+    color: var(--color-text-secondary);
+}
+.cad-topbar-doc code { font-size: 12px; color: var(--color-text-primary); }
+.cad-topbar-muted { color: var(--color-text-tertiary); font-size: 12px; }
+.cad-topbar-stats { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; }
+.cad-topbar-tools { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.cad-add-tools, .cad-undo-tools { display: inline-flex; align-items: center; gap: 4px; }
+
+.cad-viewport {
+    flex: 1;
+    min-height: 0;
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+}
+.cad-viewport > .planpane {
+    flex: 1;
+    min-height: 0;
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+}
+.cad-viewport > .planpane .planpane-canvas {
+    flex: 1;
+    min-height: 0;
+    height: auto;
+}
+.cad-viewport-banners {
+    position: absolute;
+    top: 8px;
+    left: 12px;
+    right: 12px;
+    z-index: 5;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    pointer-events: none;
+}
+.cad-hud-pill {
+    pointer-events: auto;
+    margin: 0;
+    padding: 6px 10px;
+    border-radius: 6px;
+    font-size: 12px;
+    background: var(--color-surface-bg-base);
+    border: 1px solid var(--color-surface-border-subtle);
+    box-shadow: 0 4px 14px rgba(0, 0, 0, .18);
+}
+
+/* 空の図面キャンバス: 建築方眼グリッド + 中央の最小起動カード */
+.cad-empty-stage {
+    flex: 1;
+    min-height: 0;
+    display: grid;
+    place-items: center;
+    padding: 24px;
+    background-color: var(--color-surface-bg-base);
+    background-image:
+        linear-gradient(to right, rgba(128, 128, 128, .12) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(128, 128, 128, .12) 1px, transparent 1px),
+        linear-gradient(to right, rgba(128, 128, 128, .22) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(128, 128, 128, .22) 1px, transparent 1px);
+    background-size: 24px 24px, 24px 24px, 120px 120px, 120px 120px;
+}
+.cad-empty-card {
+    max-width: 460px;
+    width: 100%;
+    padding: 20px 22px;
+    border-radius: 10px;
+    border: 1px solid var(--color-surface-border-subtle);
+    background: var(--color-surface-bg-subtle);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, .24);
+    text-align: center;
+}
+.cad-empty-card h2 {
+    margin: 6px 0 14px;
+    font-size: 15px;
+    font-weight: 500;
+    color: var(--color-text-primary);
+}
+.cad-empty-sketch-status {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    margin: 0 0 14px;
+    font-size: 12px;
+    color: var(--color-text-secondary);
+}
+.cad-empty-actions {
+    display: flex;
+    justify-content: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+/* フローティング選択・ドラフト HUD */
+.cad-floating-hud {
+    position: absolute;
+    right: 12px;
+    bottom: 12px;
+    z-index: 6;
+    width: min(390px, calc(100% - 24px));
+    max-height: calc(100% - 24px);
+    overflow: auto;
+    border-radius: 10px;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, .28);
+}
+.cad-floating-hud .cad-workspace-card {
+    margin: 0;
+    background: var(--color-surface-bg-base);
+}
+
+/* 下端折りたたみボトムドロワー */
+.cad-dock {
+    flex: 0 0 auto;
+    display: flex;
+    flex-direction: column;
+    border-top: 1px solid var(--color-surface-border-subtle);
+    background: var(--color-surface-bg-subtle);
+    max-height: 48%;
+}
+.cad-dock-bar {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 4px 10px;
+}
+.cad-dock-tabs {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-wrap: wrap;
+}
+.cad-dock-badge {
+    display: inline-block;
+    margin-left: 6px;
+    padding: 1px 6px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 600;
+    background: rgba(128, 128, 128, .22);
+    color: var(--color-text-primary);
+}
+.cad-dock-badge--accent { background: rgba(59, 130, 246, .22); color: #60a5fa; }
+.cad-dock-badge--warn { background: rgba(234, 179, 8, .22); color: #facc15; }
+.cad-dock-badge--err { background: rgba(239, 68, 68, .22); color: #f87171; }
+.cad-dock-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: auto;
+    padding: 12px 16px;
+    border-top: 1px solid var(--color-surface-border-subtle);
+    background: var(--color-surface-bg-base);
+}
+
+/* 手書き状態 (SketchState) バー */
+.cad-sketch-state-bar {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin: 8px 0 10px;
+    padding: 8px 10px;
+    border-radius: 6px;
+    border: 1px solid var(--color-surface-border-subtle);
+    background: var(--color-surface-bg-subtle);
+    font-size: 12px;
+    color: var(--color-text-secondary);
+}
+.cad-sketch-badge {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 600;
+}
+.cad-sketch-badge--empty { background: rgba(128, 128, 128, .18); color: var(--color-text-secondary); }
+.cad-sketch-badge--pending { background: rgba(59, 130, 246, .2); color: #60a5fa; }
+.cad-sketch-badge--diff { background: rgba(234, 179, 8, .24); color: #facc15; }
+.cad-sketch-badge--synced { background: rgba(34, 197, 94, .2); color: #4ade80; }
     height: 100%;
     box-sizing: border-box;
     display: flex;

@@ -181,6 +181,14 @@ pub enum PaneCommand {
         request_id: String,
         target_path: String,
         data_base64: String,
+        #[serde(default)]
+        floor: Option<String>,
+    },
+    SketchStateUpdate {
+        project_id: String,
+        request_id: String,
+        #[serde(flatten)]
+        update: crate::sketch_state::SketchStateUpdateInput,
     },
 }
 

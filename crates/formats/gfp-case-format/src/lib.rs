@@ -22,6 +22,7 @@ pub enum Kind {
     Echoes,
     EstimateSnapshot,
     EstimateHistory,
+    SketchState,
 }
 
 impl Kind {
@@ -37,6 +38,7 @@ impl Kind {
             Self::Echoes => "gfp-echoes",
             Self::EstimateSnapshot => "gfp-estimate-snapshot",
             Self::EstimateHistory => "gfp-estimate-history",
+            Self::SketchState => "gfp-sketch-state",
         }
     }
 }

@@ -463,6 +463,7 @@ impl ViewHost {
                 request_id,
                 target_path,
                 data_base64,
+                floor,
             } => {
                 let (store, proxy) = (self.store.clone(), self.proxy.clone());
                 self.handle.spawn(async move {
@@ -475,16 +476,27 @@ impl ViewHost {
                     let outcome = tokio::task::spawn_blocking(move || {
                         let root = case_dir_of(&id, &lookup)?
                             .ok_or_else(|| "案件フォルダが紐付いていません".to_string())?;
-                        save_sketch_file(&root, &rel, &b64)
+                        let saved = save_sketch_file(&root, &rel, &b64)?;
+                        // 手書き取り込み成功時に直近の手書き状態 (latest) も KDL へ記録する。
+                        // 破損 KDL があってもファイル保存自体は完了しているため警告として返す。
+                        let state_error = crate::sketch_state::record_imported_sketch(
+                            &root,
+                            floor.as_deref(),
+                            &saved,
+                        )
+                        .err()
+                        .map(|e| format!("手書き状態の記録に失敗しました: {e}"));
+                        Ok::<(String, Option<String>), String>((saved, state_error))
                     })
                     .await
                     .map_err(|e| format!("資料の保存処理に失敗: {e}"))
                     .and_then(|r| r);
                     if outcome.is_ok() {
                         echoes_scan_sources(project_id.clone(), &store, &proxy).await;
+                        echoes_emit_facts(&project_id, &store, &proxy).await;
                     }
                     let (saved_path, error) = match outcome {
-                        Ok(path) => (Some(path), None),
+                        Ok((path, state_err)) => (Some(path), state_err),
                         Err(err) => (None, Some(err)),
                     };
                     let detail = serde_json::json!({
@@ -495,6 +507,35 @@ impl ViewHost {
                     });
                     let _ =
                         proxy.send_event(UserEvent::Eval(event_js("gfp:sketch-imported", &detail)));
+                });
+            }
+            PaneCommand::SketchStateUpdate {
+                project_id,
+                request_id,
+                update,
+            } => {
+                let (store, proxy) = (self.store.clone(), self.proxy.clone());
+                self.handle.spawn(async move {
+                    let (id, lookup) = (project_id.clone(), store.clone());
+                    let outcome = tokio::task::spawn_blocking(move || {
+                        let root = case_dir_of(&id, &lookup)?
+                            .ok_or_else(|| "案件フォルダが紐付いていません".to_string())?;
+                        crate::sketch_state::update_file(&root, &update)
+                            .map(|_| ())
+                            .map_err(|e| format!("手書き状態を保存できません: {e}"))
+                    })
+                    .await
+                    .map_err(|e| format!("手書き状態の保存処理に失敗: {e}"))
+                    .and_then(|r| r);
+                    // 先に最新の事実・手書き状態を配信してから完了通知を返す
+                    echoes_emit_facts(&project_id, &store, &proxy).await;
+                    let detail = serde_json::json!({
+                        "project_id": project_id,
+                        "request_id": request_id,
+                        "error": outcome.err(),
+                    });
+                    let _ = proxy
+                        .send_event(UserEvent::Eval(event_js("gfp:sketch-state-saved", &detail)));
                 });
             }
         }

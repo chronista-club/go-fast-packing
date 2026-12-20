@@ -811,7 +811,7 @@ export default function App() {
               onStep={step => changePane({estimateStep:step})} onAsk={askCompanion}
               onOpenCadQuantities={() => changePane({ screen: "cad", pinned: true, cadStep: "quantities" })}
               onOpenDelivery={() => selectScreen("delivery")} />}
-              renderCad={workTasks => <CadWorkspace workTasks={workTasks} projectId={activeId()!} projectName={activeName() ?? ""} plan={activePlan()} sources={activeSources()}
+              renderCad={(workTasks, tasksOpen) => <CadWorkspace workTasks={workTasks} tasksOpen={tasksOpen} projectId={activeId()!} projectName={activeName() ?? ""} plan={activePlan()} sources={activeSources()}
                 pages={activePages()} onRenderPage={requestPage} onRetryPage={retryPage}
                 step={shell().cadStep ?? "underlay"} onStep={step => changePane({cadStep:step})} onAsk={askCompanion} onMention={mentionCompanion}
                 onRescanSources={rescanSources}

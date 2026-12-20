@@ -12,7 +12,7 @@ import { cadMessage, cadQuickAction } from "../../apps/cad/workspace";
 
 interface Props {
   renderEstimate: (workTasks: JSX.Element) => JSX.Element;
-  renderCad?: (workTasks: JSX.Element) => JSX.Element;
+  renderCad?: (workTasks: JSX.Element, tasksOpen: boolean) => JSX.Element;
   projectId: string | null; projectName: string | null; screen: ScreenKind;
   sources: SourcesEvent | null; pages: Map<string, PageEvent | null>;
   plan: PlanView;
@@ -231,7 +231,8 @@ export default function ProjectWorkflow(props: Props) {
       <details class="estimate-work-tasks" open={taskPanelOpen()} onToggle={e => setTaskPanelOpen(e.currentTarget.open)}>
         <summary>図面タスク <span>{tasks().filter(t => t.tool === "cad" && t.status !== "done").length} 件進行中</span></summary>
         {taskContent()}
-      </details>
+      </details>,
+      taskPanelOpen(),
     )}</Show>
     <Show when={props.screen === "estimate-v2"}>{props.renderEstimate(
       <details class="estimate-work-tasks" open={taskPanelOpen()} onToggle={e => setTaskPanelOpen(e.currentTarget.open)}>

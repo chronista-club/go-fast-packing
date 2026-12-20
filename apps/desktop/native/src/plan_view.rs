@@ -9,6 +9,8 @@ pub const MAX_SVG_BYTES: u64 = 4 * 1024 * 1024;
 pub struct PlanView {
     pub documents: Vec<PlanDocument>,
     pub error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sketch_state: Option<crate::sketch_state::SketchStateView>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -336,7 +338,12 @@ pub(crate) fn gather_with(case_dir: &Path, with_scenes: bool) -> PlanView {
             history_error,
         });
     }
-    PlanView { documents, error }
+    let sketch_state = Some(crate::sketch_state::load_view(case_dir));
+    PlanView {
+        documents,
+        error,
+        sketch_state,
+    }
 }
 
 fn mtime_ms(md: &std::fs::Metadata) -> u64 {
@@ -886,6 +893,7 @@ mod tests {
                 history_error: None,
             }],
             error: None,
+            sketch_state: None,
         };
         let js = to_js("p1", &view, 42);
         assert!(js.starts_with("window.dispatchEvent(new CustomEvent(\"gfp:plan\",{detail:"));
