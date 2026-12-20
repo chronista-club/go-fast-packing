@@ -45,6 +45,15 @@ impl JobControl {
     }
 }
 
+/// 完了した作業の戻り値と `OwnedSemaphorePermit` を束ねる証跡型。
+/// Rust の構造体フィールド宣言順 drop により、応答 future のキャンセル／タイムアウトで
+/// 未受領の `JoinHandle` 結果が破棄される際も、必ず `value`（一時ファイル等）の解放後に
+/// `_permit` が `Semaphore` へ返却される。
+struct PermittedOutput<T> {
+    value: T,
+    _permit: OwnedSemaphorePermit,
+}
+
 /// 取得済み Semaphore 枠を async 側へ残さず blocking スレッドへ移譲するための線形証跡型。
 struct AcquiredSlot {
     permit: OwnedSemaphorePermit,
@@ -53,33 +62,30 @@ struct AcquiredSlot {
 }
 
 impl AcquiredSlot {
-    /// `self` を消費して `permit` を blocking スレッドへ移譲し、作業クロージャと
-    /// 一時ファイル・子プロセスの解放（drop）がすべて終わった後にのみ枠を返却する。
+    /// `self` を消費して `permit` を blocking スレッドへ移譲し、開始前検査失敗・エラー・
+    /// パニック・未受領結果破棄のいずれの経路でも一時ファイル・子プロセスの解放後にのみ枠を返却する。
     fn spawn_blocking_work<T: Send + 'static>(
         self,
         work: impl FnOnce(JobControl) -> anyhow::Result<T> + Send + 'static,
-    ) -> tokio::task::JoinHandle<anyhow::Result<T>> {
+    ) -> tokio::task::JoinHandle<anyhow::Result<PermittedOutput<T>>> {
         let Self {
             permit,
             deadline,
             cancelled,
         } = self;
         tokio::task::spawn_blocking(move || {
-            // _permit を先頭、work を直後にローカル束縛することで、new_checked()? の早期 return や
-            // パニック巻き戻し時を含め、work が所有する一時ファイル・child の解放完了後にのみ
-            // _permit が Semaphore へ返却される（Rust のローカル変数逆順 drop）。
-            let _permit = permit;
+            // permit を先頭、work を直後にローカル束縛することで、new_checked()? の早期 return や
+            // work 失敗／パニック時はローカル変数逆順 drop により work 側の資源が先に解放される。
+            // 正常完了時は PermittedOutput へ permit を移し、未受領結果の破棄時も value → _permit の
+            // フィールド宣言順 drop によって競合窓なしで資源解放後の枠返却を保証する。
+            let permit = permit;
             let work = work;
-            let cancelled_after = cancelled.clone();
             let control = JobControl::new_checked(deadline, cancelled)?;
-            let output = work(control)?;
-            if cancelled_after.load(Ordering::Relaxed) {
-                // 応答 future が既にキャンセル／タイムアウト済みの場合は、戻り値が所有する
-                // 一時ファイル等も _permit 返却より前にこの場で破棄する。
-                drop(output);
-                anyhow::bail!("PDF処理が取り消されました");
-            }
-            Ok(output)
+            let value = work(control)?;
+            Ok(PermittedOutput {
+                value,
+                _permit: permit,
+            })
         })
     }
 }
@@ -132,7 +138,7 @@ impl PdfJobs {
         let deadline = tokio::time::Instant::now() + self.timeout;
         let (slot, _cancel_on_drop) = self.acquire_slot(deadline).await?;
         let task = slot.spawn_blocking_work(work);
-        tokio::time::timeout_at(deadline, task)
+        let output = tokio::time::timeout_at(deadline, task)
             .await
             .map_err(|_| {
                 anyhow::anyhow!(
@@ -140,7 +146,10 @@ impl PdfJobs {
                     self.timeout.as_secs_f64()
                 )
             })?
-            .map_err(|error| anyhow::anyhow!("PDF処理タスク失敗: {error}"))?
+            .map_err(|error| anyhow::anyhow!("PDF処理タスク失敗: {error}"))??;
+        let PermittedOutput { value, _permit } = output;
+        drop(_permit);
+        Ok(value)
     }
 }
 

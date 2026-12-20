@@ -37,7 +37,7 @@ module PlanStoreAndPdfJobs {
   }
 
   type PdfJob = {
-    // "Idle" | "Queued" | "Cleaning" | "Running"
+    // "Idle" | "Queued" | "Cleaning" | "Running" | "ResultReady"
     phase: str,
     holdsPermit: bool,
     callerActive: bool,
@@ -499,12 +499,35 @@ module PlanStoreAndPdfJobs {
     }
   }
 
-  // 2e. blocking worker 完了（通常完了または cancel 検知による ManagedChild::drop kill+wait → 一時ファイル drop → 最後に permit 解放）
-  action pdfFinishAndReapWorker(r: str): bool = {
+  // 2e. blocking worker 完了: child 回収完了後に戻り値（PermittedOutput）を ResultReady へ移す
+  // HOLD_PERMIT_UNTIL_WORKER_CLEANUP = false の場合は戻り値破棄前にここで permit が早期解放される
+  action pdfFinishWorkerToResult(r: str): bool = {
+    val j = pdfJobs.get(r)
+    val earlyReleaseBeforeResultDrop = not(HOLD_PERMIT_UNTIL_WORKER_CLEANUP) and j.holdsPermit
+    all {
+      j.phase == "Running",
+      pdfPermitsAvailable' =
+        if (earlyReleaseBeforeResultDrop) pdfPermitsAvailable + 1
+        else pdfPermitsAvailable,
+      pdfJobs' = pdfJobs.set(r, {
+        ...j,
+        phase: "ResultReady",
+        childAlive: false,
+        tempAlive: true,
+        holdsPermit: if (earlyReleaseBeforeResultDrop) false else j.holdsPermit,
+      }),
+      pdfCompletedAfterDetach' = pdfCompletedAfterDetach,
+      tick' = tick,
+      unchangedPlan,
+    }
+  }
+
+  // 2f. 結果の受領または未受領破棄（PermittedOutput のフィールド順 drop: value 解放 → _permit 返却）
+  action pdfDeliverOrDropResult(r: str): bool = {
     val j = pdfJobs.get(r)
     val wasDetached = not(j.callerActive)
     all {
-      j.phase == "Running",
+      j.phase == "ResultReady",
       pdfPermitsAvailable' =
         if (j.holdsPermit) pdfPermitsAvailable + 1
         else pdfPermitsAvailable,
@@ -542,7 +565,9 @@ module PlanStoreAndPdfJobs {
     nondet r = PDF_REQS.oneOf()
     pdfFinishPreStartCleanup(r),
     nondet r = PDF_REQS.oneOf()
-    pdfFinishAndReapWorker(r),
+    pdfFinishWorkerToResult(r),
+    nondet r = PDF_REQS.oneOf()
+    pdfDeliverOrDropResult(r),
   }
 
   // ════════════════════════════════════════════════════════════════
