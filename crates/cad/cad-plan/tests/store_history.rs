@@ -395,3 +395,21 @@ fn history_lists_metadata_without_opening_snapshots_but_writers_verify_contents(
     assert_eq!(fs::read(dir.join("index.kdl")).unwrap(), before);
     assert!(!dir.join("snapshots").exists());
 }
+
+#[test]
+fn failed_edit_on_existing_untracked_document_leaves_zero_orphan_baseline_snapshots() {
+    let (_dir, doc) = doc();
+    fs::write(&doc, "// 既存文書\n").unwrap();
+    let result = store::update(&doc, None, change("fail"), |current| {
+        assert_eq!(current, "// 既存文書\n");
+        Err::<String, _>("validation")
+    });
+    assert!(matches!(result, Err(UpdateError::Edit("validation"))));
+    assert_eq!(fs::read_to_string(&doc).unwrap(), "// 既存文書\n");
+    let history_dir = doc.with_extension("history");
+    assert!(!history_dir.join("index.kdl").exists());
+    assert!(
+        !history_dir.join("snapshots").exists(),
+        "履歴未作成の既存文書で編集失敗しても孤立 baseline snapshot を残さない"
+    );
+}

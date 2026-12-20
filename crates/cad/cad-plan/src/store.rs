@@ -85,16 +85,9 @@ pub fn update_with_change<E>(
     f: impl FnOnce(&str) -> Result<(String, Change), E>,
 ) -> Result<Saved, UpdateError<E>> {
     let paths = Paths::new(doc)?;
-    let _lock = paths.write_lock()?;
-    let current = read_optional(&paths.doc)?;
-    check_expected(current.as_deref().unwrap_or(""), expected)?;
-    let mut h = paths.read_verified_index()?;
-    let (next, change) = f(current.as_deref().unwrap_or("")).map_err(UpdateError::Edit)?;
-    // 編集失敗時に孤立した baseline snapshot を作らないよう f の成功後に保存する。
-    paths.capture_current(&mut h, current.as_deref())?;
-    paths.append(&mut h, &next, change)?;
-    paths.publish(&next, &h)?;
-    Ok(saved(next, h))
+    let locked = paths.begin_write(expected)?;
+    let prepared = locked.apply_edit(f)?;
+    Ok(prepared.commit()?)
 }
 
 pub fn undo(doc: &Path, expected: Option<&str>) -> Result<Saved, StoreError> {
@@ -106,31 +99,7 @@ pub fn redo(doc: &Path, expected: Option<&str>) -> Result<Saved, StoreError> {
 
 fn move_head(doc: &Path, expected: Option<&str>, forward: bool) -> Result<Saved, StoreError> {
     let paths = Paths::new(doc)?;
-    let _lock = paths.write_lock()?;
-    let current = read_optional(&paths.doc)?;
-    check_expected(current.as_deref().unwrap_or(""), expected)?;
-    let mut h = paths.read_verified_index()?;
-    let external = differs(&h, current.as_deref());
-    paths.capture_current(&mut h, current.as_deref())?;
-    let next_head = if forward {
-        h.head.checked_add(1).filter(|i| *i < h.entries.len())
-    } else {
-        h.head.checked_sub(1)
-    };
-    let Some(next_head) = next_head else {
-        if external && !h.entries.is_empty() {
-            paths.write_index(&h)?;
-        }
-        return Err(if forward {
-            StoreError::NoRedo
-        } else {
-            StoreError::NoUndo
-        });
-    };
-    h.head = next_head;
-    let text = paths.snapshot(&h.entries[h.head].version)?;
-    paths.publish(&text, &h)?;
-    Ok(saved(text, h))
+    paths.begin_write(expected)?.move_head(forward)
 }
 
 pub fn history(doc: &Path) -> Result<History, StoreError> {
@@ -276,16 +245,61 @@ impl Paths {
         }
         Ok(version)
     }
-    fn capture_current(&self, h: &mut History, current: Option<&str>) -> Result<(), StoreError> {
-        if let Some(text) = current {
-            if differs(h, current) {
-                let label = if h.entries.is_empty() {
+    fn begin_write(&self, expected: Option<&str>) -> Result<LockedPlanWrite<'_>, StoreError> {
+        let lock = self.write_lock()?;
+        let current = read_optional(&self.doc)?;
+        check_expected(current.as_deref().unwrap_or(""), expected)?;
+        let history = self.read_verified_index()?;
+        Ok(LockedPlanWrite {
+            _lock: lock,
+            paths: self,
+            current,
+            history,
+        })
+    }
+}
+
+/// 排他ロック取得・`expected` 照合・検証済み履歴読取を通過した書込証跡。
+/// baseline snapshot の保存や正本公開は本型（および編集成功後の [`PreparedEdit`]）経由に限定する。
+struct LockedPlanWrite<'a> {
+    _lock: Lock,
+    paths: &'a Paths,
+    current: Option<String>,
+    history: History,
+}
+
+/// 排他ロック下の編集クロージャ `f` が `Ok` を返した後にのみ構築される線形証跡型。
+/// 編集失敗時に孤立した baseline snapshot をディスクへ書き込む経路を型で塞ぐ。
+struct PreparedEdit<'a> {
+    write: LockedPlanWrite<'a>,
+    next: String,
+    change: Change,
+}
+
+impl<'a> LockedPlanWrite<'a> {
+    fn apply_edit<E>(
+        self,
+        f: impl FnOnce(&str) -> Result<(String, Change), E>,
+    ) -> Result<PreparedEdit<'a>, UpdateError<E>> {
+        let (next, change) = f(self.current.as_deref().unwrap_or("")).map_err(UpdateError::Edit)?;
+        Ok(PreparedEdit {
+            write: self,
+            next,
+            change,
+        })
+    }
+
+    fn capture_current(&mut self) -> Result<(), StoreError> {
+        if let Some(text) = self.current.as_deref() {
+            if differs(&self.history, Some(text)) {
+                let label = if self.history.entries.is_empty() {
                     "履歴を取り始める前の文書"
                 } else {
                     "外部で変更された文書"
                 };
-                self.append(
-                    h,
+                Self::append_to(
+                    self.paths,
+                    &mut self.history,
                     text,
                     Change {
                         actor: Actor::External,
@@ -293,19 +307,32 @@ impl Paths {
                     },
                 )?;
             }
-        } else if !h.entries.is_empty() {
+        } else if !self.history.entries.is_empty() {
             return Err(StoreError::Corrupt(
                 "履歴のある文書が無い。削除からの復元は未対応".into(),
             ));
         }
         Ok(())
     }
-    fn append(&self, h: &mut History, text: &str, change: Change) -> Result<(), StoreError> {
-        let version = self.keep_snapshot(text)?;
-        h.entries
-            .truncate(if h.entries.is_empty() { 0 } else { h.head + 1 });
+
+    fn append(&mut self, text: &str, change: Change) -> Result<(), StoreError> {
+        Self::append_to(self.paths, &mut self.history, text, change)
+    }
+
+    fn append_to(
+        paths: &Paths,
+        history: &mut History,
+        text: &str,
+        change: Change,
+    ) -> Result<(), StoreError> {
+        let version = paths.keep_snapshot(text)?;
+        history.entries.truncate(if history.entries.is_empty() {
+            0
+        } else {
+            history.head + 1
+        });
         let id = uuid::Uuid::now_v7();
-        h.entries.push(Entry {
+        history.entries.push(Entry {
             id: id.to_string(),
             at_ms: id.get_timestamp().unwrap().to_unix().0 * 1000
                 + u64::from(id.get_timestamp().unwrap().to_unix().1) / 1_000_000,
@@ -313,16 +340,59 @@ impl Paths {
             label: change.label,
             version,
         });
-        h.head = h.entries.len() - 1;
-        h.external_change = false;
+        history.head = history.entries.len() - 1;
+        history.external_change = false;
         Ok(())
     }
-    fn write_index(&self, h: &History) -> Result<(), StoreError> {
-        atomic(&self.dir.join("index.kdl"), encode(h).as_bytes())
+
+    fn write_index(&self) -> Result<(), StoreError> {
+        atomic(
+            &self.paths.dir.join("index.kdl"),
+            encode(&self.history).as_bytes(),
+        )
     }
-    fn publish(&self, text: &str, h: &History) -> Result<(), StoreError> {
-        atomic(&self.doc, text.as_bytes())?;
-        self.write_index(h)
+
+    fn publish(&self, text: &str) -> Result<(), StoreError> {
+        atomic(&self.paths.doc, text.as_bytes())?;
+        self.write_index()
+    }
+
+    fn move_head(mut self, forward: bool) -> Result<Saved, StoreError> {
+        let external = differs(&self.history, self.current.as_deref());
+        self.capture_current()?;
+        let next_head = if forward {
+            self.history
+                .head
+                .checked_add(1)
+                .filter(|i| *i < self.history.entries.len())
+        } else {
+            self.history.head.checked_sub(1)
+        };
+        let Some(next_head) = next_head else {
+            if external && !self.history.entries.is_empty() {
+                self.write_index()?;
+            }
+            return Err(if forward {
+                StoreError::NoRedo
+            } else {
+                StoreError::NoUndo
+            });
+        };
+        self.history.head = next_head;
+        let text = self
+            .paths
+            .snapshot(&self.history.entries[self.history.head].version)?;
+        self.publish(&text)?;
+        Ok(saved(text, self.history))
+    }
+}
+
+impl PreparedEdit<'_> {
+    fn commit(mut self) -> Result<Saved, StoreError> {
+        self.write.capture_current()?;
+        self.write.append(&self.next, self.change)?;
+        self.write.publish(&self.next)?;
+        Ok(saved(self.next, self.write.history))
     }
 }
 
