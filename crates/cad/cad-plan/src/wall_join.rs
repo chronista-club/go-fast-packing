@@ -46,11 +46,7 @@ fn line_intersect(p1: Pt, d1: Pt, p2: Pt, d2: Pt) -> Option<Pt> {
     Some(add(p1, scale(d1, t)))
 }
 
-fn join_endpoint(
-    idx: usize,
-    is_end: bool,
-    walls: &[ResolvedWall<'_>],
-) -> (Pt, Pt) {
+fn join_endpoint(idx: usize, is_end: bool, walls: &[ResolvedWall<'_>]) -> (Pt, Pt) {
     let w = &walls[idx];
     let (u, n) = dir(w.a, w.b);
     let h = w.t / 2.0;
@@ -82,8 +78,10 @@ fn join_endpoint(
         let s = dot(sub(p, other.a), u_j);
         let perp = dot(sub(p, other.a), n_j).abs();
         let is_ext_over_part = !w.exterior && other.exterior;
-        let is_same_t = w.exterior == other.exterior && s > ENDPOINT_EPS && s < len_j - ENDPOINT_EPS;
-        let hit_ext = is_ext_over_part && s >= -h_j - ENDPOINT_EPS && s <= len_j + h_j + ENDPOINT_EPS;
+        let is_same_t =
+            w.exterior == other.exterior && s > ENDPOINT_EPS && s < len_j - ENDPOINT_EPS;
+        let hit_ext =
+            is_ext_over_part && s >= -h_j - ENDPOINT_EPS && s <= len_j + h_j + ENDPOINT_EPS;
 
         if !(is_same_t || hit_ext) || perp > h_j + ENDPOINT_EPS {
             continue;
@@ -142,7 +140,11 @@ fn join_endpoint(
         let (u_j, _) = dir(other.a, other.b);
         let h_j = other.t / 2.0;
         // 相手壁は角 p から「出ていく」向き d_out に揃える
-        let d_out = if other_starts_here { u_j } else { scale(u_j, -1.0) };
+        let d_out = if other_starts_here {
+            u_j
+        } else {
+            scale(u_j, -1.0)
+        };
         let n_out = Pt::new(-d_out.y, d_out.x);
 
         let w_left_pt = add(p, scale(n_in, h));

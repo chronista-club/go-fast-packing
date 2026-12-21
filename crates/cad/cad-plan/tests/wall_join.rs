@@ -42,12 +42,36 @@ building "test" use="専用住宅" structure="wood" {
     let (_, wn_max_x, wn_min_y, wn_max_y) = bounds(&wn.polygon);
     let (we_min_x, we_max_x, we_min_y, _) = bounds(&we.polygon);
 
-    assert!(approx(wn_max_x, x2 + 80.0), "W-N outer x={wn_max_x} expected={}", x2 + 80.0);
-    assert!(approx(wn_min_y, y2 - 100.0), "W-N outer y={wn_min_y} expected={}", y2 - 100.0);
-    assert!(approx(wn_max_y, y2 + 100.0), "W-N inner y={wn_max_y} expected={}", y2 + 100.0);
-    assert!(approx(we_max_x, x2 + 80.0), "W-E outer x={we_max_x} expected={}", x2 + 80.0);
-    assert!(approx(we_min_x, x2 - 80.0), "W-E inner x={we_min_x} expected={}", x2 - 80.0);
-    assert!(approx(we_min_y, y2 - 100.0), "W-E outer y={we_min_y} expected={}", y2 - 100.0);
+    assert!(
+        approx(wn_max_x, x2 + 80.0),
+        "W-N outer x={wn_max_x} expected={}",
+        x2 + 80.0
+    );
+    assert!(
+        approx(wn_min_y, y2 - 100.0),
+        "W-N outer y={wn_min_y} expected={}",
+        y2 - 100.0
+    );
+    assert!(
+        approx(wn_max_y, y2 + 100.0),
+        "W-N inner y={wn_max_y} expected={}",
+        y2 + 100.0
+    );
+    assert!(
+        approx(we_max_x, x2 + 80.0),
+        "W-E outer x={we_max_x} expected={}",
+        x2 + 80.0
+    );
+    assert!(
+        approx(we_min_x, x2 - 80.0),
+        "W-E inner x={we_min_x} expected={}",
+        x2 - 80.0
+    );
+    assert!(
+        approx(we_min_y, y2 - 100.0),
+        "W-E outer y={we_min_y} expected={}",
+        y2 - 100.0
+    );
 }
 
 #[test]
