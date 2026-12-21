@@ -88,9 +88,26 @@ export interface PlanDocument {
   floors?: { floor: string; geometry: FloorGeometry;   svg?: string; /** GPU の表示域のための図の鍵（design 42）。native が図を作れた階にだけ届く */ scene_key?: string }[];
 }
 
+export interface FloorSketchState {
+  floor: string;
+  latest_path?: string | null;
+  latest_mtime_ms?: number | null;
+  applied_path?: string | null;
+  applied_mtime_ms?: number | null;
+  applied_at_ms?: number | null;
+  applied_plan_version?: string | null;
+  grid_module_mm?: number | null;
+}
+
+export interface SketchStateView {
+  floors: FloorSketchState[];
+  error?: string | null;
+}
+
 export interface PlanView {
   documents: PlanDocument[];
   error?: string | null;
+  sketch_state?: SketchStateView | null;
 }
 
 export interface PlanEvent {

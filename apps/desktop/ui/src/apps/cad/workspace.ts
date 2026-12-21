@@ -14,6 +14,54 @@ export const CAD_STEPS = [
 export type CadStep = typeof CAD_STEPS[number]["id"];
 export const isCadStep = (value: unknown): value is CadStep => CAD_STEPS.some(s => s.id === value);
 
+/**
+ * Viewport-First CAD の主ビュー定義（宣言的レジストリ）。
+ * 中央の図面エリアは常にこのいずれかのビューを表示し、補助パネルを開閉しても消さない。
+ */
+export const CAD_VIEWS = [
+  { id: "plan", label: "平面", sheets: ["floor"] },
+  { id: "axo", label: "立体", sheets: ["3d"] },
+  { id: "elevation", label: "展開図", sheets: ["elev"] },
+] as const satisfies readonly { id: CadStep; label: string; sheets: readonly SheetKind[] }[];
+
+export type CadViewMode = typeof CAD_VIEWS[number]["id"];
+
+/**
+ * 下端折りたたみボトムドロワーの補助パネル定義（宣言的レジストリ）。
+ * 将来、住宅メーカー別ワークフロー等のプリセットに合わせて順序・表示を差し替えられるよう
+ * UI 骨格から分離して保持する。
+ */
+export const CAD_PANELS = [
+  { id: "underlay", label: "下図・取込", step: "underlay" },
+  { id: "validation", label: "検証・面積", step: "plan" },
+  { id: "quantities", label: "数量", step: "quantities" },
+  { id: "export", label: "清書", step: "export" },
+  { id: "history", label: "履歴", step: "plan" },
+  { id: "tasks", label: "タスク", step: "plan" },
+] as const satisfies readonly { id: string; label: string; step: CadStep }[];
+
+export type CadPanelId = typeof CAD_PANELS[number]["id"];
+
+/** 保存済み `PaneState.cad_step`（後方互換）を主ビュー＋既定ボトムパネルへ写す。 */
+export function layoutForCadStep(step: CadStep): { view: CadViewMode; panel: CadPanelId | null } {
+  switch (step) {
+    case "plan": return { view: "plan", panel: null };
+    case "axo": return { view: "axo", panel: null };
+    case "elevation": return { view: "elevation", panel: null };
+    case "underlay": return { view: "plan", panel: "underlay" };
+    case "quantities": return { view: "plan", panel: "quantities" };
+    case "export": return { view: "plan", panel: "export" };
+  }
+}
+
+/** 主ビュー＋開いているボトムパネルから永続化用 `CadStep` を導出する。 */
+export function cadStepForLayout(view: CadViewMode, panel: CadPanelId | null): CadStep {
+  if (panel === "underlay") return "underlay";
+  if (panel === "quantities") return "quantities";
+  if (panel === "export") return "export";
+  return view;
+}
+
 export function viewForStep(view: PlanView, step: CadStep): PlanView {
   const kinds: readonly SheetKind[] = CAD_STEPS.find(s => s.id === step)!.sheets;
   return {

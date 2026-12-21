@@ -220,7 +220,7 @@ test("ドラッグ中に別の STEP へ移ったら、離してもプレビュ�
   fire(line, "pointerdown", 200);
   fire(line, "pointermove", 220);
   await settle();
-  workspace.setStep("underlay");
+  workspace.setStep("elevation");
   await settle();
   fire(win.document.body, "pointerup", 220);
   await settle();

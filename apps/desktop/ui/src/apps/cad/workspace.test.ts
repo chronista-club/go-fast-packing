@@ -105,7 +105,12 @@ function mount(pane: Record<string, unknown> | null = null) {
     doc.querySelector<HTMLButtonElement>('button[aria-label="画面を切り替え"]')!.click();
     doc.querySelector<HTMLButtonElement>(`[role="menuitemradio"][data-screen="${screen}"]`)!.click();
   };
-  const stepButton = (label: string) => [...doc.querySelectorAll<HTMLButtonElement>('[aria-label="CADのSTEP"] button')].find(b => b.textContent === label)!;
+  const viewButton = (label: string) => [...doc.querySelectorAll<HTMLButtonElement>('[aria-label="CADのビュー"] button')].find(b => b.textContent?.trim() === label)!;
+  const dockButton = (label: string) => [...doc.querySelectorAll<HTMLButtonElement>('[aria-label="CADの補助パネル"] button')].find(b => b.querySelector("span")?.textContent?.trim() === label || b.textContent?.trim().startsWith(label))!;
+  const stepButton = (label: string) => {
+    const mapped = label === "手書き・下図" ? "下図・取込" : label;
+    return viewButton(mapped) ?? dockButton(mapped);
+  };
   const tabs = () => [...doc.querySelectorAll('.cad-workspace [role="tab"]')].map(t => t.textContent?.trim());
   const loadWorkflow = () => {
     const req = latest("workflow")!;
@@ -121,7 +126,7 @@ function mount(pane: Record<string, unknown> | null = null) {
   return {win, doc, messages, emit, latest, choosePackage, stepButton, tabs, loadWorkflow, click};
 }
 
-test("6STEPを移動しても下書き・実行中表示・図面タスクを保ち、閲覧だけでは送信しない", () => {
+test("ビュー切替・補助パネルを移動しても下書き・実行中表示・図面タスクを保ち、閲覧だけでは送信しない", () => {
   const m = mount();
   const composer = m.doc.querySelector<HTMLTextAreaElement>(".chat-input textarea")!;
   composer.value = "壁厚を確認したい";
@@ -131,31 +136,25 @@ test("6STEPを移動しても下書き・実行中表示・図面タスクを保
   m.loadWorkflow();
   const workspace = m.doc.querySelector(".cad-workspace");
   expect(workspace).not.toBeNull();
-  const labels = ["手書き・下図", "平面", "立体", "展開図", "数量", "清書"];
-  expect([...m.doc.querySelectorAll('[aria-label="CADのSTEP"] button')].map(b => b.textContent)).toEqual(labels);
-  expect(m.doc.querySelector('[aria-label="CADのSTEP"] [aria-current="step"]')!.textContent).toBe("手書き・下図");
+  expect([...m.doc.querySelectorAll('[aria-label="CADのビュー"] button')].map(b => b.textContent?.trim())).toEqual(["平面", "立体", "展開図"]);
+  expect(m.doc.querySelector('[aria-label="CADのビュー"] [aria-current="page"]')!.textContent?.trim()).toBe("平面");
+  // 図面タスクは下端ドロワーの「タスク」タブから開け、入力欄を保持する
+  m.stepButton("タスク").click();
   const tasks = m.doc.querySelector<HTMLElement>(".cad-workspace details.estimate-work-tasks");
   expect(tasks).not.toBeNull();
   expect(tasks!.querySelector('[name="task-title"]')).not.toBeNull();
-  for (const label of labels) m.stepButton(label).click();
-  expect(m.doc.querySelector('[aria-label="CADのSTEP"] [aria-current="step"]')!.textContent).toBe("清書");
+  for (const label of ["平面", "立体", "展開図", "数量", "清書"]) m.stepButton(label).click();
   expect(m.doc.querySelector(".chat-input textarea")).toBe(composer);
   expect(composer.value).toBe("壁厚を確認したい");
   expect(m.doc.querySelector<HTMLButtonElement>(".chat-input button")!.disabled).toBe(true);
   expect(m.latest("screen_changed")).toMatchObject({screen:"cad",cad_step:"export"});
   expect(m.latest("submit")).toBeUndefined();
-  expect(m.doc.querySelector('[aria-label="CADのSTEP"]')!.textContent).not.toContain("完了");
-  const prev = [...m.doc.querySelectorAll<HTMLButtonElement>(".cad-workspace button")].find(b => b.textContent === "前のSTEP")!;
-  const next = [...m.doc.querySelectorAll<HTMLButtonElement>(".cad-workspace button")].find(b => b.textContent === "次のSTEPを見る")!;
-  expect(next.disabled).toBe(true);
-  expect(prev.disabled).toBe(false);
-  prev.click();
-  expect(m.latest("screen_changed")).toMatchObject({screen:"cad",cad_step:"quantities"});
+  expect(m.doc.querySelector('[aria-label="CADのビュー"]')!.textContent).not.toContain("完了");
 });
 
-test("STEPに応じて図を分けて見せ、保存したSTEPを復元する", () => {
+test("ビュー切替に応じて図を分けて見せ、補助パネルを開いても中央の図面キャンバスを保つ", () => {
   const m = mount({last_screen:"cad", cad_step:"axo", companion_open:true, companion_side:"right"});
-  expect(m.doc.querySelector('[aria-label="CADのSTEP"] [aria-current="step"]')!.textContent).toBe("立体");
+  expect(m.doc.querySelector('[aria-label="CADのビュー"] [aria-current="page"]')!.textContent?.trim()).toBe("立体");
   m.emit("gfp:plan", {project_id:"case-a", view});
   expect(m.tabs()).toEqual(["3D"]);
   m.stepButton("平面").click();
@@ -163,19 +162,22 @@ test("STEPに応じて図を分けて見せ、保存したSTEPを復元する", 
   expect(m.doc.querySelector(".cad-workspace .planpane-img")).not.toBeNull();
   m.stepButton("展開図").click();
   expect(m.tabs()).toEqual(["和室 展開図"]);
+  m.stepButton("平面").click();
   m.stepButton("数量").click();
-  expect(m.tabs()).toEqual([]);
-  expect(m.doc.querySelector(".cad-workspace")!.textContent).toContain("plan_quantities");
+  // 数量パネルを開いても中央の平面図キャンバスは常時表示されたまま
+  expect(m.tabs()).toEqual(["1F", "2F"]);
+  expect(m.doc.querySelector(".cad-workspace")!.textContent).toContain("数量");
   m.emit("gfp:plan", {project_id:"case-b", view:{documents:[{path:"GFP/other.gfp",mtime_ms:9,sheets:[{floor:"1F",path:"GFP/other-1F.svg",mtime_ms:9,svg}]}]}});
   m.stepButton("平面").click();
   expect(m.tabs()).toEqual(["1F", "2F"]);
 });
 
-test("図の無い文書では、STEPごとの頼み方を示し、相談文に対象を添えて入力欄へ入れる", () => {
+test("図の無い文書では、空キャンバスに最小起動カードを示し、相談文に対象を添えて入力欄へ入れる", () => {
   const m = mount({last_screen:"cad", cad_step:"elevation", companion_open:true, companion_side:"right"});
   m.emit("gfp:plan", {project_id:"case-a", view:{documents:[{path:"GFP/plan.gfp",mtime_ms:1,sheets:[{floor:"1F",path:"GFP/plan-1F.svg",mtime_ms:1,svg}]}]}});
+  expect(m.doc.querySelector(".cad-empty-stage")).not.toBeNull();
   expect(m.doc.querySelector(".cad-workspace")!.textContent).toContain("展開図がまだありません");
-  const ask = [...m.doc.querySelectorAll<HTMLButtonElement>(".cad-workspace button")].find(b => b.textContent === "チャットで確認する")!;
+  const ask = [...m.doc.querySelectorAll<HTMLButtonElement>(".cad-topbar button")].find(b => b.textContent?.trim() === "チャットで頼む")!;
   ask.click();
   const composer = m.doc.querySelector<HTMLTextAreaElement>(".chat-input textarea")!;
   expect(composer.value).toContain("[CADの閲覧対象]");
@@ -191,10 +193,10 @@ test("図の無い文書では、STEPごとの頼み方を示し、相談文に�
   expect(m.doc.querySelector(".cad-workspace [role=status]")!.textContent).toContain("残しています");
 });
 
-test("相談文を入れた後にSTEPを変えて送っても、閲覧対象の見出しは1つで元のSTEPのまま", () => {
+test("相談文を入れた後にパネルを変えて送っても、閲覧対象の見出しは1つで元のSTEPのまま", () => {
   const m = mount({last_screen:"cad", cad_step:"elevation", companion_open:true, companion_side:"right"});
   m.emit("gfp:plan", {project_id:"case-a", view});
-  m.click("チャットで確認する");
+  m.click("チャットで頼む");
   m.stepButton("清書").click();
   m.click("送信");
   const sent = m.latest("submit")!.text as string;
@@ -347,6 +349,7 @@ test("手書き図面・撮り直し資料の抽出・連番推奨名・相談�
 test("平面STEPは違反・注意・部屋ごとの面積と差を見せ、読めない文書は理由を出す", () => {
   const m = mount({last_screen:"cad", cad_step:"plan", companion_open:true, companion_side:"right"});
   m.emit("gfp:plan", {project_id:"case-a", view: reported});
+  m.stepButton("検証・面積").click();
   const ws = m.doc.querySelector(".cad-workspace")!;
   expect(ws.querySelector('[aria-label="検証の違反"]')!.textContent).toContain('wall "W9" の点 "P9" が無い');
   expect(ws.querySelector('[aria-label="検証の注意"]')!.textContent).toContain("差 3.32 ㎡");
@@ -371,6 +374,7 @@ test("下図STEPは資料のPDFと頁を選んで下図にする相談文を作�
   const m = mount({last_screen:"cad", cad_step:"underlay", companion_open:true, companion_side:"right"});
   m.emit("gfp:plan", {project_id:"case-a", view: reported});
   m.emit("gfp:sources", sourcesEvent);
+  m.stepButton("下図・取込").click();
   const ws = m.doc.querySelector(".cad-workspace")!;
   expect(ws.textContent).toContain("意匠/平面.pdf p.1");
   expect(ws.textContent).toContain("候補線 29 本");
@@ -412,10 +416,8 @@ test("下図STEPは資料のPDFと頁を選んで下図にする相談文を作�
 
   const ctx = ws.querySelector('[aria-label="図面文書の状況"]')!;
   expect(ctx).not.toBeNull();
-  expect(ctx.textContent).toContain("階 1");
-  expect(ctx.textContent).toContain("部屋 4");
-  expect(ctx.textContent).toContain("展開図 2");
-  expect(ctx.textContent).toContain("違反なし");
+  expect(ctx.textContent).toContain("1階");
+  expect(ctx.textContent).toContain("4室");
 });
 
 test("手書き図面からCADに落とし込む初手フロー: STEP1先頭ガイド・初回と撮り直しの切替・平面STEPへの遷移・案件ホーム導線", () => {
@@ -456,27 +458,36 @@ test("手書き図面からCADに落とし込む初手フロー: STEP1先頭ガ�
 
   m.choosePackage("cad");
   const ws = m.doc.querySelector(".cad-workspace")!;
-  expect(ws.querySelector(".planpane")).toBeNull();
+  // 空の図面キャンバスに最小の起動カードが浮かび、長文ウィザードを出さない
+  expect(ws.querySelector(".cad-empty-stage")).not.toBeNull();
+  expect(ws.querySelector(".cad-empty-card")).not.toBeNull();
+  expect(ws.querySelector(".cad-empty-card")!.textContent).toContain("手書き/sketch-1F-001.jpg");
+
+  // 起動カードから下図・取込ドロワーを開ける
+  m.click("写真・PDFを取り込む");
   const cardLabels = [...ws.querySelectorAll(".cad-workspace-card")].map(c => c.getAttribute("aria-label"));
   expect(cardLabels.slice(0, 2)).toEqual(["手書き図面・撮り直し", "下図"]);
   const underlayDetails = ws.querySelector<HTMLDetailsElement>('details[aria-label="下図"]')!;
   expect(underlayDetails).not.toBeNull();
   expect(underlayDetails.open).toBe(false);
-  const stepsList = ws.querySelectorAll('[aria-label="手書き図面・撮り直し"] .cad-sketch-steps li');
-  expect(stepsList.length).toBe(3);
-
-  composer.value = ""; composer.dispatchEvent(new m.win.Event("input", {bubbles:true}));
-  m.click("チャットで確認する");
-  expect(composer.value).toContain('手書き図面の資料 "手書き/sketch-1F-001.jpg"');
-  expect(composer.value).toContain("plan_write または plan_patch で起こして");
+  expect(ws.querySelector('[aria-label="手書き状態の同期状況"]')!.textContent).toContain("未反映");
 
   composer.value = ""; composer.dispatchEvent(new m.win.Event("input", {bubbles:true}));
   m.click("手書き図面からCADを起こす（チャットで頼む）");
   expect(composer.value).toContain('手書き図面の資料 "手書き/sketch-1F-001.jpg"');
   expect(composer.value).toContain("plan_write または plan_patch で起こして");
 
-  m.click("平面STEPで確認・直接編集する");
-  expect(m.doc.querySelector('[aria-label="CADのSTEP"] [aria-current="step"]')!.textContent).toBe("平面");
+  // 反映済みにする操作が KDL 更新 IPC (sketch_state_update) を送る
+  m.click("反映済みにする");
+  expect(m.latest("sketch_state_update")).toMatchObject({
+    project_id: "case-a",
+    floor: "1F",
+    action: "mark_applied",
+    path: "手書き/sketch-1F-001.jpg",
+  });
+
+  m.click("平面で確認・直接編集する");
+  expect(m.doc.querySelector('[aria-label="CADのビュー"] [aria-current="page"]')!.textContent?.trim()).toBe("平面");
 });
 
 test("手書き図面の自動連番取り込み・原図プレビュー・基準グリッド（910/1000mm）選択が動く", async () => {
@@ -504,6 +515,7 @@ test("手書き図面の自動連番取り込み・原図プレビュー・基�
     ...sourcesEvent,
     snapshot: { ...sourcesEvent.snapshot, files },
   });
+  m.stepButton("下図・取込").click();
 
   const renderReq = m.latest("render_page");
   expect(renderReq).toMatchObject({ project_id: "case-a", file: "手書き/sketch-1F-001.jpg", page: 1 });
@@ -564,7 +576,7 @@ test("手書き図面の自動連番取り込み・原図プレビュー・基�
   });
   const retakeSelect = ws.querySelector<HTMLSelectElement>('select[aria-label="手書き・撮り直し資料"]')!;
   expect(retakeSelect.value).toBe("手書き/sketch-1F-002.png");
-  expect(ws.textContent).toContain("案件フォルダへ 手書き/sketch-1F-002.png として保存し、選択しました。");
+  expect(ws.textContent).toContain("案件フォルダへ 手書き/sketch-1F-002.png として保存し、最新の手書き状態へ記録しました。");
 
   const floorInput = ws.querySelector<HTMLInputElement>('input[aria-label="手書き図面の階"]')!;
   floorInput.value = "3F";
@@ -577,8 +589,9 @@ test("手書き図面の自動連番取り込み・原図プレビュー・基�
     ],
   });
   m.emit("gfp:pane-state", { project_id: "case-b", pane: { last_screen: "cad", cad_step: "underlay" } });
+  m.stepButton("下図・取込").click();
   const wsB = m.doc.querySelector(".cad-workspace")!;
-  expect(wsB.textContent).not.toContain("案件フォルダへ 手書き/sketch-1F-002.png として保存し、選択しました。");
+  expect(wsB.textContent).not.toContain("案件フォルダへ 手書き/sketch-1F-002.png として保存し");
   expect(wsB.querySelector<HTMLInputElement>('input[aria-label="手書き図面の階"]')!.value).toBe("");
 });
 
@@ -586,6 +599,7 @@ test("展開図STEPは要確認を見せ、展開図の無い部屋を起こす�
   const m = mount({last_screen:"cad", cad_step:"elevation", companion_open:true, companion_side:"right"});
   m.emit("gfp:plan", {project_id:"case-a", view: reported});
   m.emit("gfp:sources", sourcesEvent);
+  m.stepButton("検証・面積").click();
   const ws = m.doc.querySelector(".cad-workspace")!;
   expect(ws.querySelector('[aria-label="LDK の要確認"]')!.textContent).toContain("左から 1 つ目の (890)");
   expect(ws.textContent).toContain("天井高 2,400 mm");
@@ -643,6 +657,7 @@ test("下図の階と資料の選択は、gfp:plan の再配信や資料の更�
   const m = mount({last_screen:"cad", cad_step:"underlay", companion_open:true, companion_side:"right"});
   m.emit("gfp:plan", {project_id:"case-a", view: twoFloors});
   m.emit("gfp:sources", sourcesEvent);
+  m.stepButton("下図・取込").click();
   const ws = () => m.doc.querySelector(".cad-workspace")!;
   const floorSelect = () => ws().querySelector<HTMLSelectElement>('select[aria-label="下図を敷く階"]')!;
   floorSelect().value = "2F"; floorSelect().dispatchEvent(new m.win.Event("change", {bubbles:true}));
@@ -667,6 +682,7 @@ test("下図の階と資料の選択は、gfp:plan の再配信や資料の更�
 test("展開図STEPは部屋との紐付けを示し、紐付かない展開図を別枠にする", () => {
   const m = mount({last_screen:"cad", cad_step:"elevation", companion_open:true, companion_side:"right"});
   m.emit("gfp:plan", {project_id:"case-a", view: reported});
+  m.stepButton("検証・面積").click();
   const ws = m.doc.querySelector(".cad-workspace")!;
   expect(ws.textContent).toContain("部屋: LDK");
   expect(ws.querySelector('[aria-label="平面と紐付かない展開図"]')!.textContent).toContain("手描き（room なし）");
@@ -956,7 +972,7 @@ test("文書より古い図では理由を示し、その階の描き直しを�
   expect(m.messages.some(x => x.cmd?.type === "submit")).toBe(false);
   m.stepButton("立体").click();
   expect(ws().textContent).not.toContain("図面文書より古い");
-  m.stepButton("手書き・下図").click();
+  m.stepButton("展開図").click();
   expect(ws().textContent).not.toContain("図面文書より古い");
 });
 
@@ -1024,10 +1040,9 @@ test("立体の STEP でも選んだ部材をチャットに入れられ、古�
   expect(composer.value).not.toContain("thickness");
 });
 
-test("当たり判定の層は平面STEPだけに出る", () => {
-  const m = mount({last_screen:"cad", cad_step:"underlay", companion_open:true, companion_side:"right"});
+test("当たり判定の層は平面ビューだけに出る", () => {
+  const m = mount({last_screen:"cad", cad_step:"elevation", companion_open:true, companion_side:"right"});
   m.emit("gfp:plan", {project_id:"case-a", view: withGeometry});
-  expect(m.doc.querySelector(".cad-workspace .planpane-img")).not.toBeNull();
   expect(m.doc.querySelector(".cad-workspace svg.planpane-overlay")).toBeNull();
   m.stepButton("平面").click();
   expect(m.doc.querySelector(".cad-workspace svg.planpane-overlay")).not.toBeNull();
@@ -1240,10 +1255,6 @@ test("Agent の図が古くても、平面は文書から描いた図の上で�
   expect(ws().querySelector(".planpane-bar")!.textContent).toContain("図面文書から描いた図");
   ws().querySelector('svg.planpane-overlay [data-kind="wall"][data-name="W-S"]')!.dispatchEvent(new m.win.MouseEvent("click", {bubbles:true}));
   expect(ws().querySelector(".cad-selection")!.textContent).toContain("壁 W-S（A → B、exterior、厚さ 120 mm）");
-  m.stepButton("手書き・下図").click();
-  expect(shownSvg(ws())).toContain("案件SVGの目印");
-  expect(ws().querySelector(".planpane-bar")!.textContent).not.toContain("図面文書から描いた図");
-  m.stepButton("平面").click();
   m.emit("gfp:plan", {project_id:"case-a", view: view(undefined)});
   expect(shownSvg(ws())).toContain("案件SVGの目印");
   expect(ws().textContent).toContain("図面文書より古い");
@@ -1296,6 +1307,7 @@ test("値を入れてプレビューすると、まだ書いていない形が�
   expect(shownSvg(ws())).toContain("プレビューの図");
   expect(ws().querySelector(".planpane-bar")!.textContent).toContain("プレビューの形");
   expect(ws().querySelector(".planpane-bar")!.textContent).not.toContain("図面文書から描いた図");
+  m.stepButton("検証・面積").click();
   expect(ws().querySelector('[aria-label="1F の部屋"]')!.textContent).toContain("11.80");
   const block = ws().querySelector('[aria-label="プレビュー"]')!;
   expect(block.textContent).toContain('階 1F の wall "W-S" を thickness=150 へ');
@@ -1383,6 +1395,7 @@ test("履歴に画面のコマンドも Agent の編集も並び、取り消し�
   ] };
   const m = mount({last_screen:"cad", cad_step:"plan", companion_open:true, companion_side:"right"});
   m.emit("gfp:plan", {project_id:"case-a", view: editable({ history })});
+  m.stepButton("履歴").click();
   const ws = () => m.doc.querySelector(".cad-workspace")!;
   const button = (text: string) => [...ws().querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent === text)!;
   const card = () => ws().querySelector('[aria-label="履歴"]')!;
@@ -1423,7 +1436,7 @@ test("履歴に画面のコマンドも Agent の編集も並び、取り消し�
   m.emit("gfp:plan", {project_id:"case-a", view: editable({ history: null, history_error: "履歴が壊れている: 索引" })});
   expect(card().textContent).toContain("履歴を読めません");
   expect([...ws().querySelectorAll("button")].some(b => b.textContent === "取り消す")).toBe(false);
-  m.stepButton("展開図").click();
+  m.stepButton("履歴").click();
   expect(ws().querySelector('[aria-label="履歴"]')).toBeNull();
 });
 

@@ -1,13 +1,23 @@
 # 39. CAD パッケージの作業場
 
-> **Status**: Draft — 単位 1・2・2c・3a・3b・3c と、3d（図の上でのドラッグ、開口の新設と削除、壁の新設と削除、部屋の分割、既存の点が無い所での点の同時新設）、単位 4（共通「成果品・納品」画面との接続）を実装
-> **Related**: spec 39、design 16（図面パネル）、design 24（積算v2 の作業場）、design 38、設計記録、設計記録
-> **対象**: `apps/desktop/ui/src/apps/cad/{workspace.ts,select.ts,edit.ts,drag.ts,opening.ts,wall.ts,room.ts,edit-session.ts,orbit.ts,components/CadWorkspace.tsx,components/CadStepCards.tsx,components/PlanPane.tsx,components/OrbitPane.tsx,plan.ts}`、
-> `apps/desktop/native/src/{plan_view.rs,plan_edit.rs}`、
+> **Status**: Draft — 単位 1・2・2c・3a・3b・3c・3d・4、および **単位 5（Viewport-First CAD レイアウト + `CAD_VIEWS` / `CAD_PANELS` 宣言レジストリ + `<案件>/GFP/sketch-state.kdl` 永続化）**を実装
+> **Related**: spec 39、design 16（図面パネル）、design 24（積算v2 の作業場）、design 38
+> **対象**: `apps/desktop/ui/src/apps/cad/{workspace.ts,sketch-state.ts,select.ts,edit.ts,drag.ts,opening.ts,wall.ts,room.ts,edit-session.ts,orbit.ts,components/CadWorkspace.tsx,components/CadStepCards.tsx,components/PlanPane.tsx,components/OrbitPane.tsx,plan.ts}`、
+> `crates/formats/gfp-case-format/src/lib.rs`（`Kind::SketchState`）、
+> `apps/desktop/native/src/{sketch_state.rs,plan_view.rs,plan_edit.rs,auth/mod.rs,app/case_view.rs}`、
 > `apps/desktop/ui/src/apps/estimate/phases.ts`、`apps/desktop/ui/src/workspace/components/ProjectWorkflow.tsx`、
 > `apps/desktop/ui/src/App.tsx`、`apps/desktop/native/src/echoes/store.rs`（`PaneState`）
 
-## 構成
+## 構成（単位 5: Viewport-First CAD & `SketchState`）
+
+- **宣言的レジストリ（`apps/cad/workspace.ts`）**: `CAD_VIEWS`（`plan / axo / elevation`）と `CAD_PANELS`（`underlay / validation / quantities / export / history / tasks`）を UI 骨格から分離し、`layoutForCadStep` / `cadStepForLayout` で既存の `PaneState.cad_step` と 100% 後方互換を保つ。
+- **Viewport-First レイアウト（`CadWorkspace.tsx` + `index.css`）**: `.cad-workspace` を縦 100% 固定の 3 層（`.cad-topbar` 1 行 HUD / `.cad-viewport` フルハイト図面領域＋空状態方眼グリッド `.cad-empty-stage`＋右下フローティング選択 HUD `.cad-floating-hud` / `.cad-dock` 折りたたみボトムドロワー）で構成する。補助パネルを開いても中央の図面キャンバスは消さない。
+- **手書き状態永続化（`sketch_state.rs` + `sketch-state.ts`）**:
+  - `gfp-case-format` に `Kind::SketchState`（root `gfp-sketch-state`）を追加し、`<案件>/GFP/sketch-state.kdl` を `CaseFile::transaction_optional`（排他ロック・scoped・破損 KDL の空上書き禁止）で読み書きする。
+  - `plan_view::gather` が `PlanView.sketch_state` に同 `seq` で載せて配信し、`ImportSketch`（`floor` 付き）で `latest` を自動記録、`SketchStateUpdate`（`set_latest / mark_applied / clear_applied`）で `applied` を永続化する。
+  - UI 純関数 `resolveFloorSketch` / `sketchReflectPrompt` が KDL と資料台帳（`sources`）を突き合わせて `empty / pending / diff / synced` を導出し、`diff` 時は前回反映ファイルと直近ファイルの両パスを明示した `plan_patch` 差分依頼文を生成する。
+
+## 構成（単位 1〜4 基盤）
 
 - `apps/cad/workspace.ts`（純関数）: `CAD_STEPS`（id・名前・次へ渡すもの・見せる図の種類）、`isCadStep`、
   `sheetsForStep`、`stepPrompt` / `stepEmptyText`（tool 名を含む頼み方。実案件の寸法や例は入れない）、`cadMessage`。

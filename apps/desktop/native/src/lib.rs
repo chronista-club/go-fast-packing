@@ -23,6 +23,7 @@ pub mod plan_gpu;
 pub mod plan_view;
 pub mod proc;
 pub mod session_snapshot;
+pub mod sketch_state;
 pub mod sources;
 pub mod startup;
 pub mod workflow;
