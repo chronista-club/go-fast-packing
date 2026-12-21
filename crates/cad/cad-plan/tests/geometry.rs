@@ -83,18 +83,21 @@ fn sample_polygons_view_box_and_selection_metadata_match() {
         g["grid"]["y"][0],
         json!({"name":"Y1", "y":9880.0, "at_mm":0.0, "line":[[1300.0,9880.0],[10580.0,9880.0]], "bubble":{"center":[950.0,9880.0],"radius":320.0}})
     );
-    assert_eq!(g["walls"][0]["kind"], "exterior");
-    assert_eq!(g["walls"][4]["kind"], "partition");
-    assert_eq!(g["walls"][0]["thickness_mm"], 150.0);
-    assert_eq!(g["walls"][0]["from"], "X1/Y1");
-    assert_eq!(g["walls"][0]["to"], "X5/Y1");
+    // 描画順: partition (W1, W2) → exterior (EW-S, EW-E, EW-N, EW-W)
+    assert_eq!(g["walls"][0]["kind"], "partition");
+    assert_eq!(g["walls"][2]["name"], "EW-S");
+    assert_eq!(g["walls"][2]["kind"], "exterior");
+    assert_eq!(g["walls"][2]["thickness_mm"], 150.0);
+    assert_eq!(g["walls"][2]["from"], "X1/Y1");
+    assert_eq!(g["walls"][2]["to"], "X5/Y1");
+    // EW-S は EW-W / EW-E (thickness=150) と L 字マイターで外角・内角が一致する
     assert_eq!(
-        g["walls"][0]["polygon"],
+        g["walls"][2]["polygon"],
         json!([
-            [2600.0, 9805.0],
-            [9880.0, 9805.0],
-            [9880.0, 9955.0],
-            [2600.0, 9955.0]
+            [2675.0, 9805.0],
+            [9805.0, 9805.0],
+            [9955.0, 9955.0],
+            [2525.0, 9955.0]
         ])
     );
     assert_eq!(g["openings"][0]["wall"], "W1");
@@ -571,23 +574,28 @@ building "斜め" {
             };
             for wall in &geometry.walls {
                 let serialized = serde_json::to_value(wall).unwrap();
+                let axis = [screen_point(&wall.from), screen_point(&wall.to)];
                 assert_eq!(
                     serialized["axis"],
-                    json!([screen_point(&wall.from), screen_point(&wall.to)]),
+                    json!(axis),
                     "壁の芯は丸めた多角形から逆算せず、from→to の解決済み端点を返す"
                 );
-                for (indices, name) in [([0, 3], &wall.from), ([1, 2], &wall.to)] {
-                    let a = wall.polygon[indices[0]];
-                    let b = wall.polygon[indices[1]];
-                    let expected = screen_point(name);
-                    for axis in 0..2 {
-                        assert!(
-                            ((a[axis] + b[axis]) / 2.0 - expected[axis]).abs() < 0.11,
-                            "{} {name}: 端の中点が文書の点と一致する",
-                            wall.name
-                        );
-                    }
-                }
+                // 包絡 (L 字マイター / T 字トリム) 後も、端の中点の並びは from → to の向きと一致する
+                let start_mid = [
+                    (wall.polygon[0][0] + wall.polygon[3][0]) / 2.0,
+                    (wall.polygon[0][1] + wall.polygon[3][1]) / 2.0,
+                ];
+                let end_mid = [
+                    (wall.polygon[1][0] + wall.polygon[2][0]) / 2.0,
+                    (wall.polygon[1][1] + wall.polygon[2][1]) / 2.0,
+                ];
+                let axis_dir = [axis[1][0] - axis[0][0], axis[1][1] - axis[0][1]];
+                let poly_dir = [end_mid[0] - start_mid[0], end_mid[1] - start_mid[1]];
+                assert!(
+                    axis_dir[0] * poly_dir[0] + axis_dir[1] * poly_dir[1] > 0.0,
+                    "{}: 包絡後のポリゴンも from→to と同じ向き",
+                    wall.name
+                );
             }
             assert_eq!(geometry.openings.len(), 2);
             for name in ["D1", "AW1"] {

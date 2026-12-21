@@ -506,7 +506,15 @@ pub fn floor_display_list(
     }
     b.end();
     b.begin(Layer::Walls, vec![]);
-    for w in &r.walls {
+    let joined_walls = crate::wall_join::join_walls(&r.walls);
+    // 異種壁の重なりで外壁が常に綺麗に前面に出るよう、partition → exterior の順に描く
+    let wall_order = r
+        .walls
+        .iter()
+        .enumerate()
+        .filter(|(_, w)| !w.exterior)
+        .chain(r.walls.iter().enumerate().filter(|(_, w)| w.exterior));
+    for (i, w) in wall_order {
         let source = b.element(
             Some(w.name),
             ElementData::Wall {
@@ -517,7 +525,7 @@ pub fn floor_display_list(
                 axis: [b.p(w.a), b.p(w.b)],
             },
         );
-        let points = w.polygon().map(|p| b.p(p));
+        let points = joined_walls[i].map(|p| b.p(p));
         let command = b.draw(
             Layer::Walls,
             Some(source),

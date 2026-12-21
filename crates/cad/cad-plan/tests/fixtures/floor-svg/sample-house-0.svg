@@ -43,12 +43,12 @@
 <g data-layer="sketch" stroke="#1d6fd1" fill="none">
 </g>
 <g data-layer="walls">
-<polygon data-kind="wall" data-name="EW-S" points="2600.0,9805.0 9880.0,9805.0 9880.0,9955.0 2600.0,9955.0" fill="#3a3a3a"/>
-<polygon data-kind="wall" data-name="EW-E" points="9805.0,9880.0 9805.0,2600.0 9955.0,2600.0 9955.0,9880.0" fill="#3a3a3a"/>
-<polygon data-kind="wall" data-name="EW-N" points="9880.0,2675.0 2600.0,2675.0 2600.0,2525.0 9880.0,2525.0" fill="#3a3a3a"/>
-<polygon data-kind="wall" data-name="EW-W" points="2675.0,2600.0 2675.0,9880.0 2525.0,9880.0 2525.0,2600.0" fill="#3a3a3a"/>
-<polygon data-kind="wall" data-name="W1" points="6180.0,9880.0 6180.0,5330.0 6300.0,5330.0 6300.0,9880.0" fill="#8a8a8a"/>
-<polygon data-kind="wall" data-name="W2" points="2600.0,5270.0 9880.0,5270.0 9880.0,5390.0 2600.0,5390.0" fill="#8a8a8a"/>
+<polygon data-kind="wall" data-name="W1" points="6180.0,9805.0 6180.0,5390.0 6300.0,5390.0 6300.0,9805.0" fill="#8a8a8a"/>
+<polygon data-kind="wall" data-name="W2" points="2675.0,5270.0 9805.0,5270.0 9805.0,5390.0 2675.0,5390.0" fill="#8a8a8a"/>
+<polygon data-kind="wall" data-name="EW-S" points="2675.0,9805.0 9805.0,9805.0 9955.0,9955.0 2525.0,9955.0" fill="#3a3a3a"/>
+<polygon data-kind="wall" data-name="EW-E" points="9805.0,9805.0 9805.0,2675.0 9955.0,2525.0 9955.0,9955.0" fill="#3a3a3a"/>
+<polygon data-kind="wall" data-name="EW-N" points="9805.0,2675.0 2675.0,2675.0 2525.0,2525.0 9955.0,2525.0" fill="#3a3a3a"/>
+<polygon data-kind="wall" data-name="EW-W" points="2675.0,2675.0 2675.0,9805.0 2525.0,9955.0 2525.0,2525.0" fill="#3a3a3a"/>
 </g>
 <g data-layer="openings">
 <polygon data-kind="door" data-name="D1" data-opening="sliding" points="6178.0,8905.0 6178.0,8125.0 6302.0,8125.0 6302.0,8905.0" fill="white"/>
