@@ -29,13 +29,14 @@ fn add_uses_existing_points_and_returns_the_name_axis_and_polygon() {
     let geometry = floor_geometry(&plan, "1F").unwrap();
     let wall = geometry.walls.iter().find(|w| w.name == "W3").unwrap();
     assert_eq!(wall.axis, [[4420.0, 9880.0], [7150.0, 7150.0]]);
+    // W3 の始端 (X2/Y1) は外壁 EW-S (thickness=150, y=9880) の内面 y=9805.0 で包絡トリムされる
     assert_eq!(
         wall.polygon,
         [
-            [4377.6, 9837.6],
+            [4410.1, 9805.0],
             [7107.6, 7107.6],
             [7192.4, 7192.4],
-            [4462.4, 9922.4]
+            [4579.9, 9805.0]
         ]
     );
     assert!(

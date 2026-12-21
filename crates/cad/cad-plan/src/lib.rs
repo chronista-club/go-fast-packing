@@ -18,6 +18,7 @@ pub mod svg;
 pub mod text;
 pub mod trace;
 pub mod unfold;
+mod wall_join;
 
 pub use check::{FloorReport, Issue, Report, RoomReport, check};
 pub use model::*;

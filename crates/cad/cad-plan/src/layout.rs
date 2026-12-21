@@ -40,12 +40,6 @@ pub(crate) struct ResolvedWall<'a> {
     pub exterior: bool,
 }
 
-impl ResolvedWall<'_> {
-    pub fn polygon(&self) -> [Pt; 4] {
-        strip(self.a, self.b, self.t / 2.0)
-    }
-}
-
 pub(crate) struct ResolvedOpening<'a> {
     pub name: &'a str,
     pub door: bool,
