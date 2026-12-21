@@ -174,3 +174,86 @@ test("案件未選択時は設定読込前を含めチャットの入力欄・�
   expect(attachBtn.disabled).toBe(false);
   expect(sendBtn()!.disabled).toBe(false);
 });
+
+test("応答中でも Claude は Enter で今すぐ送信でき、応答後に送信キューは turn_completed で自動送信する", () => {
+  const m = mountApp(false);
+  m.emit("gfp:ai-settings", {
+    request_id: m.latest("get_settings")!.request_id,
+    engine: "claude",
+    installed: { claude: true, codex: true, agy: true },
+    error: null,
+  });
+  m.emit("gfp:echoes-sessions", {
+    active_project_id: "case-a",
+    projects: [{ id: "case-a", name: "案件A", engine: "claude", last_active_ms: 1 }],
+  });
+  m.emit("gfp:pane-state", { project_id: "case-a", pane: null });
+  m.emit("gfp:conversation-status", { project_id: "case-a", busy: true });
+
+  const textarea = m.doc.querySelector<HTMLTextAreaElement>(".chat-input textarea")!;
+  const sendBtn = () => m.doc.querySelector<HTMLButtonElement>(".chat-input button.chat-input-send")!;
+  const queueBtn = () => m.doc.querySelector<HTMLButtonElement>(".chat-input button.chat-input-queue")!;
+
+  expect(sendBtn().textContent?.trim()).toBe("今すぐ送信");
+  expect(sendBtn().disabled).toBe(false);
+  expect(queueBtn().textContent?.trim()).toBe("応答後に送信");
+
+  // IME 変換中の Enter では送信しない
+  textarea.value = "割り込みメッセージ";
+  textarea.dispatchEvent(new m.win.Event("input", { bubbles: true }));
+  textarea.dispatchEvent(new m.win.KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true }));
+  expect(m.latest("submit")).toBeUndefined();
+
+  // 通常 Enter で即座に submit（今すぐ送信）される
+  textarea.dispatchEvent(new m.win.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  expect(m.latest("submit")).toMatchObject({ type: "submit", project_id: "case-a", text: expect.stringContaining("割り込みメッセージ") });
+  expect(textarea.value).toBe("");
+
+  // 応答後に送信キューへ積む → turn_completed で自動送信
+  textarea.value = "次に確認して";
+  textarea.dispatchEvent(new m.win.Event("input", { bubbles: true }));
+  queueBtn().click();
+  expect(textarea.value).toBe("");
+  expect(m.doc.querySelector('[aria-label="応答後に送信する列"]')!.textContent).toContain("次に確認して");
+
+  // error ではキューを流さない
+  const submitCountBefore = m.messages.filter((x) => x.cmd?.type === "submit").length;
+  m.emit("gfp:echoes-event", { project_id: "case-a", event: { kind: "error", message: "一時エラー" } });
+  expect(m.messages.filter((x) => x.cmd?.type === "submit").length).toBe(submitCountBefore);
+
+  // turn_completed でキュー先頭を自動送信し、列を空にする
+  m.emit("gfp:echoes-event", { project_id: "case-a", event: { kind: "turn_completed" } });
+  expect(m.messages.filter((x) => x.cmd?.type === "submit").length).toBe(submitCountBefore + 1);
+  expect(m.latest("submit")).toMatchObject({ type: "submit", project_id: "case-a", text: expect.stringContaining("次に確認して") });
+  expect(m.doc.querySelector('[aria-label="応答後に送信する列"]')).toBeNull();
+});
+
+test("応答中の Gemini (agy) は Enter で応答後に送信キューへそのまま予約でき、turn_completed で自動送信する", () => {
+  const m = mountApp(false);
+  m.emit("gfp:ai-settings", {
+    request_id: m.latest("get_settings")!.request_id,
+    engine: "agy",
+    installed: { claude: true, codex: true, agy: true },
+    error: null,
+  });
+  m.emit("gfp:echoes-sessions", {
+    active_project_id: "case-a",
+    projects: [{ id: "case-a", name: "案件A", engine: "agy", last_active_ms: 1 }],
+  });
+  m.emit("gfp:pane-state", { project_id: "case-a", pane: null });
+  m.emit("gfp:conversation-status", { project_id: "case-a", busy: true });
+
+  const textarea = m.doc.querySelector<HTMLTextAreaElement>(".chat-input textarea")!;
+  const primaryBtn = m.doc.querySelector<HTMLButtonElement>(".chat-input button.chat-input-send")!;
+  expect(primaryBtn.textContent?.trim()).toBe("応答後に送信");
+
+  textarea.value = "次これお願い";
+  textarea.dispatchEvent(new m.win.Event("input", { bubbles: true }));
+  textarea.dispatchEvent(new m.win.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  expect(textarea.value).toBe("");
+  expect(m.latest("submit")).toBeUndefined();
+  expect(m.doc.querySelector('[aria-label="応答後に送信する列"]')!.textContent).toContain("次これお願い");
+
+  m.emit("gfp:echoes-event", { project_id: "case-a", event: { kind: "turn_completed" } });
+  expect(m.latest("submit")).toMatchObject({ type: "submit", project_id: "case-a", text: expect.stringContaining("次これお願い") });
+});

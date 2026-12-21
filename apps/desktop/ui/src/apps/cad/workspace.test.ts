@@ -146,7 +146,7 @@ test("ビュー切替・補助パネルを移動しても下書き・実行中�
   for (const label of ["平面", "立体", "展開図", "数量", "清書"]) m.stepButton(label).click();
   expect(m.doc.querySelector(".chat-input textarea")).toBe(composer);
   expect(composer.value).toBe("壁厚を確認したい");
-  expect(m.doc.querySelector<HTMLButtonElement>(".chat-input button")!.disabled).toBe(true);
+  expect(m.doc.querySelector<HTMLButtonElement>(".chat-input button.chat-input-send")!.textContent?.trim()).toBe("今すぐ送信");
   expect(m.latest("screen_changed")).toMatchObject({screen:"cad",cad_step:"export"});
   expect(m.latest("submit")).toBeUndefined();
   expect(m.doc.querySelector('[aria-label="CADのビュー"]')!.textContent).not.toContain("完了");

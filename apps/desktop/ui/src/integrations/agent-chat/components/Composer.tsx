@@ -1,10 +1,12 @@
 import { Show, createSignal } from "solid-js";
 import type { JSX } from "@solidjs/web";
 import { ImageAttachmentList, MAX_IMAGE_BYTES, type createImageAttachments } from "@chronista-club/agent-chat/images";
+import type { ComposerMode } from "../composer-mode";
 
 interface ComposerProps {
   value: string;
   busy: boolean;
+  mode?: ComposerMode;
   disabled?: boolean;
   disabledPlaceholder?: string;
   onInput: (text: string) => void;
@@ -21,6 +23,9 @@ interface ComposerProps {
 export default function Composer(props: ComposerProps) {
   const [imageError, setImageError] = createSignal<string | null>(null);
   let imagePicker: HTMLInputElement | undefined;
+  const effectiveMode = (): ComposerMode =>
+    props.mode ?? (props.busy ? "queue_only_streaming" : "idle");
+
   const onKeyDown = (e: KeyboardEvent) => {
     if (props.disabled) return;
     // IME 変換確定の Enter では送信しない — isComposing（標準）に加え keyCode 229
@@ -29,8 +34,25 @@ export default function Composer(props: ComposerProps) {
     if (e.isComposing || e.keyCode === 229) return;
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
-      props.onSend();
+      if (effectiveMode() === "queue_only_streaming") {
+        if (props.queue && !props.queue.disabled) props.queue.onQueue();
+      } else {
+        props.onSend();
+      }
     }
+  };
+
+  const placeholderText = () => {
+    if (props.disabled) {
+      return props.disabledPlaceholder ?? "左のサイドバーでプロジェクトを選ぶとチャットできます";
+    }
+    if (effectiveMode() === "steer_streaming") {
+      return "応答中もそのまま入力（Enter で今すぐ送信 / Shift+Enter で改行）";
+    }
+    if (effectiveMode() === "queue_only_streaming") {
+      return "応答後に送信する内容を入力（Enter で予約 / Shift+Enter で改行）";
+    }
+    return "メッセージを入力（Enter で送信 / Shift+Enter で改行）";
   };
 
   return (
@@ -76,22 +98,36 @@ export default function Composer(props: ComposerProps) {
           e.preventDefault();
           void props.images?.attach(files);
         }}
-        placeholder={props.disabled ? (props.disabledPlaceholder ?? "左のサイドバーでプロジェクトを選ぶとチャットできます") : "メッセージを入力（Enter で送信 / Shift+Enter で改行）"}
+        placeholder={placeholderText()}
         rows={2}
       />
-      <Show when={props.queue}>{queue => (
-        <button class="chat-input-queue" onClick={queue().onQueue} disabled={queue().disabled}
-          title="応答の後に実行する入力として、送信待ちの列に積みます">次に実行</button>
-      )}</Show>
       <Show when={props.onStop}>
         <button class="chat-input-stop" aria-label="応答を停止" onClick={() => props.onStop?.()}
           disabled={props.stopping || props.stopDisabled} title="現在の応答を停止します。会話は続けられます。">
           {props.stopping ? "停止中…" : "■ 停止"}
         </button>
       </Show>
-      <button onClick={props.onSend} disabled={props.busy || props.disabled}>
-        {!props.disabled && props.busy ? "…" : "送信"}
-      </button>
+      <Show when={props.queue}>{queue => (
+        <button
+          class={effectiveMode() === "queue_only_streaming" ? "chat-input-send" : "chat-input-queue"}
+          onClick={queue().onQueue}
+          disabled={queue().disabled || props.disabled}
+          title="現在の応答が終わった後に自動で送信します"
+        >
+          応答後に送信
+        </button>
+      )}</Show>
+      <Show when={effectiveMode() !== "queue_only_streaming" || !props.queue}>
+        <button
+          class="chat-input-send"
+          onClick={props.onSend}
+          disabled={props.disabled || (props.busy && effectiveMode() !== "steer_streaming")}
+        >
+          {effectiveMode() === "steer_streaming"
+            ? "今すぐ送信"
+            : (!props.disabled && props.busy ? "…" : "送信")}
+        </button>
+      </Show>
     </div>
     <Show when={props.controls}>{props.controls}</Show>
     </div>
