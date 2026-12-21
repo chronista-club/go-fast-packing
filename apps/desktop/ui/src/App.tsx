@@ -46,6 +46,14 @@ import { emptySettings, receiveSettings, requestId, type SettingsEvent } from ".
 import ChatControlBar from "./integrations/agent-chat/components/ChatControlBar";
 import ChatLog from "./integrations/agent-chat/components/ChatLog";
 import Composer from "./integrations/agent-chat/components/Composer";
+import {
+  composerModeOf,
+  dequeueFollowup,
+  enqueueFollowup,
+  isTurnClosingForFollowup,
+  removeFollowup,
+  type FollowupItem,
+} from "./integrations/agent-chat/composer-mode";
 import { CodexQueuePanel } from "@chronista-club/agent-chat/codex-queue";
 import { createImageAttachments, toWirePayload } from "@chronista-club/agent-chat/images";
 import AppShell from "./shell/components/AppShell";
@@ -148,6 +156,8 @@ export default function App() {
   const images = createImageAttachments(() => chat.codexQueue != null || effectiveEngine() === "agy");
   // busy は project_id 単位。active でない background host の turn 完了も解除できるよう Map で持つ。
   const [busy, setBusy] = createSignal<Map<string, boolean>>(new Map());
+  // Claude / Agy (Gemini) 向けの応答後送信キュー（project_id 単位、VP の Pending Follow-up Queue Dock と同契約）。
+  const [followups, setFollowups] = createSignal<Map<string, FollowupItem[]>>(new Map());
   const [boxLocation, setBoxLocation] = createSignal<BoxLocation>();
   const [boxLocalPath, setBoxLocalPath] = createSignal<{projectId: string; path: string}>();
   const [boxOpen, setBoxOpen] = createSignal<CaseOpening>({pending:false});
@@ -273,6 +283,21 @@ export default function App() {
     setChat((s) => dropPermission(s, requestId));
   };
 
+  const flushFollowup = (projectId: string) => {
+    const { next, item } = dequeueFollowup(followups(), projectId);
+    if (!item) return;
+    setFollowups(next);
+    if (projectId === activeId()) {
+      setChat((s) => { s.turns.push({ role: "user", text: item.text }); });
+    }
+    setBusyFor(projectId, true);
+    send(
+      item.images.length > 0
+        ? { type: "submit", text: item.text, project_id: projectId, images: item.images }
+        : { type: "submit", text: item.text, project_id: projectId },
+    );
+  };
+
   const applyEnvelope = (env: EchoesEnvelope) => {
     const { project_id, event } = env;
 
@@ -299,6 +324,9 @@ export default function App() {
     }
     if (project_id === currentActiveId && (event.kind === "permission_request" || (event.kind === "codex_requests" && event.requests.length > 0)) && !companionOpen()) {
       setShell((s) => ({ ...s, companionOpen: true }));
+    }
+    if (isTurnClosingForFollowup(event.kind)) {
+      flushFollowup(project_id);
     }
   };
 
@@ -437,15 +465,34 @@ export default function App() {
     },
   );
 
+  const activeComposerMode = () => composerModeOf(activeBusy(), activeEngine());
+  const activeFollowups = () => {
+    const id = activeId();
+    return id == null ? [] : (followups().get(id) ?? []);
+  };
+
   const doSend = () => {
     const text = input().trim();
-    if (!text || activeBusy() || activeId() == null || settings().pending != null || settings().engine == null) return;
+    const mode = activeComposerMode();
+    if (!text || activeId() == null || settings().pending != null || settings().engine == null) return;
+    if (mode === "queue_only_streaming") return;
     const message = withScreenContext(text);
     setChat((s) => { s.turns.push({ role: "user", text: message }); });
     const id = activeId();
     if (id != null) setBusyFor(id, true);
     const attached = toWirePayload(images.attachments());
     send(attached.length > 0 ? { type: "submit", text: message, project_id: id, images: attached } : { type: "submit", text: message, project_id: id });
+    setInput("");
+    images.clear();
+  };
+
+  const queueFollowup = () => {
+    const text = input().trim();
+    const id = activeId();
+    if (!text || !id || !activeBusy() || settings().pending != null || settings().engine == null) return;
+    const message = withScreenContext(text);
+    const attached = toWirePayload(images.attachments());
+    setFollowups((m) => enqueueFollowup(m, id, { id: requestId(), text: message, images: attached }));
     setInput("");
     images.clear();
   };
@@ -547,6 +594,12 @@ export default function App() {
     const remaining = projects().filter((p) => p.id !== id);
     setProjects(remaining);
     setBusy((m) => {
+      if (!m.has(id)) return m;
+      const next = new Map(m);
+      next.delete(id);
+      return next;
+    });
+    setFollowups((m) => {
       if (!m.has(id)) return m;
       const next = new Map(m);
       next.delete(id);
@@ -936,6 +989,26 @@ export default function App() {
                 <button onClick={() => setChat(s => { s.codexInput = null; })}>閉じる</button>
               </div>
             </Show>
+            <Show when={activeFollowups().length > 0}>
+              <div class="chat-followup-dock" role="region" aria-label="応答後に送信する列">
+                <span class="chat-followup-label">応答後に送信 ({activeFollowups().length})</span>
+                <ul class="chat-followup-list">
+                  <For each={activeFollowups()}>{item => (
+                    <li class="chat-followup-item">
+                      <span class="chat-followup-text">{item.text}</span>
+                      <button
+                        class="chat-followup-cancel"
+                        aria-label="予約を取り消す"
+                        onClick={() => {
+                          const id = activeId();
+                          if (id) setFollowups((m) => removeFollowup(m, id, item.id));
+                        }}
+                      >取消</button>
+                    </li>
+                  )}</For>
+                </ul>
+              </div>
+            </Show>
             <Show when={interrupt()?.error}><p class="chat-stop-error" role="alert">{interrupt()?.error}</p></Show>
             <Composer
               onStop={(activeEngine() === "codex" || activeEngine() === "agy") && activeBusy() ? stopResponse : undefined}
@@ -944,14 +1017,20 @@ export default function App() {
               value={input()}
               disabled={activeId() == null}
               busy={activeBusy() || settings().pending != null || settings().engine == null}
+              mode={settings().pending != null || settings().engine == null ? "queue_only_streaming" : activeComposerMode()}
               onInput={setInput}
               onSend={doSend}
               inputRef={(el) => (composerEl = el)}
               images={chat.codexQueue || effectiveEngine() === "agy" ? images : undefined}
-              queue={chat.codexQueue && activeBusy() ? {
-                disabled: !input().trim() || !chat.codexQueue.ready || !!chat.codexInput,
-                onQueue: queueInput,
-              } : undefined}
+              queue={activeBusy() && settings().pending == null && settings().engine != null ? (
+                chat.codexQueue ? {
+                  disabled: !input().trim() || !chat.codexQueue.ready || !!chat.codexInput,
+                  onQueue: queueInput,
+                } : {
+                  disabled: !input().trim(),
+                  onQueue: queueFollowup,
+                }
+              ) : undefined}
               controls={
                 <Show when={controlPlacement() === "composer"}>
                   {renderControlBar("composer")}

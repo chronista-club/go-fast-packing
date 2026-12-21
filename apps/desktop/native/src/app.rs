@@ -1822,6 +1822,23 @@ async fn echoes_submit(
     }
     let project_id = requested_project.unwrap_or_else(|| rt.active_project_id.clone());
     if rt.activity.is_busy(&project_id) {
+        // Claude / Agy (Gemini) は応答中の即時割り込み送信（mid-turn steer）に対応する（VP の STEER_AGENTS と同契約）。
+        let steer_result = match rt.pool.get(&project_id) {
+            Some(ChatHost::Claude(host)) => Some(host.submit(&text).await),
+            Some(ChatHost::Agy(host)) if host.is_alive() => {
+                Some(host.submit_with_images(&text, &images).await)
+            }
+            _ => None,
+        };
+        if let Some(Err(e)) = steer_result {
+            tracing::error!(target: "echoes", "mid-turn steer submit error: {e}");
+            let _ = proxy.send_event(UserEvent::Eval(echoes_event_to_js(
+                &project_id,
+                &EchoesEvent::Error {
+                    message: format!("応答中の送信に失敗しました: {e}"),
+                },
+            )));
+        }
         ai_settings::emit_busy(&project_id, true, proxy);
         return;
     }

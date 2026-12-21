@@ -148,7 +148,7 @@ test("6STEPを移動してもチャット下書き・実行中表示を保持し
   for (const label of labels) m.click(label);
   expect(m.doc.querySelector(".chat-input textarea")).toBe(composer);
   expect(composer.value).toBe("厚さを確認したい");
-  expect(m.doc.querySelector<HTMLButtonElement>(".chat-input button")!.disabled).toBe(true);
+  expect(m.doc.querySelector<HTMLButtonElement>(".chat-input button.chat-input-send")!.textContent?.trim()).toBe("今すぐ送信");
   expect(m.latest("screen_changed")).toMatchObject({screen:"estimate-v2",estimate_step:"review"});
   expect(m.latest("submit")).toBeUndefined();
   expect(m.doc.querySelector('[aria-label="積算のSTEP"]')!.textContent).not.toContain("完了");
