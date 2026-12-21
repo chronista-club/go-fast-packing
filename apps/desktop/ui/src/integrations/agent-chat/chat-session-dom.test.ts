@@ -175,17 +175,17 @@ test("案件未選択時は設定読込前を含めチャットの入力欄・�
   expect(sendBtn()!.disabled).toBe(false);
 });
 
-test("応答中でも Claude / Gemini は Enter で今すぐ送信でき、応答後に送信キューは turn_completed で自動送信する", () => {
+test("応答中でも Claude は Enter で今すぐ送信でき、応答後に送信キューは turn_completed で自動送信する", () => {
   const m = mountApp(false);
   m.emit("gfp:ai-settings", {
     request_id: m.latest("get_settings")!.request_id,
-    engine: "agy",
+    engine: "claude",
     installed: { claude: true, codex: true, agy: true },
     error: null,
   });
   m.emit("gfp:echoes-sessions", {
     active_project_id: "case-a",
-    projects: [{ id: "case-a", name: "案件A", engine: "agy", last_active_ms: 1 }],
+    projects: [{ id: "case-a", name: "案件A", engine: "claude", last_active_ms: 1 }],
   });
   m.emit("gfp:pane-state", { project_id: "case-a", pane: null });
   m.emit("gfp:conversation-status", { project_id: "case-a", busy: true });
@@ -226,4 +226,34 @@ test("応答中でも Claude / Gemini は Enter で今すぐ送信でき、応�
   expect(m.messages.filter((x) => x.cmd?.type === "submit").length).toBe(submitCountBefore + 1);
   expect(m.latest("submit")).toMatchObject({ type: "submit", project_id: "case-a", text: expect.stringContaining("次に確認して") });
   expect(m.doc.querySelector('[aria-label="応答後に送信する列"]')).toBeNull();
+});
+
+test("応答中の Gemini (agy) は Enter で応答後に送信キューへそのまま予約でき、turn_completed で自動送信する", () => {
+  const m = mountApp(false);
+  m.emit("gfp:ai-settings", {
+    request_id: m.latest("get_settings")!.request_id,
+    engine: "agy",
+    installed: { claude: true, codex: true, agy: true },
+    error: null,
+  });
+  m.emit("gfp:echoes-sessions", {
+    active_project_id: "case-a",
+    projects: [{ id: "case-a", name: "案件A", engine: "agy", last_active_ms: 1 }],
+  });
+  m.emit("gfp:pane-state", { project_id: "case-a", pane: null });
+  m.emit("gfp:conversation-status", { project_id: "case-a", busy: true });
+
+  const textarea = m.doc.querySelector<HTMLTextAreaElement>(".chat-input textarea")!;
+  const primaryBtn = m.doc.querySelector<HTMLButtonElement>(".chat-input button.chat-input-send")!;
+  expect(primaryBtn.textContent?.trim()).toBe("応答後に送信");
+
+  textarea.value = "次これお願い";
+  textarea.dispatchEvent(new m.win.Event("input", { bubbles: true }));
+  textarea.dispatchEvent(new m.win.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  expect(textarea.value).toBe("");
+  expect(m.latest("submit")).toBeUndefined();
+  expect(m.doc.querySelector('[aria-label="応答後に送信する列"]')!.textContent).toContain("次これお願い");
+
+  m.emit("gfp:echoes-event", { project_id: "case-a", event: { kind: "turn_completed" } });
+  expect(m.latest("submit")).toMatchObject({ type: "submit", project_id: "case-a", text: expect.stringContaining("次これお願い") });
 });

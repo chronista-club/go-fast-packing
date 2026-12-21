@@ -1,18 +1,18 @@
 /**
- * チャット入力モード（VP の `ComposerMode` / `STEER_AGENTS` と同契約）および
+ * チャット入力モード（VP の `ComposerMode` と同契約）および
  * 応答後送信キュー（generic follow-up queue）の純関数ロジック。
  *
  * - Idle: Enter / 主ボタン = 「送信」
- * - SteerStreaming (`claude` / `agy`): Enter / 主ボタン = 「今すぐ送信」（応答中の即時割り込み）、副ボタン = 「応答後に送信」
- * - QueueOnlyStreaming (`codex` 等): Enter / 主ボタン = 「応答後に送信」
+ * - SteerStreaming (`claude`): Enter / 主ボタン = 「今すぐ送信」（stream-json stdin 即時割り込み）、副ボタン = 「応答後に送信」
+ * - QueueOnlyStreaming (`agy` / `codex` 等): Enter / 主ボタン = 「応答後に送信」（そのまま入力して Enter で予約、応答完了で自動送信）
  */
 
 export type ComposerMode = "idle" | "steer_streaming" | "queue_only_streaming";
 
-export const STEER_ENGINES = ["claude", "agy"] as const;
+export const STEER_ENGINES = ["claude"] as const;
 
 export function supportsSteer(engine: string | null | undefined): boolean {
-  return engine === "claude" || engine === "agy";
+  return engine === "claude";
 }
 
 export function composerModeOf(
@@ -23,9 +23,9 @@ export function composerModeOf(
   return supportsSteer(engine) ? "steer_streaming" : "queue_only_streaming";
 }
 
-/** 応答完了として次の応答後送信キューを流してよいイベント種別（permission / error / question は除外）。 */
+/** 応答完了として次の応答後送信キューを流してよいイベント種別（停止・エラー・承認待ち・異常終了は除外）。 */
 export function isTurnClosingForFollowup(kind: string): boolean {
-  return kind === "turn_completed" || kind === "engine_exited";
+  return kind === "turn_completed";
 }
 
 export interface FollowupImage {

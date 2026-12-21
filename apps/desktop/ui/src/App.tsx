@@ -284,6 +284,7 @@ export default function App() {
   };
 
   const flushFollowup = (projectId: string) => {
+    if (settings().pending != null || settings().engine == null) return;
     const { next, item } = dequeueFollowup(followups(), projectId);
     if (!item) return;
     setFollowups(next);
@@ -307,9 +308,10 @@ export default function App() {
       currentActiveId = project_id;
     }
 
+    const wasInterrupted = interrupt()?.project_id === project_id;
     if (event.kind === "turn_completed" || event.kind === "error" || event.kind === "engine_exited") {
       setBusyFor(project_id, false);
-      if (interrupt()?.project_id === project_id) setInterrupt(null);
+      if (wasInterrupted) setInterrupt(null);
     }
 
     if (event.kind === "codex_queue" && !event.request_id && event.queue?.turn_id) setBusyFor(project_id, true);
@@ -325,7 +327,7 @@ export default function App() {
     if (project_id === currentActiveId && (event.kind === "permission_request" || (event.kind === "codex_requests" && event.requests.length > 0)) && !companionOpen()) {
       setShell((s) => ({ ...s, companionOpen: true }));
     }
-    if (isTurnClosingForFollowup(event.kind)) {
+    if (!wasInterrupted && isTurnClosingForFollowup(event.kind)) {
       flushFollowup(project_id);
     }
   };
@@ -1017,7 +1019,7 @@ export default function App() {
               value={input()}
               disabled={activeId() == null}
               busy={activeBusy() || settings().pending != null || settings().engine == null}
-              mode={settings().pending != null || settings().engine == null ? "queue_only_streaming" : activeComposerMode()}
+              mode={!activeBusy() ? "idle" : activeComposerMode()}
               onInput={setInput}
               onSend={doSend}
               inputRef={(el) => (composerEl = el)}

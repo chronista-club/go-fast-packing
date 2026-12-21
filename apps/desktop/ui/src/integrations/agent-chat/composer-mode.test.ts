@@ -9,20 +9,20 @@ import {
 } from "./composer-mode";
 
 describe("ComposerMode と応答後送信キュー（VP 準拠）", () => {
-  test("応答中の既定モードは claude/agy が即時送信、codex が応答後送信になる", () => {
+  test("応答中の既定モードは claude が即時送信、agy/codex が応答後送信になる", () => {
     expect(supportsSteer("claude")).toBe(true);
-    expect(supportsSteer("agy")).toBe(true);
+    expect(supportsSteer("agy")).toBe(false);
     expect(supportsSteer("codex")).toBe(false);
     expect(composerModeOf(false, "claude")).toBe("idle");
     expect(composerModeOf(true, "claude")).toBe("steer_streaming");
-    expect(composerModeOf(true, "agy")).toBe("steer_streaming");
+    expect(composerModeOf(true, "agy")).toBe("queue_only_streaming");
     expect(composerModeOf(true, "codex")).toBe("queue_only_streaming");
     expect(composerModeOf(true, null)).toBe("queue_only_streaming");
   });
 
-  test("ターン終端イベントだけを応答後送信のトリガとみなす", () => {
+  test("turn_completed のみを応答後送信のトリガとみなす", () => {
     expect(isTurnClosingForFollowup("turn_completed")).toBe(true);
-    expect(isTurnClosingForFollowup("engine_exited")).toBe(true);
+    expect(isTurnClosingForFollowup("engine_exited")).toBe(false);
     expect(isTurnClosingForFollowup("permission_request")).toBe(false);
     expect(isTurnClosingForFollowup("error")).toBe(false);
     expect(isTurnClosingForFollowup("assistant_delta")).toBe(false);
