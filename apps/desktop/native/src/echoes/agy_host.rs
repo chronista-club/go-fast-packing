@@ -185,6 +185,7 @@ pub fn default_config_view(intent: &[(String, String)]) -> AcpConfigView {
     let mut options = vec![
         AcpConfigOption {
             id: "model".into(),
+            category: Some("model".into()),
             name: "Model".into(),
             current_value: "gemini-4-neon".into(),
             choices: vec![
@@ -217,6 +218,7 @@ pub fn default_config_view(intent: &[(String, String)]) -> AcpConfigView {
         },
         AcpConfigOption {
             id: "thought_level".into(),
+            category: Some("thought_level".into()),
             name: "Thinking Level".into(),
             current_value: "high".into(),
             choices: vec![
@@ -244,6 +246,7 @@ pub fn default_config_view(intent: &[(String, String)]) -> AcpConfigView {
         },
         AcpConfigOption {
             id: "mode".into(),
+            category: Some("mode".into()),
             name: "Mode".into(),
             current_value: "default".into(),
             choices: vec![
@@ -497,6 +500,7 @@ impl AgyAgentHost {
             establish_timeout: Duration::from_secs(30),
             config_timeout: Duration::from_secs(15),
             config_intent: cfg.config_intent,
+            steer: true,
             on_session: Arc::new(move |sid| {
                 recorder.record(&project, "chat", sid);
                 Ok(())

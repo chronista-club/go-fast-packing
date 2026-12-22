@@ -3,23 +3,25 @@
  * 応答後送信キュー（generic follow-up queue）の純関数ロジック。
  *
  * - Idle: Enter / 主ボタン = 「送信」
- * - SteerStreaming (`claude`): Enter / 主ボタン = 「今すぐ送信」（stream-json stdin 即時割り込み）、副ボタン = 「応答後に送信」
- * - QueueOnlyStreaming (`agy` / `codex` 等): Enter / 主ボタン = 「応答後に送信」（そのまま入力して Enter で予約、応答完了で自動送信）
+ * - SteerStreaming (`claude` / `agy`): Enter / 主ボタン = 「今すぐ送信」（即時割り込み送信）、副ボタン = 「応答後に送信」
+ * - QueueOnlyStreaming (`codex` 等): Enter / 主ボタン = 「応答後に送信」（そのまま入力して Enter で予約、応答完了で自動送信）
  */
 
 export type ComposerMode = "idle" | "steer_streaming" | "queue_only_streaming";
 
-export const STEER_ENGINES = ["claude"] as const;
+export const STEER_ENGINES = ["claude", "agy"] as const;
 
 export function supportsSteer(engine: string | null | undefined): boolean {
-  return engine === "claude";
+  return engine === "claude" || engine === "agy";
 }
 
 export function composerModeOf(
   busy: boolean,
   engine: string | null | undefined,
+  stopping = false,
 ): ComposerMode {
   if (!busy) return "idle";
+  if (stopping) return "queue_only_streaming";
   return supportsSteer(engine) ? "steer_streaming" : "queue_only_streaming";
 }
 

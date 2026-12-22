@@ -467,7 +467,9 @@ export default function App() {
     },
   );
 
-  const activeComposerMode = () => composerModeOf(activeBusy(), activeEngine());
+  const isStopping = () =>
+    !!interrupt() && !interrupt()?.error && interrupt()?.project_id === activeId();
+  const activeComposerMode = () => composerModeOf(activeBusy(), activeEngine(), isStopping());
   const activeFollowups = () => {
     const id = activeId();
     return id == null ? [] : (followups().get(id) ?? []);

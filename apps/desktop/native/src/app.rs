@@ -1822,18 +1822,73 @@ async fn echoes_submit(
     }
     let project_id = requested_project.unwrap_or_else(|| rt.active_project_id.clone());
     if rt.activity.is_busy(&project_id) {
-        // Claude CLI (stream-json stdin) は応答中の即時割り込み送信（mid-turn steer）に対応する。
-        // Agy (ACP) / Codex はターン単位のキュー方式のため、GUI 側の応答後送信キューから次ターンとして送る。
+        // Claude CLI (stream-json stdin) と Gemini / Agy (ACP HostOptions::steer) は
+        // 応答中の即時割り込み送信（mid-turn steer）に対応する。
+        // 生存中のホストで途中送信に失敗した場合は、進行中ターンを壊さないよう Error でなく Notice で知らせる。
+        // Codex はターン単位のキュー方式のため、GUI 側の応答後送信キューから次ターンとして送る。
         match rt.pool.get(&project_id) {
             Some(ChatHost::Claude(host)) => {
-                if let Err(e) = host.submit(&text).await {
-                    tracing::error!(target: "echoes", "mid-turn steer submit error: {e}");
+                let result = if !images.is_empty() {
+                    Err(anyhow::anyhow!(
+                        "このエンジンの画像送信は未対応です。Codex または Gemini を選択してください"
+                    ))
+                } else {
+                    host.submit(&text).await
+                };
+                if let Err(e) = result {
+                    tracing::error!(target: "echoes", "mid-turn steer submit error (claude): {e}");
                     let _ = proxy.send_event(UserEvent::Eval(echoes_event_to_js(
                         &project_id,
-                        &EchoesEvent::Error {
+                        &EchoesEvent::Notice {
                             message: format!("応答中の送信に失敗しました: {e}"),
                         },
                     )));
+                }
+            }
+            Some(ChatHost::Agy(host)) => {
+                if !host.is_alive() {
+                    if let Some(generation) = rt.activity.generation(&project_id) {
+                        rt.activity.finish(&project_id, generation);
+                    }
+                    let _ = proxy.send_event(UserEvent::Eval(echoes_event_to_js(
+                        &project_id,
+                        &EchoesEvent::Error {
+                            message: "Agent との接続が終了しています。もう一度送信してください。"
+                                .into(),
+                        },
+                    )));
+                    ai_settings::emit_busy(&project_id, false, proxy);
+                    return;
+                }
+                match host.submit_with_images(&text, &images).await {
+                    Ok(()) => {
+                        // Agy は transcript 非保持かつ in_turn 中の user chunk を抑制するため、
+                        // mid-turn steer 発話も replay_log へ記録して再接続・再起動時の復元源を保つ。
+                        let log_key = store
+                            .lock()
+                            .ok()
+                            .and_then(|s| s.view(&project_id))
+                            .and_then(|v| v.conversation_key);
+                        if let Err(e) = replay_log::append_conversation(
+                            &project_id,
+                            log_key.as_deref(),
+                            &EchoesEvent::UserMessage { text: text.clone() },
+                        ) {
+                            tracing::warn!(
+                                target: "echoes",
+                                "replay log 記録失敗（agy mid-turn steer）: {e}"
+                            );
+                        }
+                    }
+                    Err(e) => {
+                        tracing::error!(target: "echoes", "mid-turn steer submit error (agy): {e}");
+                        let _ = proxy.send_event(UserEvent::Eval(echoes_event_to_js(
+                            &project_id,
+                            &EchoesEvent::Notice {
+                                message: format!("応答中の送信に失敗しました: {e}"),
+                            },
+                        )));
+                    }
                 }
             }
             _ => {
@@ -1843,13 +1898,13 @@ async fn echoes_submit(
                 );
                 let _ = proxy.send_event(UserEvent::Eval(echoes_event_to_js(
                     &project_id,
-                    &EchoesEvent::Error {
+                    &EchoesEvent::Notice {
                         message: "応答中の即時送信に対応していないため送信できませんでした。応答後に送信してください。".into(),
                     },
                 )));
             }
         }
-        ai_settings::emit_busy(&project_id, true, proxy);
+        ai_settings::emit_busy(&project_id, rt.activity.is_busy(&project_id), proxy);
         return;
     }
     if let Some(error) = &rt.preferences.error {

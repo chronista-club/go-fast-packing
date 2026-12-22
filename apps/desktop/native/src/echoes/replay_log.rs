@@ -25,6 +25,9 @@ pub fn should_record(event: &EchoesEvent) -> bool {
             | EchoesEvent::CodexResponse { .. }
             | EchoesEvent::CodexPermissionState { .. }
             | EchoesEvent::CodexPermissionApplied { .. }
+            | EchoesEvent::SubagentTask { .. }
+            | EchoesEvent::SubagentMessage { .. }
+            | EchoesEvent::Question { .. }
     )
 }
 
