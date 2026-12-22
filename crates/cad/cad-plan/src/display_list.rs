@@ -7,7 +7,9 @@ use crate::{
 use serde::Serialize;
 
 mod resolved;
+mod room_labels;
 pub use resolved::{ResolveError, ResolvedItem, ResolvedStyle, format_text_runs};
+pub use room_labels::RoomLabelMode;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct DisplayList {
@@ -306,6 +308,15 @@ pub fn floor_display_list(
     floor_name: &str,
     underlay: Option<&UnderlayImage>,
 ) -> Result<DisplayList, RenderError> {
+    floor_display_list_with_mode(plan, floor_name, underlay, RoomLabelMode::Classic)
+}
+
+pub fn floor_display_list_with_mode(
+    plan: &Plan,
+    floor_name: &str,
+    underlay: Option<&UnderlayImage>,
+    label_mode: RoomLabelMode,
+) -> Result<DisplayList, RenderError> {
     let floor = plan
         .building
         .floors
@@ -358,6 +369,7 @@ pub fn floor_display_list(
         );
     }
     b.begin(Layer::Rooms, vec![]);
+    let mut room_label_inputs = Vec::with_capacity(r.rooms.len());
     for room in &r.rooms {
         let name = room.source.name.as_str();
         let poly = &room.poly;
@@ -382,38 +394,47 @@ pub fn floor_display_list(
             },
         );
         let area = signed_area(poly).abs() / 1e6;
-        let n = poly.len() as f64;
-        let cx = poly.iter().map(|p| p.x).sum::<f64>() / n;
-        let cy = poly.iter().map(|p| p.y).sum::<f64>() / n;
-        let [sx, sy] = b.p(Pt::new(cx, cy));
-        let bbox_w = poly.iter().map(|p| p.x).fold(f64::NEG_INFINITY, f64::max)
-            - poly.iter().map(|p| p.x).fold(f64::INFINITY, f64::min);
-        let area_runs = vec![
-            TextRun::Fixed {
-                value: area,
-                decimals: 2,
-            },
-            " ㎡".into(),
-        ];
-        let area_text = format_text_runs(&area_runs);
-        let name_font = fit_font(340.0, bbox_w, name);
-        let area_font = fit_font(240.0, bbox_w, &area_text);
-        b.draw(
-            Layer::Labels,
-            Some(source),
-            text([sx, sy - name_font * 0.18], name),
-            vec![font(name_font), Style::TextAnchorMiddle, fill("#222")],
-        );
-        b.draw(
-            Layer::Labels,
-            Some(source),
-            Shape::Text {
-                at: [sx, sy + area_font * 1.17],
-                runs: area_runs,
-                rotation: None,
-            },
-            vec![font(area_font), Style::TextAnchorMiddle, fill("#555")],
-        );
+        if label_mode == RoomLabelMode::Classic {
+            let n = poly.len() as f64;
+            let cx = poly.iter().map(|p| p.x).sum::<f64>() / n;
+            let cy = poly.iter().map(|p| p.y).sum::<f64>() / n;
+            let [sx, sy] = b.p(Pt::new(cx, cy));
+            let bbox_w = poly.iter().map(|p| p.x).fold(f64::NEG_INFINITY, f64::max)
+                - poly.iter().map(|p| p.x).fold(f64::INFINITY, f64::min);
+            let area_runs = vec![
+                TextRun::Fixed {
+                    value: area,
+                    decimals: 2,
+                },
+                " ㎡".into(),
+            ];
+            let area_text = format_text_runs(&area_runs);
+            let name_font = fit_font(340.0, bbox_w, name);
+            let area_font = fit_font(240.0, bbox_w, &area_text);
+            b.draw(
+                Layer::Labels,
+                Some(source),
+                text([sx, sy - name_font * 0.18], name),
+                vec![font(name_font), Style::TextAnchorMiddle, fill("#222")],
+            );
+            b.draw(
+                Layer::Labels,
+                Some(source),
+                Shape::Text {
+                    at: [sx, sy + area_font * 1.17],
+                    runs: area_runs,
+                    rotation: None,
+                },
+                vec![font(area_font), Style::TextAnchorMiddle, fill("#555")],
+            );
+        } else {
+            room_label_inputs.push(room_labels::RoomLabelInput {
+                name,
+                poly,
+                area_m2: area,
+                source,
+            });
+        }
     }
     b.end();
     if let (Some((left, bottom, w, h)), Some(img), Some(u)) = (page_rect, underlay, &floor.underlay)
@@ -692,9 +713,298 @@ pub fn floor_display_list(
         },
         vec![font(360.0), fill("#222")],
     );
+
+    // 部屋名ラベル（Polylabel 内配置＋狭い室の自動引出線 / 番号タグ＋欄外一覧表）
+    if label_mode != RoomLabelMode::Classic {
+        let label_layout = room_labels::compute_room_label_layout(
+            &room_label_inputs,
+            label_mode,
+            r.frame.width,
+            r.frame.height,
+            MARGIN,
+            |pt| b.p(pt),
+        );
+        if label_layout.extra_top_mm > 0.0 {
+            b.list.view_box[1] -= label_layout.extra_top_mm;
+            b.list.view_box[3] += label_layout.extra_top_mm;
+        }
+        if label_layout.extra_right_mm > 0.0 {
+            b.list.view_box[2] += label_layout.extra_right_mm;
+        }
+        if label_layout.extra_bottom_mm > 0.0 {
+            b.list.view_box[3] += label_layout.extra_bottom_mm;
+        }
+        emit_room_labels(&mut b, &label_layout, r.frame.width, floor_area);
+    }
     Ok(b.list)
 }
 
+fn emit_room_labels(
+    b: &mut Builder,
+    layout: &room_labels::RoomLabelLayout,
+    base_width: f64,
+    floor_area: f64,
+) {
+    for item in &layout.placed {
+        match item {
+            room_labels::PlacedRoomLabel::Inside {
+                source,
+                center: [sx, sy],
+                lines,
+                name_font,
+                area_m2,
+                area_font,
+            } => {
+                let line_step = name_font * 1.22;
+                let total_h = line_step * (lines.len() as f64 - 1.0) + area_font * 1.35;
+                let top_y = sy - total_h * 0.42;
+                for (idx, ln) in lines.iter().enumerate() {
+                    b.draw(
+                        Layer::Labels,
+                        Some(*source),
+                        text([*sx, top_y + line_step * idx as f64], ln.as_str()),
+                        vec![font(*name_font), Style::TextAnchorMiddle, fill("#222")],
+                    );
+                }
+                let area_y = top_y + line_step * (lines.len() as f64 - 1.0) + area_font * 1.32;
+                b.draw(
+                    Layer::Labels,
+                    Some(*source),
+                    Shape::Text {
+                        at: [*sx, area_y],
+                        runs: vec![
+                            TextRun::Fixed {
+                                value: *area_m2,
+                                decimals: 2,
+                            },
+                            " ㎡".into(),
+                        ],
+                        rotation: None,
+                    },
+                    vec![font(*area_font), Style::TextAnchorMiddle, fill("#555")],
+                );
+            }
+            room_labels::PlacedRoomLabel::Leader {
+                source,
+                anchor,
+                knee,
+                text_at,
+                anchor_middle,
+                name,
+                name_font,
+                area_m2,
+                area_font,
+            } => {
+                // 折れ線引出線＋部屋内アンカー黒点
+                b.draw(
+                    Layer::Dimensions,
+                    Some(*source),
+                    Shape::Polyline {
+                        points: vec![*anchor, *knee, *text_at],
+                    },
+                    vec![
+                        Style::Fill(None),
+                        stroke("#555"),
+                        width(14.0),
+                        Style::Dash(vec![]),
+                    ],
+                );
+                b.draw(
+                    Layer::Dimensions,
+                    Some(*source),
+                    Shape::Circle {
+                        center: *anchor,
+                        radius: 65.0,
+                    },
+                    vec![fill("#555"), Style::Stroke(None)],
+                );
+                let mut name_style = vec![font(*name_font), fill("#222")];
+                let mut area_style = vec![font(*area_font), fill("#555")];
+                if *anchor_middle {
+                    name_style.push(Style::TextAnchorMiddle);
+                    area_style.push(Style::TextAnchorMiddle);
+                }
+                let tx = if *anchor_middle {
+                    text_at[0]
+                } else {
+                    text_at[0] + 90.0
+                };
+                b.draw(
+                    Layer::Labels,
+                    Some(*source),
+                    text([tx, text_at[1] - name_font * 0.15], name.as_str()),
+                    name_style,
+                );
+                b.draw(
+                    Layer::Labels,
+                    Some(*source),
+                    Shape::Text {
+                        at: [tx, text_at[1] + area_font * 1.15],
+                        runs: vec![
+                            TextRun::Fixed {
+                                value: *area_m2,
+                                decimals: 2,
+                            },
+                            " ㎡".into(),
+                        ],
+                        rotation: None,
+                    },
+                    area_style,
+                );
+            }
+            room_labels::PlacedRoomLabel::Tag {
+                source,
+                number,
+                center,
+                radius,
+            } => {
+                b.draw(
+                    Layer::Grid,
+                    Some(*source),
+                    Shape::Circle {
+                        center: *center,
+                        radius: *radius,
+                    },
+                    vec![
+                        fill("white"),
+                        stroke("#333"),
+                        width(18.0),
+                        Style::Dash(vec![]),
+                    ],
+                );
+                let f = radius * 1.05;
+                b.draw(
+                    Layer::Labels,
+                    Some(*source),
+                    text([center[0], center[1] + f * 0.35], &number.to_string()),
+                    vec![
+                        font(f),
+                        Style::TextAnchorMiddle,
+                        fill("#222"),
+                        Style::Stroke(None),
+                    ],
+                );
+            }
+        }
+    }
+
+    // Legend モードの欄外 室名・面積一覧表（図面右余白）
+    if !layout.legend_rows.is_empty() {
+        let x0 = base_width + 200.0;
+        let table_w = (layout.extra_right_mm - 450.0).max(3800.0);
+        let x_right = x0 + table_w;
+        let area_col_x = x_right - 1650.0;
+        let name_col_w = (area_col_x - (x0 + 460.0) - 120.0).max(1200.0);
+        let mut y = 1600.0;
+        let row_h = 560.0;
+
+        b.draw(
+            Layer::Labels,
+            None,
+            text([x0, y], "室名・面積一覧"),
+            vec![font(310.0), fill("#222")],
+        );
+        y += 220.0;
+        b.draw(
+            Layer::Dimensions,
+            None,
+            line([x0, y], [x_right, y]),
+            vec![stroke("#555"), width(16.0), Style::Dash(vec![])],
+        );
+        y += 420.0;
+
+        for row in &layout.legend_rows {
+            let tag_cx = x0 + 180.0;
+            let tag_cy = y - 90.0;
+            b.draw(
+                Layer::Grid,
+                Some(row.source),
+                Shape::Circle {
+                    center: [tag_cx, tag_cy],
+                    radius: 170.0,
+                },
+                vec![
+                    fill("white"),
+                    stroke("#444"),
+                    width(14.0),
+                    Style::Dash(vec![]),
+                ],
+            );
+            b.draw(
+                Layer::Labels,
+                Some(row.source),
+                text([tag_cx, tag_cy + 65.0], &row.number.to_string()),
+                vec![font(190.0), Style::TextAnchorMiddle, fill("#222")],
+            );
+            let name_f = fit_font(250.0, name_col_w, row.name.as_str());
+            b.draw(
+                Layer::Labels,
+                Some(row.source),
+                text([x0 + 460.0, y], row.name.as_str()),
+                vec![font(name_f), fill("#222")],
+            );
+            b.draw(
+                Layer::Labels,
+                Some(row.source),
+                Shape::Text {
+                    at: [area_col_x, y],
+                    runs: vec![
+                        TextRun::Fixed {
+                            value: row.area_m2,
+                            decimals: 2,
+                        },
+                        " ㎡".into(),
+                    ],
+                    rotation: None,
+                },
+                vec![font(230.0), fill("#555")],
+            );
+            y += 180.0;
+            b.draw(
+                Layer::Dimensions,
+                None,
+                line([x0, y], [x_right, y]),
+                vec![
+                    stroke("#ccc"),
+                    width(8.0),
+                    Style::Opacity(0.35),
+                    Style::Dash(vec![]),
+                ],
+            );
+            y += row_h - 180.0;
+        }
+
+        b.draw(
+            Layer::Labels,
+            None,
+            text([x0 + 460.0, y], "合計"),
+            vec![font(260.0), fill("#222")],
+        );
+        b.draw(
+            Layer::Labels,
+            None,
+            Shape::Text {
+                at: [area_col_x, y],
+                runs: vec![
+                    TextRun::Fixed {
+                        value: floor_area,
+                        decimals: 2,
+                    },
+                    " ㎡".into(),
+                ],
+                rotation: None,
+            },
+            vec![font(260.0), fill("#222")],
+        );
+        // 一覧表が縦に長い場合は view_box 高さも自動拡張
+        let needed_h = y + 600.0 - b.list.view_box[1];
+        if needed_h > b.list.view_box[3] {
+            b.list.view_box[3] = needed_h;
+        }
+    }
+}
+
+#[allow(dead_code)]
 fn fit_font(base: f64, width_mm: f64, text: &str) -> f64 {
     let em: f64 = text
         .chars()
