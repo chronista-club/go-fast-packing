@@ -3,5 +3,6 @@ icon "apps/desktop/native/assets/icon.icns"
 
 // R-Peek Chains / `vp chain` の明示定義
 chain "scripts/chains/app.luau"
+chain "scripts/chains/app-gpui.luau"
 chain "scripts/chains/check.luau"
 chain "scripts/chains/formal.luau"

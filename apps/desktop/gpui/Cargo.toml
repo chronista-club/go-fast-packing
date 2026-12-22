@@ -1,0 +1,32 @@
+[package]
+name = "gfp-gpui"
+version.workspace = true
+license.workspace = true
+edition = "2024"
+description = "GFP native GPUI desktop shell — gpui 0.3.0 + creo-ui-gpui + gfp-desktop-core (Design 50 Phase 1)"
+
+[[bin]]
+name = "gfp-gpui"
+path = "src/main.rs"
+
+[lib]
+name = "gfp_gpui"
+path = "src/lib.rs"
+
+[dependencies]
+gfp-desktop-core = { path = "../../../crates/desktop/gfp-desktop-core" }
+cad-plan = { path = "../../../crates/cad/cad-plan" }
+
+# Native GPU GUI (公式 gpui 0.3.0 Apache-2.0 + creo-ui-gpui — VP と同一版)
+gpui = { version = "0.3.0", default-features = false }
+gpui_platform = { version = "0.3.0", default-features = false, features = ["font-kit", "runtime_shaders"] }
+creo-ui = { git = "https://github.com/chronista-club/creo-ui.git", rev = "8e61d784ea4f0b0e983664c226b9843a86916b70" }
+creo-ui-gpui = { git = "https://github.com/chronista-club/creo-ui.git", rev = "8e61d784ea4f0b0e983664c226b9843a86916b70" }
+
+tokio = { workspace = true, features = ["rt-multi-thread", "sync", "time", "macros"] }
+async-channel = "2"
+anyhow = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }

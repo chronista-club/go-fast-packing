@@ -18,9 +18,10 @@ members = [
     "crates/law", # 日本法令コーパス (houritsu) × PageIndex 階層ツリー探索 + stdio MCP (spec/design 45)
     # Layer 1: Pre-domain (design-spec → cad-core 翻訳、solver 前段)
     "crates/cad/gfp-program",  # KDL parse + cad-core thin translate
-    # Layer 4: Desktop core (GUI-independent service layer) & Native shell
+    # Layer 4: Desktop core (GUI-independent service layer) & Native shells
     "crates/desktop/gfp-desktop-core",
     "apps/desktop/native",  # tao + wry + 埋込み apps/desktop/ui
+    "apps/desktop/gpui",    # gpui 0.3.0 + creo-ui-gpui (Design 50 Phase 1)
 ]
 
 resolver = "2"
