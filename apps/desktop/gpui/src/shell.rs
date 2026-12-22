@@ -6,7 +6,7 @@
 //! - Right Panel: チャットパネル（Claude / Gemini / Codex 切替・`CreoTextarea`・`今すぐ送信` / `応答後に送信`・停止）
 
 use std::cell::Cell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -33,8 +33,8 @@ use crate::cad_viewport::{
     mention_prompt, palette_from_creo_theme, room_summary_rows,
 };
 use crate::chat_model::{
-    AssistantBlock, ChatTurn, ComposerMode, GfpTheme, ProjectChatState, ScreenId, composer_mode_of,
-    engine_label, parse_engine_str,
+    AssistantBlock, ChatTurn, ComposerMode, ConversationSummary, EngineConfigState, GfpTheme,
+    ProjectChatState, ScreenId, composer_mode_of, engine_label, parse_engine_str,
 };
 use crate::runtime::{RuntimeCmd, RuntimeEvent, RuntimeHandle};
 
@@ -58,6 +58,7 @@ enum CadFrameKey {
         label_mode: RoomLabelMode,
         appearance: CanvasAppearance,
         theme: GfpTheme,
+        theme_dark: bool,
         width: u32,
         height: u32,
         cam_bits: [u32; 3],
@@ -70,6 +71,7 @@ enum CadFrameKey {
         sun: SunPreset,
         appearance: CanvasAppearance,
         theme: GfpTheme,
+        theme_dark: bool,
         width: u32,
         height: u32,
         perspective: bool,
@@ -81,10 +83,15 @@ pub struct GfpShell {
     runtime: RuntimeHandle,
     focus_handle: FocusHandle,
     projects: Vec<ProjectRow>,
+    conversations: HashMap<String, Vec<ConversationSummary>>,
+    expanded_projects: HashSet<String>,
     active_project_id: Option<String>,
     active_screen: ScreenId,
     engine: EngineKind,
+    engine_configs: HashMap<&'static str, EngineConfigState>,
+    agent_picker_open: bool,
     theme: GfpTheme,
+    theme_dark: bool,
     settings_error: Option<String>,
     chats: HashMap<String, ProjectChatState>,
     plans: HashMap<String, PlanView>,
@@ -170,14 +177,24 @@ impl GfpShell {
 
         runtime.send(RuntimeCmd::LoadInitial);
 
+        let mut engine_configs = HashMap::new();
+        for eng in [EngineKind::Claude, EngineKind::Agy, EngineKind::Codex] {
+            engine_configs.insert(engine_label(eng), EngineConfigState::default_for(eng));
+        }
+
         Self {
             runtime,
             focus_handle: cx.focus_handle(),
             projects: Vec::new(),
+            conversations: HashMap::new(),
+            expanded_projects: HashSet::new(),
             active_project_id: None,
             active_screen: ScreenId::Cad,
             engine: EngineKind::Claude,
+            engine_configs,
+            agent_picker_open: false,
             theme: GfpTheme::OldSchool,
+            theme_dark: true,
             settings_error: None,
             chats: HashMap::new(),
             plans: HashMap::new(),
@@ -224,25 +241,36 @@ impl GfpShell {
         match event {
             RuntimeEvent::InitialLoaded {
                 projects,
+                conversations,
                 active_project_id,
                 engine,
                 theme,
+                theme_dark,
                 settings_error,
             } => {
                 self.projects = projects;
+                self.conversations = conversations;
+                if let Some(ref pid) = active_project_id {
+                    self.expanded_projects.insert(pid.clone());
+                }
                 self.active_project_id = active_project_id;
                 self.engine = engine;
                 self.theme = theme;
+                self.theme_dark = theme_dark;
                 self.settings_error = settings_error;
-                cx.set_creo_theme_id(theme.creo_theme_id());
+                self.cad_frame_key = None;
+                cx.set_creo_theme_id(theme.creo_theme_id_with(theme_dark));
             }
             RuntimeEvent::ProjectsUpdated {
                 projects,
+                conversations,
                 active_project_id,
             } => {
                 self.projects = projects;
-                if active_project_id.is_some() {
-                    self.active_project_id = active_project_id;
+                self.conversations = conversations;
+                if let Some(pid) = active_project_id {
+                    self.expanded_projects.insert(pid.clone());
+                    self.active_project_id = Some(pid);
                 }
             }
             RuntimeEvent::ChatEvent { project_id, event } => {
@@ -362,13 +390,33 @@ impl GfpShell {
     }
 
     fn select_project(&mut self, project_id: String, cx: &mut Context<Self>) {
+        self.expanded_projects.insert(project_id.clone());
         if self.active_project_id.as_deref() == Some(project_id.as_str()) {
+            cx.notify();
             return;
         }
+        self.reset_cad_for_project(&project_id);
         self.active_project_id = Some(project_id.clone());
+        self.runtime.send(RuntimeCmd::AttachProject { project_id });
+        cx.notify();
+    }
+
+    fn select_conversation(&mut self, project_id: String, key: String, cx: &mut Context<Self>) {
+        self.expanded_projects.insert(project_id.clone());
+        if self.active_project_id.as_deref() != Some(project_id.as_str()) {
+            self.reset_cad_for_project(&project_id);
+            self.active_project_id = Some(project_id.clone());
+        }
+        self.chat_panel_open = true;
+        self.runtime
+            .send(RuntimeCmd::SelectConversation { project_id, key });
+        cx.notify();
+    }
+
+    fn reset_cad_for_project(&mut self, project_id: &str) {
         self.cad_floor = self
             .cad_bundles
-            .get(&project_id)
+            .get(project_id)
             .and_then(|b| b.floors.first().map(|f| f.floor.clone()));
         self.cad_3d_max_floor = None;
         self.cad_camera = None;
@@ -378,8 +426,6 @@ impl GfpShell {
         self.cad_picked = None;
         self.cad_frame_key = None;
         self.cad_render_error = None;
-        self.runtime.send(RuntimeCmd::AttachProject { project_id });
-        cx.notify();
     }
 
     fn active_cad_bundle(&self) -> Option<&CadDocumentBundle> {
@@ -506,6 +552,7 @@ impl GfpShell {
                 sun: self.cad_3d_sun,
                 appearance: self.cad_appearance,
                 theme: self.theme,
+                theme_dark: self.theme_dark,
                 width: pw,
                 height: ph,
                 perspective: self.cad_3d_perspective,
@@ -561,6 +608,7 @@ impl GfpShell {
             label_mode: self.cad_label_mode,
             appearance: self.cad_appearance,
             theme: self.theme,
+            theme_dark: self.theme_dark,
             width: pw,
             height: ph,
             cam_bits,
@@ -577,13 +625,14 @@ impl GfpShell {
             center: cam_logical.center,
             px_per_mm: cam_logical.px_per_mm * effective_scale,
         };
+        let theme_cache_id = self.theme.saved_id(self.theme_dark);
         match gpu.render_frame(&CadRenderRequest {
             revision: bundle.revision,
             doc_path: &bundle.path,
             floor: &floor,
             label_mode: self.cad_label_mode,
             appearance: self.cad_appearance,
-            theme_id: self.theme.id(),
+            theme_id: &theme_cache_id,
             palette: &palette,
             camera: cam_device,
             width: pw,
@@ -628,16 +677,70 @@ impl GfpShell {
         cx.notify();
     }
 
-    fn select_theme(&mut self, theme: GfpTheme, cx: &mut Context<Self>) {
-        self.theme = theme;
-        cx.set_creo_theme_id(theme.creo_theme_id());
-        self.runtime.send(RuntimeCmd::SetTheme { theme });
+    fn cycle_theme(&mut self, cx: &mut Context<Self>) {
+        let next = self.theme.next();
+        self.theme = next;
+        self.cad_frame_key = None;
+        cx.set_creo_theme_id(next.creo_theme_id_with(self.theme_dark));
+        self.runtime.send(RuntimeCmd::SetTheme {
+            theme: next,
+            dark: self.theme_dark,
+        });
+        cx.notify();
+    }
+
+    fn toggle_theme_dark(&mut self, cx: &mut Context<Self>) {
+        self.theme_dark = !self.theme_dark;
+        self.cad_frame_key = None;
+        cx.set_creo_theme_id(self.theme.creo_theme_id_with(self.theme_dark));
+        self.runtime.send(RuntimeCmd::SetTheme {
+            theme: self.theme,
+            dark: self.theme_dark,
+        });
         cx.notify();
     }
 
     fn select_engine(&mut self, engine: EngineKind, cx: &mut Context<Self>) {
         self.engine = engine;
+        self.agent_picker_open = false;
         self.runtime.send(RuntimeCmd::SwitchEngine { engine });
+        cx.notify();
+    }
+
+    fn cycle_engine_config(&mut self, engine: EngineKind, field: &str, cx: &mut Context<Self>) {
+        let cfg = self
+            .engine_configs
+            .entry(engine_label(engine))
+            .or_insert_with(|| EngineConfigState::default_for(engine));
+        match field {
+            "model" => {
+                cfg.model = EngineConfigState::cycle_in(
+                    EngineConfigState::model_options(engine),
+                    &cfg.model,
+                );
+            }
+            "thinking" => {
+                cfg.thinking = EngineConfigState::cycle_in(
+                    EngineConfigState::thinking_options(engine),
+                    &cfg.thinking,
+                );
+            }
+            "mode" => {
+                cfg.mode =
+                    EngineConfigState::cycle_in(EngineConfigState::mode_options(engine), &cfg.mode);
+            }
+            _ => return,
+        }
+        let snapshot = cfg.clone();
+        if let Some(project_id) = self.active_project_id.clone() {
+            self.runtime.send(RuntimeCmd::UpdateEngineConfig {
+                project_id,
+                engine,
+                model: snapshot.model,
+                thinking: snapshot.thinking,
+                mode: snapshot.mode,
+            });
+        }
         cx.notify();
     }
 
@@ -795,6 +898,7 @@ impl GfpShell {
             .map(|p| p.name.clone())
             .unwrap_or_else(|| "案件未選択".to_string());
         let left_status = format!("{project_name} · {}", self.active_screen.label());
+        let mode_glyph = if self.theme_dark { "◐" } else { "◑" };
 
         div()
             .flex()
@@ -812,29 +916,62 @@ impl GfpShell {
                     .text_color(to_rgba(theme.text_tertiary))
                     .child(left_status),
             )
-            .child(div().flex().items_center().gap(logical_px(10.0)).children(
-                GfpTheme::ALL.into_iter().map(|t| {
-                    let active = self.theme == t;
-                    div()
-                        .id(SharedString::from(format!("theme-{}", t.id())))
-                        .cursor_pointer()
-                        .text_size(logical_px(11.0))
-                        .font_weight(if active {
-                            gpui::FontWeight::SEMIBOLD
-                        } else {
-                            gpui::FontWeight::NORMAL
-                        })
-                        .text_color(if active {
-                            to_rgba(theme.text_primary)
-                        } else {
-                            to_rgba(theme.text_tertiary)
-                        })
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.select_theme(t, cx);
-                        }))
-                        .child(t.label())
-                }),
-            ))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(logical_px(8.0))
+                    .child(
+                        div()
+                            .id("theme-dark-toggle")
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .px(logical_px(4.0))
+                            .py(logical_px(1.0))
+                            .rounded(px(4.0))
+                            .cursor_pointer()
+                            .text_size(logical_px(13.0))
+                            .text_color(to_rgba(theme.text_secondary))
+                            .hover(|s| s.text_color(to_rgba(theme.text_primary)))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.toggle_theme_dark(cx);
+                            }))
+                            .child(mode_glyph),
+                    )
+                    .child(
+                        div()
+                            .w(px(1.0))
+                            .h(logical_px(12.0))
+                            .bg(to_rgba(theme.surface_border_subtle)),
+                    )
+                    .child(
+                        div()
+                            .id("theme-cycle-chip")
+                            .flex()
+                            .items_center()
+                            .gap(logical_px(5.0))
+                            .px(logical_px(4.0))
+                            .py(logical_px(1.0))
+                            .rounded(px(4.0))
+                            .cursor_pointer()
+                            .text_size(logical_px(11.0))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(to_rgba(theme.text_secondary))
+                            .hover(|s| s.text_color(to_rgba(theme.text_primary)))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.cycle_theme(cx);
+                            }))
+                            .child(
+                                div()
+                                    .w(logical_px(7.0))
+                                    .h(logical_px(7.0))
+                                    .rounded(px(99.0))
+                                    .bg(to_rgba(theme.brand_primary)),
+                            )
+                            .child(self.theme.label()),
+                    ),
+            )
     }
 
     fn render_vertical_splitter(
@@ -888,11 +1025,11 @@ impl GfpShell {
             .child(
                 div()
                     .px(logical_px(12.0))
-                    .py(logical_px(10.0))
+                    .py(logical_px(9.0))
                     .text_size(logical_px(11.0))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(to_rgba(theme.text_tertiary))
-                    .child(format!("案件一覧 ({})", self.projects.len())),
+                    .child(format!("案件 ({})", self.projects.len())),
             )
             .child(
                 div()
@@ -901,53 +1038,185 @@ impl GfpShell {
                     .flex_col()
                     .flex_1()
                     .overflow_y_scroll()
-                    .px(logical_px(8.0))
-                    .gap(logical_px(4.0))
+                    .px(logical_px(6.0))
+                    .pb(logical_px(8.0))
+                    .gap(logical_px(2.0))
                     .children(self.projects.iter().map(|proj| {
                         let pid = proj.id.clone();
+                        let pid_toggle = proj.id.clone();
+                        let pid_new = proj.id.clone();
                         let selected = self.active_project_id.as_deref() == Some(proj.id.as_str());
+                        let expanded = self.expanded_projects.contains(&proj.id);
                         let busy = self.chats.get(&proj.id).is_some_and(|chat| chat.busy);
-                        let eng = parse_engine_str(&proj.engine)
-                            .map(engine_label)
-                            .unwrap_or("Claude");
-                        let bg = if selected {
-                            to_rgba(theme.surface_bg_emphasis)
-                        } else {
-                            to_rgba(theme.surface_bg_subtle)
-                        };
+                        let convs: Vec<ConversationSummary> = self
+                            .conversations
+                            .get(&proj.id)
+                            .cloned()
+                            .unwrap_or_default();
+
                         div()
-                            .id(SharedString::from(format!("proj-{}", proj.id)))
                             .flex()
                             .flex_col()
-                            .px(logical_px(10.0))
-                            .py(logical_px(8.0))
-                            .rounded(px(8.0))
-                            .bg(bg)
-                            .cursor_pointer()
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.select_project(pid.clone(), cx);
-                            }))
                             .child(
                                 div()
-                                    .text_size(logical_px(13.0))
-                                    .font_weight(if selected {
-                                        gpui::FontWeight::SEMIBOLD
-                                    } else {
-                                        gpui::FontWeight::NORMAL
-                                    })
-                                    .text_color(to_rgba(theme.text_primary))
-                                    .child(proj.name.clone()),
+                                    .id(SharedString::from(format!("proj-{}", proj.id)))
+                                    .flex()
+                                    .items_center()
+                                    .gap(logical_px(4.0))
+                                    .px(logical_px(6.0))
+                                    .py(logical_px(5.0))
+                                    .rounded(px(5.0))
+                                    .when(selected, |el| el.bg(to_rgba(theme.surface_bg_emphasis)))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.select_project(pid.clone(), cx);
+                                    }))
+                                    .child(
+                                        div()
+                                            .id(SharedString::from(format!(
+                                                "proj-toggle-{}",
+                                                proj.id
+                                            )))
+                                            .w(logical_px(14.0))
+                                            .flex_shrink_0()
+                                            .text_size(logical_px(10.0))
+                                            .text_color(to_rgba(theme.text_tertiary))
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                if !this.expanded_projects.remove(&pid_toggle) {
+                                                    this.expanded_projects
+                                                        .insert(pid_toggle.clone());
+                                                }
+                                                cx.stop_propagation();
+                                                cx.notify();
+                                            }))
+                                            .child(if expanded { "▾" } else { "▸" }),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w(px(0.0))
+                                            .text_size(logical_px(12.5))
+                                            .font_weight(if selected {
+                                                gpui::FontWeight::SEMIBOLD
+                                            } else {
+                                                gpui::FontWeight::NORMAL
+                                            })
+                                            .text_color(to_rgba(theme.text_primary))
+                                            .child(truncate_chars(&proj.name, 18)),
+                                    )
+                                    .child(
+                                        div()
+                                            .id(SharedString::from(format!(
+                                                "proj-new-conv-{}",
+                                                proj.id
+                                            )))
+                                            .px(logical_px(4.0))
+                                            .rounded(px(4.0))
+                                            .text_size(logical_px(12.0))
+                                            .text_color(to_rgba(theme.text_tertiary))
+                                            .hover(|s| s.text_color(to_rgba(theme.text_primary)))
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.expanded_projects.insert(pid_new.clone());
+                                                if this.active_project_id.as_deref()
+                                                    != Some(pid_new.as_str())
+                                                {
+                                                    this.reset_cad_for_project(&pid_new);
+                                                    this.active_project_id = Some(pid_new.clone());
+                                                    this.runtime.send(RuntimeCmd::AttachProject {
+                                                        project_id: pid_new.clone(),
+                                                    });
+                                                }
+                                                this.chat_panel_open = true;
+                                                this.runtime.send(RuntimeCmd::NewConversation {
+                                                    project_id: pid_new.clone(),
+                                                });
+                                                cx.stop_propagation();
+                                                cx.notify();
+                                            }))
+                                            .child("+"),
+                                    ),
                             )
-                            .child(
-                                div()
-                                    .text_size(logical_px(11.0))
-                                    .text_color(to_rgba(theme.text_tertiary))
-                                    .child(if busy {
-                                        format!("{eng} · 応答中…")
-                                    } else {
-                                        eng.to_string()
-                                    }),
-                            )
+                            .when(expanded && !convs.is_empty(), |el| {
+                                el.child(
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .ml(logical_px(12.0))
+                                        .pl(logical_px(8.0))
+                                        .py(logical_px(2.0))
+                                        .gap(logical_px(1.0))
+                                        .border_l_1()
+                                        .border_color(to_rgba(theme.surface_border_subtle))
+                                        .children(convs.into_iter().enumerate().map(
+                                            |(idx, conv)| {
+                                                let is_cur = selected && conv.active;
+                                                let c_pid = proj.id.clone();
+                                                let c_key = conv.key.clone();
+                                                div()
+                                                    .id(SharedString::from(format!(
+                                                        "conv-{}-{idx}",
+                                                        proj.id
+                                                    )))
+                                                    .flex()
+                                                    .items_center()
+                                                    .gap(logical_px(6.0))
+                                                    .px(logical_px(6.0))
+                                                    .py(logical_px(4.0))
+                                                    .rounded(px(4.0))
+                                                    .when(is_cur, |row| {
+                                                        row.bg(to_rgba(theme.brand_primary_subtle))
+                                                    })
+                                                    .cursor_pointer()
+                                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                                        this.select_conversation(
+                                                            c_pid.clone(),
+                                                            c_key.clone(),
+                                                            cx,
+                                                        );
+                                                    }))
+                                                    .child(
+                                                        div()
+                                                            .flex_shrink_0()
+                                                            .text_size(logical_px(11.0))
+                                                            .text_color(engine_color(
+                                                                conv.engine,
+                                                                theme,
+                                                            ))
+                                                            .child(engine_icon(conv.engine)),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .flex_1()
+                                                            .min_w(px(0.0))
+                                                            .text_size(logical_px(11.5))
+                                                            .font_weight(if is_cur {
+                                                                gpui::FontWeight::MEDIUM
+                                                            } else {
+                                                                gpui::FontWeight::NORMAL
+                                                            })
+                                                            .text_color(if is_cur {
+                                                                to_rgba(theme.text_primary)
+                                                            } else {
+                                                                to_rgba(theme.text_secondary)
+                                                            })
+                                                            .child(truncate_chars(&conv.title, 18)),
+                                                    )
+                                                    .when(is_cur && busy, |row| {
+                                                        row.child(
+                                                            div()
+                                                                .w(logical_px(6.0))
+                                                                .h(logical_px(6.0))
+                                                                .flex_shrink_0()
+                                                                .rounded(px(99.0))
+                                                                .bg(to_rgba(theme.brand_primary)),
+                                                        )
+                                                    })
+                                            },
+                                        )),
+                                )
+                            })
                     })),
             )
     }
@@ -1083,14 +1352,14 @@ impl GfpShell {
             .min_w(px(0.0))
             .h_full()
             .bg(to_rgba(theme.surface_bg_base))
-            // CAD Toolbar
+            // CAD Toolbar (アイコン主体・コンパクト)
             .child(
                 div()
                     .flex()
                     .items_center()
                     .justify_between()
-                    .px(logical_px(12.0))
-                    .py(logical_px(6.0))
+                    .px(logical_px(10.0))
+                    .py(logical_px(5.0))
                     .bg(to_rgba(theme.surface_bg_subtle))
                     .border_b_1()
                     .border_color(to_rgba(theme.surface_border_subtle))
@@ -1099,79 +1368,65 @@ impl GfpShell {
                             .flex()
                             .items_center()
                             .gap(logical_px(6.0))
-                            .child(
-                                CreoButton::new("cad-mode-2d", "2D")
-                                    .variant(if !is_3d {
-                                        CreoButtonVariant::Primary
-                                    } else {
-                                        CreoButtonVariant::Ghost
-                                    })
-                                    .size(CreoButtonSize::S)
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        if this.cad_mode != CadViewMode::Plan2d {
-                                            this.cad_mode = CadViewMode::Plan2d;
-                                            this.cad_3d_drag = None;
-                                            this.cad_frame_key = None;
-                                            this.cad_render_error = None;
-                                            cx.notify();
-                                        }
-                                    })),
-                            )
-                            .child(
-                                CreoButton::new("cad-mode-3d", "3D")
-                                    .variant(if is_3d {
-                                        CreoButtonVariant::Primary
-                                    } else {
-                                        CreoButtonVariant::Ghost
-                                    })
-                                    .size(CreoButtonSize::S)
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        if this.cad_mode != CadViewMode::Orbit3d {
-                                            this.cad_mode = CadViewMode::Orbit3d;
-                                            this.cad_drag = None;
-                                            this.cad_frame_key = None;
-                                            this.cad_render_error = None;
-                                            cx.notify();
-                                        }
-                                    })),
-                            )
+                            // [2D | 3D] セグメント
                             .child(
                                 div()
-                                    .text_size(logical_px(12.0))
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_color(to_rgba(theme.text_primary))
-                                    .child(doc_path),
+                                    .flex()
+                                    .items_center()
+                                    .p(px(2.0))
+                                    .rounded(px(6.0))
+                                    .bg(to_rgba(theme.surface_bg_base))
+                                    .border_1()
+                                    .border_color(to_rgba(theme.surface_border_subtle))
+                                    .child(
+                                        cad_tool_chip("cad-mode-2d", "2D", !is_3d, theme)
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                if this.cad_mode != CadViewMode::Plan2d {
+                                                    this.cad_mode = CadViewMode::Plan2d;
+                                                    this.cad_3d_drag = None;
+                                                    this.cad_frame_key = None;
+                                                    this.cad_render_error = None;
+                                                    cx.notify();
+                                                }
+                                            })),
+                                    )
+                                    .child(
+                                        cad_tool_chip("cad-mode-3d", "3D", is_3d, theme).on_click(
+                                            cx.listener(|this, _, _, cx| {
+                                                if this.cad_mode != CadViewMode::Orbit3d {
+                                                    this.cad_mode = CadViewMode::Orbit3d;
+                                                    this.cad_drag = None;
+                                                    this.cad_frame_key = None;
+                                                    this.cad_render_error = None;
+                                                    cx.notify();
+                                                }
+                                            }),
+                                        ),
+                                    ),
                             )
                             .when(!is_3d, |el| {
                                 el.children(floor_names.iter().cloned().map(|fl| {
                                     let is_cur = active_floor_name.as_deref() == Some(fl.as_str());
                                     let fl_click = fl.clone();
-                                    CreoButton::new(SharedString::from(format!("cad-fl-{fl}")), fl)
-                                        .variant(if is_cur {
-                                            CreoButtonVariant::Primary
-                                        } else {
-                                            CreoButtonVariant::Ghost
-                                        })
-                                        .size(CreoButtonSize::S)
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.cad_floor = Some(fl_click.clone());
-                                            this.cad_camera = None;
-                                            this.cad_picked = None;
-                                            this.cad_frame_key = None;
-                                            cx.notify();
-                                        }))
+                                    cad_tool_chip(
+                                        SharedString::from(format!("cad-fl-{fl}")),
+                                        fl,
+                                        is_cur,
+                                        theme,
+                                    )
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.cad_floor = Some(fl_click.clone());
+                                        this.cad_camera = None;
+                                        this.cad_picked = None;
+                                        this.cad_frame_key = None;
+                                        cx.notify();
+                                    }))
                                 }))
                             })
                             .when(is_3d && !floor_names.is_empty(), |el| {
                                 let all_active = max_floor_3d.is_none();
                                 el.child(
-                                    CreoButton::new("cad-3d-fl-all", "全階")
-                                        .variant(if all_active {
-                                            CreoButtonVariant::Primary
-                                        } else {
-                                            CreoButtonVariant::Ghost
-                                        })
-                                        .size(CreoButtonSize::S)
+                                    cad_tool_chip("cad-3d-fl-all", "全", all_active, theme)
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             this.cad_3d_max_floor = None;
                                             this.cad_frame_key = None;
@@ -1181,58 +1436,72 @@ impl GfpShell {
                                 .children(floor_names.iter().map(|fl| {
                                     let is_cur = max_floor_3d.as_deref() == Some(fl.as_str());
                                     let fl_click = fl.clone();
-                                    CreoButton::new(
+                                    cad_tool_chip(
                                         SharedString::from(format!("cad-3d-fl-{fl}")),
-                                        format!("{fl} まで"),
+                                        fl.clone(),
+                                        is_cur,
+                                        theme,
                                     )
-                                    .variant(if is_cur {
-                                        CreoButtonVariant::Primary
-                                    } else {
-                                        CreoButtonVariant::Ghost
-                                    })
-                                    .size(CreoButtonSize::S)
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.cad_3d_max_floor = Some(fl_click.clone());
                                         this.cad_frame_key = None;
                                         cx.notify();
                                     }))
                                 }))
-                            }),
+                            })
+                            .child(
+                                div()
+                                    .ml(logical_px(4.0))
+                                    .text_size(logical_px(11.0))
+                                    .text_color(to_rgba(theme.text_tertiary))
+                                    .child(doc_path),
+                            ),
                     )
                     .child(
                         div()
                             .flex()
                             .items_center()
-                            .gap(logical_px(4.0))
+                            .gap(logical_px(3.0))
                             .when(!is_3d, |el| {
+                                let is_legend = self.cad_label_mode == RoomLabelMode::Legend;
                                 el.child(
-                                    CreoButton::new(
-                                        "cad-label-mode",
-                                        self.cad_label_mode.label(),
-                                    )
-                                    .variant(CreoButtonVariant::Ghost)
-                                    .size(CreoButtonSize::S)
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.cad_label_mode = this.cad_label_mode.toggle_modern();
-                                        this.cad_camera = None;
-                                        this.cad_frame_key = None;
-                                        cx.notify();
-                                    })),
+                                    cad_tool_chip("cad-label-mode", "#", is_legend, theme)
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.cad_label_mode =
+                                                this.cad_label_mode.toggle_modern();
+                                            this.cad_camera = None;
+                                            this.cad_frame_key = None;
+                                            cx.notify();
+                                        })),
                                 )
                             })
                             .when(is_3d, |el| {
+                                let sun_glyph = match self.cad_3d_sun {
+                                    SunPreset::Morning => "◔",
+                                    SunPreset::Noon => "☀",
+                                    SunPreset::Evening => "◑",
+                                };
+                                let lens_short = match self.cad_3d_lens {
+                                    LensMm::Wide24 => "24",
+                                    LensMm::Standard35 => "35",
+                                    LensMm::Tele50 => "50",
+                                };
                                 el.children(Render3dStyle::ALL.into_iter().map(|style| {
                                     let active = self.cad_3d_style == style;
-                                    CreoButton::new(
-                                        SharedString::from(format!("cad-3d-style-{}", style.label())),
-                                        style.label(),
+                                    let glyph = match style {
+                                        Render3dStyle::WhiteModel => "◇",
+                                        Render3dStyle::ArchitecturalPbr => "◆",
+                                        Render3dStyle::PhotorealPersp => "✦",
+                                    };
+                                    cad_tool_chip(
+                                        SharedString::from(format!(
+                                            "cad-3d-style-{}",
+                                            style.label()
+                                        )),
+                                        glyph,
+                                        active,
+                                        theme,
                                     )
-                                    .variant(if active {
-                                        CreoButtonVariant::Primary
-                                    } else {
-                                        CreoButtonVariant::Ghost
-                                    })
-                                    .size(CreoButtonSize::S)
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.cad_3d_style = style;
                                         let persp = style.default_perspective();
@@ -1244,17 +1513,18 @@ impl GfpShell {
                                         cx.notify();
                                     }))
                                 }))
+                                .child(cad_tool_divider(theme))
                                 .child(
-                                    CreoButton::new(
+                                    cad_tool_chip(
                                         "cad-3d-proj",
                                         if self.cad_3d_perspective {
-                                            "透視"
+                                            "⊿"
                                         } else {
-                                            "平行"
+                                            "⊞"
                                         },
+                                        self.cad_3d_perspective,
+                                        theme,
                                     )
-                                    .variant(CreoButtonVariant::Ghost)
-                                    .size(CreoButtonSize::S)
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.cad_3d_perspective = !this.cad_3d_perspective;
                                         if let Some(cam) = this.cad_3d_camera.as_mut() {
@@ -1264,36 +1534,33 @@ impl GfpShell {
                                         cx.notify();
                                     })),
                                 )
-                                .children(CameraPreset::ALL.into_iter().map(|preset| {
-                                    let active = self.cad_3d_preset == preset;
-                                    CreoButton::new(
-                                        SharedString::from(format!(
-                                            "cad-3d-preset-{}",
-                                            preset.label()
-                                        )),
-                                        preset.label(),
+                                .child(
+                                    cad_tool_chip(
+                                        "cad-3d-preset",
+                                        match self.cad_3d_preset {
+                                            CameraPreset::Birdseye => "◎",
+                                            CameraPreset::EyeLevel => "◉",
+                                        },
+                                        self.cad_3d_preset == CameraPreset::EyeLevel,
+                                        theme,
                                     )
-                                    .variant(if active {
-                                        CreoButtonVariant::Primary
-                                    } else {
-                                        CreoButtonVariant::Ghost
-                                    })
-                                    .size(CreoButtonSize::S)
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.cad_3d_preset = preset;
-                                        if preset == CameraPreset::EyeLevel {
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        let next = match this.cad_3d_preset {
+                                            CameraPreset::Birdseye => CameraPreset::EyeLevel,
+                                            CameraPreset::EyeLevel => CameraPreset::Birdseye,
+                                        };
+                                        this.cad_3d_preset = next;
+                                        if next == CameraPreset::EyeLevel {
                                             this.cad_3d_perspective = true;
                                         }
                                         this.cad_3d_camera = None;
                                         this.cad_frame_key = None;
                                         cx.notify();
-                                    }))
-                                }))
+                                    })),
+                                )
                                 .when(self.cad_3d_perspective, |el| {
                                     el.child(
-                                        CreoButton::new("cad-3d-lens", self.cad_3d_lens.label())
-                                            .variant(CreoButtonVariant::Ghost)
-                                            .size(CreoButtonSize::S)
+                                        cad_tool_chip("cad-3d-lens", lens_short, false, theme)
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 let next = this.cad_3d_lens.next();
                                                 this.cad_3d_lens = next;
@@ -1305,132 +1572,109 @@ impl GfpShell {
                                             })),
                                     )
                                 })
-                                .children(SunPreset::ALL.into_iter().map(|sun| {
-                                    let active = self.cad_3d_sun == sun;
-                                    CreoButton::new(
-                                        SharedString::from(format!("cad-3d-sun-{}", sun.label())),
-                                        sun.label(),
-                                    )
-                                    .variant(if active {
-                                        CreoButtonVariant::Primary
-                                    } else {
-                                        CreoButtonVariant::Ghost
-                                    })
-                                    .size(CreoButtonSize::S)
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.cad_3d_sun = sun;
-                                        this.cad_frame_key = None;
-                                        cx.notify();
-                                    }))
-                                }))
-                            })
-                            .when(!is_3d || self.cad_3d_style != Render3dStyle::PhotorealPersp, |el| {
-                                el.child(
-                                    CreoButton::new(
-                                        "cad-appearance",
-                                        match self.cad_appearance {
-                                            CanvasAppearance::Theme => "白紙",
-                                            CanvasAppearance::Paper => "テーマ",
-                                        },
-                                    )
-                                    .variant(CreoButtonVariant::Ghost)
-                                    .size(CreoButtonSize::S)
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.cad_appearance = match this.cad_appearance {
-                                            CanvasAppearance::Theme => CanvasAppearance::Paper,
-                                            CanvasAppearance::Paper => CanvasAppearance::Theme,
-                                        };
-                                        this.cad_frame_key = None;
-                                        cx.notify();
-                                    })),
+                                .child(
+                                    cad_tool_chip("cad-3d-sun", sun_glyph, false, theme).on_click(
+                                        cx.listener(|this, _, _, cx| {
+                                            this.cad_3d_sun = match this.cad_3d_sun {
+                                                SunPreset::Morning => SunPreset::Noon,
+                                                SunPreset::Noon => SunPreset::Evening,
+                                                SunPreset::Evening => SunPreset::Morning,
+                                            };
+                                            this.cad_frame_key = None;
+                                            cx.notify();
+                                        }),
+                                    ),
                                 )
                             })
-                            .child(
-                                CreoButton::new("cad-zoom-out", "−")
-                                    .variant(CreoButtonVariant::Ghost)
-                                    .size(CreoButtonSize::S)
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        if this.cad_mode == CadViewMode::Orbit3d {
-                                            if let Some(cam) = this.cad_3d_camera {
-                                                this.cad_3d_camera = Some(cam.zoom(0.8));
-                                                cx.notify();
-                                            }
-                                            return;
-                                        }
-                                        if let Some(fl) = this.active_cad_floor().cloned() {
-                                            let vp = this.viewport_px();
-                                            let cam = this.effective_cad_camera(&fl);
-                                            this.cad_camera = Some(cam.zoom_at(
-                                                0.8,
-                                                [vp[0] / 2.0, vp[1] / 2.0],
-                                                vp,
-                                                MIN_CAD_SCALE,
-                                                MAX_CAD_SCALE,
-                                            ));
+                            .when(
+                                !is_3d || self.cad_3d_style != Render3dStyle::PhotorealPersp,
+                                |el| {
+                                    el.child(
+                                        cad_tool_chip(
+                                            "cad-appearance",
+                                            "▭",
+                                            self.cad_appearance == CanvasAppearance::Paper,
+                                            theme,
+                                        )
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.cad_appearance = match this.cad_appearance {
+                                                CanvasAppearance::Theme => CanvasAppearance::Paper,
+                                                CanvasAppearance::Paper => CanvasAppearance::Theme,
+                                            };
+                                            this.cad_frame_key = None;
+                                            cx.notify();
+                                        })),
+                                    )
+                                },
+                            )
+                            .child(cad_tool_divider(theme))
+                            .child(cad_tool_chip("cad-zoom-out", "−", false, theme).on_click(
+                                cx.listener(|this, _, _, cx| {
+                                    if this.cad_mode == CadViewMode::Orbit3d {
+                                        if let Some(cam) = this.cad_3d_camera {
+                                            this.cad_3d_camera = Some(cam.zoom(0.8));
                                             cx.notify();
                                         }
-                                    })),
-                            )
-                            .child(
-                                CreoButton::new("cad-fit", "全体")
-                                    .variant(CreoButtonVariant::Ghost)
-                                    .size(CreoButtonSize::S)
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        if this.cad_mode == CadViewMode::Orbit3d {
-                                            this.cad_3d_camera = None;
-                                        } else {
-                                            this.cad_camera = None;
-                                        }
+                                        return;
+                                    }
+                                    if let Some(fl) = this.active_cad_floor().cloned() {
+                                        let vp = this.viewport_px();
+                                        let cam = this.effective_cad_camera(&fl);
+                                        this.cad_camera = Some(cam.zoom_at(
+                                            0.8,
+                                            [vp[0] / 2.0, vp[1] / 2.0],
+                                            vp,
+                                            MIN_CAD_SCALE,
+                                            MAX_CAD_SCALE,
+                                        ));
                                         cx.notify();
-                                    })),
-                            )
-                            .child(
-                                CreoButton::new("cad-zoom-in", "+")
-                                    .variant(CreoButtonVariant::Ghost)
-                                    .size(CreoButtonSize::S)
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        if this.cad_mode == CadViewMode::Orbit3d {
-                                            if let Some(cam) = this.cad_3d_camera {
-                                                this.cad_3d_camera = Some(cam.zoom(1.25));
-                                                cx.notify();
-                                            }
-                                            return;
-                                        }
-                                        if let Some(fl) = this.active_cad_floor().cloned() {
-                                            let vp = this.viewport_px();
-                                            let cam = this.effective_cad_camera(&fl);
-                                            this.cad_camera = Some(cam.zoom_at(
-                                                1.25,
-                                                [vp[0] / 2.0, vp[1] / 2.0],
-                                                vp,
-                                                MIN_CAD_SCALE,
-                                                MAX_CAD_SCALE,
-                                            ));
-                                            cx.notify();
-                                        }
-                                    })),
-                            )
-                            .child(
-                                CreoButton::new("cad-reload", "再読込")
-                                    .variant(CreoButtonVariant::Ghost)
-                                    .size(CreoButtonSize::S)
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        if let Some(pid) = active_pid.clone() {
-                                            this.runtime.send(RuntimeCmd::ReloadCad {
-                                                project_id: pid,
-                                            });
-                                            cx.notify();
-                                        }
-                                    })),
-                            )
-                            .child(
-                                CreoButton::new("cad-rpeek-toggle", "一覧")
-                                    .variant(if self.cad_rpeek_open {
-                                        CreoButtonVariant::Primary
+                                    }
+                                }),
+                            ))
+                            .child(cad_tool_chip("cad-fit", "⤢", false, theme).on_click(
+                                cx.listener(|this, _, _, cx| {
+                                    if this.cad_mode == CadViewMode::Orbit3d {
+                                        this.cad_3d_camera = None;
                                     } else {
-                                        CreoButtonVariant::Ghost
-                                    })
-                                    .size(CreoButtonSize::S)
+                                        this.cad_camera = None;
+                                    }
+                                    cx.notify();
+                                }),
+                            ))
+                            .child(cad_tool_chip("cad-zoom-in", "+", false, theme).on_click(
+                                cx.listener(|this, _, _, cx| {
+                                    if this.cad_mode == CadViewMode::Orbit3d {
+                                        if let Some(cam) = this.cad_3d_camera {
+                                            this.cad_3d_camera = Some(cam.zoom(1.25));
+                                            cx.notify();
+                                        }
+                                        return;
+                                    }
+                                    if let Some(fl) = this.active_cad_floor().cloned() {
+                                        let vp = this.viewport_px();
+                                        let cam = this.effective_cad_camera(&fl);
+                                        this.cad_camera = Some(cam.zoom_at(
+                                            1.25,
+                                            [vp[0] / 2.0, vp[1] / 2.0],
+                                            vp,
+                                            MIN_CAD_SCALE,
+                                            MAX_CAD_SCALE,
+                                        ));
+                                        cx.notify();
+                                    }
+                                }),
+                            ))
+                            .child(cad_tool_chip("cad-reload", "↻", false, theme).on_click(
+                                cx.listener(move |this, _, _, cx| {
+                                    if let Some(pid) = active_pid.clone() {
+                                        this.runtime
+                                            .send(RuntimeCmd::ReloadCad { project_id: pid });
+                                        cx.notify();
+                                    }
+                                }),
+                            ))
+                            .child(
+                                cad_tool_chip("cad-rpeek-toggle", "◫", self.cad_rpeek_open, theme)
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.cad_rpeek_open = !this.cad_rpeek_open;
                                         cx.notify();
@@ -2133,6 +2377,23 @@ impl GfpShell {
         };
 
         let active_pid = self.active_project_id.clone();
+        let cfg = self
+            .engine_configs
+            .get(engine_label(engine))
+            .cloned()
+            .unwrap_or_else(|| EngineConfigState::default_for(engine));
+        let model_label =
+            EngineConfigState::display_of(EngineConfigState::model_options(engine), &cfg.model);
+        let thinking_label = EngineConfigState::display_of(
+            EngineConfigState::thinking_options(engine),
+            &cfg.thinking,
+        );
+        let mode_opts = EngineConfigState::mode_options(engine);
+        let mode_label = if mode_opts.is_empty() {
+            None
+        } else {
+            Some(EngineConfigState::display_of(mode_opts, &cfg.mode))
+        };
 
         div()
             .flex()
@@ -2141,53 +2402,121 @@ impl GfpShell {
             .flex_shrink_0()
             .h_full()
             .bg(to_rgba(theme.surface_bg_subtle))
-            // Header
+            // Header（表示時はアイコンのみ・押下でテキスト付き Agent 選択を展開）
             .child(
                 div()
                     .flex()
                     .items_center()
                     .justify_between()
                     .px(logical_px(12.0))
-                    .py(logical_px(8.0))
+                    .py(logical_px(7.0))
                     .border_b_1()
                     .border_color(to_rgba(theme.surface_border_subtle))
                     .child(
-                        div().flex().items_center().gap(logical_px(4.0)).children(
-                            [EngineKind::Claude, EngineKind::Agy, EngineKind::Codex]
-                                .into_iter()
-                                .map(|e| {
-                                    let active = engine == e;
-                                    CreoButton::new(
-                                        SharedString::from(format!("eng-{}", engine_label(e))),
-                                        engine_label(e),
-                                    )
-                                    .variant(if active {
-                                        CreoButtonVariant::Primary
-                                    } else {
-                                        CreoButtonVariant::Ghost
-                                    })
-                                    .size(CreoButtonSize::S)
-                                    .on_click(cx.listener(
-                                        move |this, _, _, cx| {
-                                            this.select_engine(e, cx);
-                                        },
-                                    ))
-                                }),
-                        ),
+                        div()
+                            .id("chat-agent-toggle")
+                            .flex()
+                            .items_center()
+                            .gap(logical_px(4.0))
+                            .px(logical_px(6.0))
+                            .py(logical_px(3.0))
+                            .rounded(px(5.0))
+                            .when(self.agent_picker_open, |el| {
+                                el.bg(to_rgba(theme.surface_bg_emphasis))
+                            })
+                            .cursor_pointer()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.agent_picker_open = !this.agent_picker_open;
+                                cx.notify();
+                            }))
+                            .child(
+                                div()
+                                    .text_size(logical_px(13.0))
+                                    .text_color(engine_color(engine, theme))
+                                    .child(engine_icon(engine)),
+                            )
+                            .child(
+                                div()
+                                    .text_size(logical_px(10.0))
+                                    .text_color(to_rgba(theme.text_tertiary))
+                                    .child(if self.agent_picker_open { "▴" } else { "▾" }),
+                            ),
                     )
                     .child(
-                        CreoButton::new("new-conv", "新しい会話")
-                            .variant(CreoButtonVariant::Ghost)
-                            .size(CreoButtonSize::S)
+                        div()
+                            .id("new-conv")
+                            .px(logical_px(6.0))
+                            .py(logical_px(2.0))
+                            .rounded(px(5.0))
+                            .cursor_pointer()
+                            .text_size(logical_px(14.0))
+                            .text_color(to_rgba(theme.text_secondary))
+                            .hover(|s| s.text_color(to_rgba(theme.text_primary)))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 if let Some(pid) = active_pid.clone() {
                                     this.runtime
                                         .send(RuntimeCmd::NewConversation { project_id: pid });
                                     cx.notify();
                                 }
-                            })),
+                            }))
+                            .child("+"),
                     ),
             )
+            // Agent 選択行（選ぶ時はアイコン + テキスト）
+            .when(self.agent_picker_open, |el| {
+                el.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(logical_px(4.0))
+                        .px(logical_px(10.0))
+                        .py(logical_px(6.0))
+                        .bg(to_rgba(theme.surface_bg_base))
+                        .border_b_1()
+                        .border_color(to_rgba(theme.surface_border_subtle))
+                        .children(
+                            [EngineKind::Claude, EngineKind::Agy, EngineKind::Codex]
+                                .into_iter()
+                                .map(|e| {
+                                    let active = engine == e;
+                                    div()
+                                        .id(SharedString::from(format!("eng-{}", engine_label(e))))
+                                        .flex()
+                                        .items_center()
+                                        .gap(logical_px(4.0))
+                                        .px(logical_px(8.0))
+                                        .py(logical_px(3.0))
+                                        .rounded(px(5.0))
+                                        .when(active, |b| b.bg(to_rgba(theme.brand_primary_subtle)))
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.select_engine(e, cx);
+                                        }))
+                                        .child(
+                                            div()
+                                                .text_size(logical_px(11.5))
+                                                .text_color(engine_color(e, theme))
+                                                .child(engine_icon(e)),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_size(logical_px(11.5))
+                                                .font_weight(if active {
+                                                    gpui::FontWeight::SEMIBOLD
+                                                } else {
+                                                    gpui::FontWeight::NORMAL
+                                                })
+                                                .text_color(if active {
+                                                    to_rgba(theme.text_primary)
+                                                } else {
+                                                    to_rgba(theme.text_secondary)
+                                                })
+                                                .child(engine_label(e)),
+                                        )
+                                }),
+                        ),
+                )
+            })
             // Timeline
             .child(
                 div()
@@ -2343,16 +2672,51 @@ impl GfpShell {
                             .items_center()
                             .justify_between()
                             .gap(logical_px(6.0))
+                            // 地側コンポーザ設定チップ（モデル / 思考 / モード）
                             .child(
                                 div()
-                                    .text_size(logical_px(11.0))
-                                    .text_color(to_rgba(theme.text_tertiary))
-                                    .child(if stopping {
-                                        "停止中…"
-                                    } else if busy {
-                                        "応答中"
-                                    } else {
-                                        "待機中"
+                                    .flex()
+                                    .items_center()
+                                    .gap(logical_px(8.0))
+                                    .min_w(px(0.0))
+                                    .child(
+                                        composer_config_chip("cfg-model", &model_label, theme)
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.cycle_engine_config(engine, "model", cx);
+                                            })),
+                                    )
+                                    .child(
+                                        composer_config_chip(
+                                            "cfg-thinking",
+                                            &thinking_label,
+                                            theme,
+                                        )
+                                        .on_click(
+                                            cx.listener(move |this, _, _, cx| {
+                                                this.cycle_engine_config(engine, "thinking", cx);
+                                            }),
+                                        ),
+                                    )
+                                    .when_some(mode_label, |row, lbl| {
+                                        row.child(
+                                            composer_config_chip("cfg-mode", &lbl, theme).on_click(
+                                                cx.listener(move |this, _, _, cx| {
+                                                    this.cycle_engine_config(engine, "mode", cx);
+                                                }),
+                                            ),
+                                        )
+                                    })
+                                    .when(stopping || busy, |row| {
+                                        row.child(
+                                            div()
+                                                .text_size(logical_px(10.5))
+                                                .text_color(to_rgba(theme.brand_primary))
+                                                .child(if stopping {
+                                                    "停止中"
+                                                } else {
+                                                    "応答中"
+                                                }),
+                                        )
                                     }),
                             )
                             .child(
@@ -2397,6 +2761,87 @@ impl GfpShell {
                     ),
             )
     }
+}
+
+fn engine_icon(engine: EngineKind) -> &'static str {
+    match engine {
+        EngineKind::Claude => "✦",
+        EngineKind::Agy => "◈",
+        EngineKind::Codex => "⬡",
+    }
+}
+
+fn engine_color(engine: EngineKind, theme: &CreoTheme) -> gpui::Rgba {
+    match engine {
+        EngineKind::Claude => gpui::rgba(0xd97757ff),
+        EngineKind::Agy => gpui::rgba(0x4f9cf9ff),
+        EngineKind::Codex => to_rgba(theme.brand_primary),
+    }
+}
+
+fn cad_tool_chip(
+    id: impl Into<gpui::ElementId>,
+    label: impl Into<SharedString>,
+    active: bool,
+    theme: &CreoTheme,
+) -> gpui::Stateful<gpui::Div> {
+    let hover_bg = to_rgba(theme.surface_bg_emphasis);
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .justify_center()
+        .min_w(logical_px(22.0))
+        .h(logical_px(22.0))
+        .px(logical_px(6.0))
+        .rounded(px(5.0))
+        .when(active, |el| el.bg(to_rgba(theme.brand_primary_subtle)))
+        .hover(move |s| s.bg(hover_bg))
+        .cursor_pointer()
+        .text_size(logical_px(11.5))
+        .font_weight(if active {
+            gpui::FontWeight::SEMIBOLD
+        } else {
+            gpui::FontWeight::NORMAL
+        })
+        .text_color(if active {
+            to_rgba(theme.text_primary)
+        } else {
+            to_rgba(theme.text_secondary)
+        })
+        .child(label.into())
+}
+
+fn cad_tool_divider(theme: &CreoTheme) -> gpui::Div {
+    div()
+        .w(px(1.0))
+        .h(logical_px(14.0))
+        .mx(logical_px(2.0))
+        .bg(to_rgba(theme.surface_border_subtle))
+}
+
+fn composer_config_chip(
+    id: &'static str,
+    value: &str,
+    theme: &CreoTheme,
+) -> gpui::Stateful<gpui::Div> {
+    let hover_fg = to_rgba(theme.text_primary);
+    div()
+        .id(id)
+        .flex()
+        .items_center()
+        .gap(logical_px(2.0))
+        .cursor_pointer()
+        .text_size(logical_px(11.0))
+        .text_color(to_rgba(theme.text_secondary))
+        .hover(move |s| s.text_color(hover_fg))
+        .child(value.to_string())
+        .child(
+            div()
+                .text_size(logical_px(9.5))
+                .text_color(to_rgba(theme.text_tertiary))
+                .child("▾"),
+        )
 }
 
 fn truncate_chars(s: &str, max_chars: usize) -> String {

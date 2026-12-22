@@ -80,23 +80,161 @@ impl GfpTheme {
         }
     }
 
-    pub fn from_saved(raw: Option<&str>) -> Self {
-        match raw.map(str::trim) {
-            Some("mint" | "mint-dark") => Self::Mint,
-            Some("sora" | "sora-dark") => Self::Sora,
-            Some("contrast" | "contrast-dark") => Self::Contrast,
-            _ => Self::OldSchool,
+    pub fn next(self) -> Self {
+        match self {
+            Self::OldSchool => Self::Mint,
+            Self::Mint => Self::Sora,
+            Self::Sora => Self::Contrast,
+            Self::Contrast => Self::OldSchool,
         }
     }
 
+    pub fn from_saved(raw: Option<&str>) -> Self {
+        Self::from_saved_with_mode(raw).0
+    }
+
+    pub fn from_saved_with_mode(raw: Option<&str>) -> (Self, bool) {
+        let s = raw.map(str::trim).unwrap_or("");
+        let dark = !s.ends_with("-light");
+        let base = s
+            .strip_suffix("-dark")
+            .or_else(|| s.strip_suffix("-light"))
+            .unwrap_or(s);
+        let theme = match base {
+            "mint" => Self::Mint,
+            "sora" => Self::Sora,
+            "contrast" => Self::Contrast,
+            _ => Self::OldSchool,
+        };
+        (theme, dark)
+    }
+
+    pub fn saved_id(self, dark: bool) -> String {
+        format!("{}-{}", self.id(), if dark { "dark" } else { "light" })
+    }
+
     pub fn creo_theme_id(self) -> CreoThemeId {
-        match self {
-            Self::OldSchool => CreoThemeId::OldschoolDark,
-            Self::Mint => CreoThemeId::MintDark,
-            Self::Sora => CreoThemeId::SoraDark,
-            Self::Contrast => CreoThemeId::ContrastDark,
+        self.creo_theme_id_with(true)
+    }
+
+    pub fn creo_theme_id_with(self, dark: bool) -> CreoThemeId {
+        match (self, dark) {
+            (Self::OldSchool, true) => CreoThemeId::OldschoolDark,
+            (Self::OldSchool, false) => CreoThemeId::OldschoolLight,
+            (Self::Mint, true) => CreoThemeId::MintDark,
+            (Self::Mint, false) => CreoThemeId::MintLight,
+            (Self::Sora, true) => CreoThemeId::SoraDark,
+            (Self::Sora, false) => CreoThemeId::SoraLight,
+            (Self::Contrast, true) => CreoThemeId::ContrastDark,
+            (Self::Contrast, false) => CreoThemeId::ContrastLight,
         }
     }
+}
+
+/// チャット下部コンポーザに表示するモデル・思考・モード設定（Pure Core）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EngineConfigState {
+    pub model: String,
+    pub thinking: String,
+    pub mode: String,
+}
+
+impl EngineConfigState {
+    pub fn default_for(engine: EngineKind) -> Self {
+        match engine {
+            EngineKind::Claude => Self {
+                model: "sonnet".into(),
+                thinking: "medium".into(),
+                mode: "auto".into(),
+            },
+            EngineKind::Agy => Self {
+                model: "Gemini Neon".into(),
+                thinking: "Medium".into(),
+                mode: "default".into(),
+            },
+            EngineKind::Codex => Self {
+                model: "gpt-5.4".into(),
+                thinking: "high".into(),
+                mode: "default".into(),
+            },
+        }
+    }
+
+    pub fn model_options(engine: EngineKind) -> &'static [(&'static str, &'static str)] {
+        match engine {
+            EngineKind::Claude => &[("sonnet", "Sonnet"), ("opus", "Opus"), ("haiku", "Haiku")],
+            EngineKind::Agy => &[
+                ("Gemini Neon", "Gemini Neon"),
+                ("Gemini Carbon", "Gemini Carbon"),
+                ("Gemini Helium", "Gemini Helium"),
+            ],
+            EngineKind::Codex => &[
+                ("gpt-5.4", "gpt-5.4"),
+                ("gpt-5.3-codex", "gpt-5.3-codex"),
+                ("o4-mini", "o4-mini"),
+            ],
+        }
+    }
+
+    pub fn thinking_options(engine: EngineKind) -> &'static [(&'static str, &'static str)] {
+        match engine {
+            EngineKind::Claude => &[("low", "素早く"), ("medium", "標準"), ("high", "じっくり")],
+            EngineKind::Agy => &[
+                ("Low", "素早く"),
+                ("Medium", "標準"),
+                ("High", "じっくり"),
+                ("XHigh", "徹底"),
+            ],
+            EngineKind::Codex => &[
+                ("low", "low"),
+                ("medium", "medium"),
+                ("high", "high"),
+                ("xhigh", "xhigh"),
+            ],
+        }
+    }
+
+    pub fn mode_options(engine: EngineKind) -> &'static [(&'static str, &'static str)] {
+        match engine {
+            EngineKind::Claude => &[
+                ("auto", "自動"),
+                ("acceptEdits", "自動編集"),
+                ("plan", "計画のみ"),
+                ("default", "確認あり"),
+            ],
+            EngineKind::Agy => &[("default", "通常"), ("plan", "計画")],
+            EngineKind::Codex => &[],
+        }
+    }
+
+    pub fn cycle_in(options: &[(&'static str, &'static str)], current: &str) -> String {
+        if options.is_empty() {
+            return current.to_string();
+        }
+        let idx = options
+            .iter()
+            .position(|(v, _)| *v == current)
+            .map(|i| (i + 1) % options.len())
+            .unwrap_or(0);
+        options[idx].0.to_string()
+    }
+
+    pub fn display_of(options: &[(&'static str, &'static str)], current: &str) -> String {
+        options
+            .iter()
+            .find(|(v, _)| *v == current)
+            .map(|(_, label)| (*label).to_string())
+            .unwrap_or_else(|| current.to_string())
+    }
+}
+
+/// 左レールのチャットツリーにぶら下げる会話サマリ（Pure Core）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConversationSummary {
+    pub key: String,
+    pub title: String,
+    pub engine: EngineKind,
+    pub active: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -423,9 +561,50 @@ mod tests {
     #[test]
     fn theme_round_trip_maps_all_four_gfp_themes() {
         for theme in GfpTheme::ALL {
-            assert_eq!(GfpTheme::from_saved(Some(theme.id())), theme);
+            for dark in [true, false] {
+                let saved = theme.saved_id(dark);
+                let (parsed, parsed_dark) = GfpTheme::from_saved_with_mode(Some(&saved));
+                assert_eq!(parsed, theme);
+                assert_eq!(parsed_dark, dark);
+                let _ = theme.creo_theme_id_with(dark);
+            }
         }
-        assert_eq!(GfpTheme::from_saved(Some("unknown")), GfpTheme::OldSchool);
-        assert_eq!(GfpTheme::from_saved(None), GfpTheme::OldSchool);
+        assert_eq!(
+            GfpTheme::from_saved_with_mode(Some("unknown")),
+            (GfpTheme::OldSchool, true)
+        );
+        assert_eq!(
+            GfpTheme::from_saved_with_mode(None),
+            (GfpTheme::OldSchool, true)
+        );
+        assert_eq!(GfpTheme::OldSchool.next(), GfpTheme::Mint);
+        assert_eq!(GfpTheme::Contrast.next(), GfpTheme::OldSchool);
+    }
+
+    #[test]
+    fn engine_config_state_cycles_and_formats_options() {
+        let claude = EngineConfigState::default_for(EngineKind::Claude);
+        let next_model = EngineConfigState::cycle_in(
+            EngineConfigState::model_options(EngineKind::Claude),
+            &claude.model,
+        );
+        assert_eq!(next_model, "opus");
+        assert_eq!(
+            EngineConfigState::display_of(
+                EngineConfigState::model_options(EngineKind::Claude),
+                &next_model
+            ),
+            "Opus"
+        );
+        // Codex の mode_options は空なので cycle_in は現在値を保持する
+        let codex = EngineConfigState::default_for(EngineKind::Codex);
+        assert!(EngineConfigState::mode_options(EngineKind::Codex).is_empty());
+        assert_eq!(
+            EngineConfigState::cycle_in(
+                EngineConfigState::mode_options(EngineKind::Codex),
+                &codex.mode
+            ),
+            codex.mode
+        );
     }
 }

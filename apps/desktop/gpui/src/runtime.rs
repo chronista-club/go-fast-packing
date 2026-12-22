@@ -3,6 +3,7 @@
 //! UI スレッド（GPUI）とは `RuntimeCmd` / `RuntimeEvent` の非同期チャネルのみで通信し、
 //! ファイル I/O・Agent CLI spawn・MCP 接続が描画フレームをブロックしない構造を保つ。
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -21,31 +22,61 @@ use gfp_desktop_core::plan_view::{self, PlanView};
 use tokio::sync::{Mutex, mpsc};
 
 use crate::cad_viewport::{self, CadDocumentBundle};
-use crate::chat_model::{GfpTheme, parse_engine_str};
+use crate::chat_model::{ConversationSummary, GfpTheme, parse_engine_str};
 
 #[derive(Debug, Clone)]
 pub enum RuntimeCmd {
     LoadInitial,
-    AttachProject { project_id: String },
-    ReloadCad { project_id: String },
-    Submit { project_id: String, text: String },
-    StopTurn { project_id: String },
-    SwitchEngine { engine: EngineKind },
-    NewConversation { project_id: String },
-    SetTheme { theme: GfpTheme },
+    AttachProject {
+        project_id: String,
+    },
+    SelectConversation {
+        project_id: String,
+        key: String,
+    },
+    ReloadCad {
+        project_id: String,
+    },
+    Submit {
+        project_id: String,
+        text: String,
+    },
+    StopTurn {
+        project_id: String,
+    },
+    SwitchEngine {
+        engine: EngineKind,
+    },
+    UpdateEngineConfig {
+        project_id: String,
+        engine: EngineKind,
+        model: String,
+        thinking: String,
+        mode: String,
+    },
+    NewConversation {
+        project_id: String,
+    },
+    SetTheme {
+        theme: GfpTheme,
+        dark: bool,
+    },
 }
 
 #[derive(Debug, Clone)]
 pub enum RuntimeEvent {
     InitialLoaded {
         projects: Vec<ProjectRow>,
+        conversations: HashMap<String, Vec<ConversationSummary>>,
         active_project_id: Option<String>,
         engine: EngineKind,
         theme: GfpTheme,
+        theme_dark: bool,
         settings_error: Option<String>,
     },
     ProjectsUpdated {
         projects: Vec<ProjectRow>,
+        conversations: HashMap<String, Vec<ConversationSummary>>,
         active_project_id: Option<String>,
     },
     ChatEvent {
@@ -92,6 +123,7 @@ struct BackendState {
     activity: TurnTracking,
     preferences: Preferences,
     active_project_id: String,
+    agy_config_intents: HashMap<String, Vec<(String, String)>>,
 }
 
 pub fn spawn_runtime() -> anyhow::Result<(RuntimeHandle, async_channel::Receiver<RuntimeEvent>)> {
@@ -117,6 +149,7 @@ pub fn spawn_runtime() -> anyhow::Result<(RuntimeHandle, async_channel::Receiver
                     activity: TurnTracking::default(),
                     preferences: prefs,
                     active_project_id: String::new(),
+                    agy_config_intents: HashMap::new(),
                 }));
 
                 while let Some(cmd) = cmd_rx.recv().await {
@@ -150,6 +183,61 @@ fn resolve_engine(view: Option<&ProjectView>, fallback: EngineKind) -> EngineKin
         .unwrap_or(fallback)
 }
 
+fn collect_conversations(
+    store: &std::sync::Mutex<ProjectStore>,
+    projects: &[ProjectRow],
+) -> HashMap<String, Vec<ConversationSummary>> {
+    let Ok(s) = store.lock() else {
+        return HashMap::new();
+    };
+    let mut map = HashMap::with_capacity(projects.len());
+    for p in projects {
+        let fallback_eng = parse_engine_str(&p.engine).unwrap_or(EngineKind::Claude);
+        let sessions = s.conversations(&p.id);
+        let mut items: Vec<ConversationSummary> = sessions
+            .into_iter()
+            .enumerate()
+            .map(|(idx, meta)| {
+                let key = meta.key.clone().unwrap_or_else(|| "legacy".to_string());
+                let title = meta
+                    .title
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|t| !t.is_empty())
+                    .map(ToString::to_string)
+                    .unwrap_or_else(|| {
+                        if idx == 0 {
+                            "メインチャット".to_string()
+                        } else {
+                            format!("チャット {}", idx + 1)
+                        }
+                    });
+                let engine = meta
+                    .engine
+                    .as_deref()
+                    .and_then(parse_engine_str)
+                    .unwrap_or(fallback_eng);
+                ConversationSummary {
+                    key,
+                    title,
+                    engine,
+                    active: idx == 0,
+                }
+            })
+            .collect();
+        if items.is_empty() {
+            items.push(ConversationSummary {
+                key: "legacy".to_string(),
+                title: "メインチャット".to_string(),
+                engine: fallback_eng,
+                active: true,
+            });
+        }
+        map.insert(p.id.clone(), items);
+    }
+    map
+}
+
 async fn handle_cmd(
     cmd: RuntimeCmd,
     state: Arc<Mutex<BackendState>>,
@@ -160,24 +248,30 @@ async fn handle_cmd(
     match cmd {
         RuntimeCmd::LoadInitial => {
             let projects = store.lock().map(|s| s.list()).unwrap_or_default();
+            let conversations = collect_conversations(&store, &projects);
             let active = projects.first().map(|p| p.id.clone());
-            let (engine, theme, settings_error) = {
+            let (engine, theme, theme_dark, settings_error) = {
                 let mut st = state.lock().await;
                 if let Some(id) = &active {
                     st.active_project_id = id.clone();
                 }
+                let (theme, theme_dark) =
+                    GfpTheme::from_saved_with_mode(st.preferences.theme.as_deref());
                 (
                     st.preferences.engine,
-                    GfpTheme::from_saved(st.preferences.theme.as_deref()),
+                    theme,
+                    theme_dark,
                     st.preferences.error.clone(),
                 )
             };
             let _ = ev_tx
                 .send(RuntimeEvent::InitialLoaded {
                     projects,
+                    conversations,
                     active_project_id: active.clone(),
                     engine,
                     theme,
+                    theme_dark,
                     settings_error,
                 })
                 .await;
@@ -186,6 +280,109 @@ async fn handle_cmd(
             }
         }
         RuntimeCmd::AttachProject { project_id } => {
+            attach_project(project_id, state, store, ev_tx).await;
+        }
+        RuntimeCmd::SelectConversation { project_id, key } => {
+            let (already_active, current_engine) = store
+                .lock()
+                .ok()
+                .and_then(|s| s.view(&project_id))
+                .map(|v| {
+                    let cur_key = v.conversation_key.as_deref().unwrap_or("legacy");
+                    let eng = v.engine.as_deref().and_then(parse_engine_str);
+                    (cur_key == key, eng)
+                })
+                .unwrap_or((false, None));
+
+            if already_active {
+                let need_attach = {
+                    let mut st = state.lock().await;
+                    if let Some(eng) = current_engine
+                        && st.preferences.engine != eng
+                    {
+                        let _ = st.preferences.save(eng);
+                    }
+                    st.active_project_id != project_id
+                };
+                if let Some(eng) = current_engine {
+                    let _ = ev_tx
+                        .send(RuntimeEvent::EngineChanged {
+                            engine: eng,
+                            error: None,
+                        })
+                        .await;
+                }
+                if need_attach {
+                    attach_project(project_id, state, store, ev_tx).await;
+                }
+                return;
+            }
+
+            let (busy, need_attach) = {
+                let st = state.lock().await;
+                (
+                    st.activity.is_busy(&project_id),
+                    st.active_project_id != project_id,
+                )
+            };
+            if busy {
+                if need_attach {
+                    attach_project(project_id.clone(), state, store, ev_tx.clone()).await;
+                }
+                let _ = ev_tx
+                    .send(RuntimeEvent::ChatEvent {
+                        project_id,
+                        event: EchoesEvent::Notice {
+                            message: "応答中は会話を切り替えられません。".into(),
+                        },
+                    })
+                    .await;
+                return;
+            }
+
+            let removed = {
+                let mut st = state.lock().await;
+                let old = st.pool.remove(&project_id);
+                if old.is_some() {
+                    st.activity.retire_host(&project_id);
+                }
+                old
+            };
+            if let Some(mut host) = removed {
+                host.stop().await;
+            }
+            let selected_engine = if let Ok(mut s) = store.lock() {
+                if let Err(e) = s.select_conversation(&project_id, &key) {
+                    tracing::warn!("会話切替失敗: {e}");
+                }
+                s.view(&project_id)
+                    .and_then(|v| v.engine.as_deref().and_then(parse_engine_str))
+            } else {
+                None
+            };
+            if let Some(eng) = selected_engine {
+                {
+                    let mut st = state.lock().await;
+                    if st.preferences.engine != eng {
+                        let _ = st.preferences.save(eng);
+                    }
+                }
+                let _ = ev_tx
+                    .send(RuntimeEvent::EngineChanged {
+                        engine: eng,
+                        error: None,
+                    })
+                    .await;
+            }
+            let projects = store.lock().map(|s| s.list()).unwrap_or_default();
+            let conversations = collect_conversations(&store, &projects);
+            let _ = ev_tx
+                .send(RuntimeEvent::ProjectsUpdated {
+                    projects,
+                    conversations,
+                    active_project_id: Some(project_id.clone()),
+                })
+                .await;
             attach_project(project_id, state, store, ev_tx).await;
         }
         RuntimeCmd::ReloadCad { project_id } => {
@@ -234,6 +431,60 @@ async fn handle_cmd(
                 .send(RuntimeEvent::EngineChanged { engine, error: err })
                 .await;
         }
+        RuntimeCmd::UpdateEngineConfig {
+            project_id,
+            engine,
+            model,
+            thinking,
+            mode,
+        } => {
+            if let Ok(mut s) = store.lock() {
+                match engine {
+                    EngineKind::Claude => {
+                        s.set_model(&project_id, Some(model.clone()));
+                        s.set_permission_mode(&project_id, Some(mode.clone()));
+                    }
+                    EngineKind::Codex => {
+                        let conv_key = s
+                            .view(&project_id)
+                            .and_then(|v| v.conversation_key)
+                            .unwrap_or_else(|| "legacy".to_string());
+                        let sel = gfp_desktop_core::echoes::CodexSelection {
+                            model: model.clone(),
+                            effort: thinking.clone(),
+                        };
+                        if let Err(e) = s.set_codex_selection(&project_id, &conv_key, sel) {
+                            tracing::warn!("Codex selection 保存失敗: {e}");
+                        }
+                    }
+                    EngineKind::Agy => {}
+                }
+            }
+            let mut st = state.lock().await;
+            if engine == EngineKind::Agy {
+                st.agy_config_intents.insert(
+                    project_id.clone(),
+                    vec![
+                        ("model".into(), model.clone()),
+                        ("thought_level".into(), thinking.clone()),
+                        ("mode".into(), mode.clone()),
+                    ],
+                );
+            }
+            match st.pool.get(&project_id) {
+                Some(ChatHost::Claude(host)) if engine == EngineKind::Claude => {
+                    if let Err(e) = host.set_permission_mode(&mode).await {
+                        tracing::warn!("Claude permission_mode 切替失敗: {e}");
+                    }
+                }
+                Some(ChatHost::Agy(host)) if engine == EngineKind::Agy => {
+                    let _ = host.set_config("model", &model).await;
+                    let _ = host.set_config("thought_level", &thinking).await;
+                    let _ = host.set_config("mode", &mode).await;
+                }
+                _ => {}
+            }
+        }
         RuntimeCmd::NewConversation { project_id } => {
             let removed = {
                 let mut st = state.lock().await;
@@ -279,9 +530,11 @@ async fn handle_cmd(
                 return;
             }
             let projects = store.lock().map(|s| s.list()).unwrap_or_default();
+            let conversations = collect_conversations(&store, &projects);
             let _ = ev_tx
                 .send(RuntimeEvent::ProjectsUpdated {
                     projects,
+                    conversations,
                     active_project_id: Some(project_id.clone()),
                 })
                 .await;
@@ -298,9 +551,9 @@ async fn handle_cmd(
                 })
                 .await;
         }
-        RuntimeCmd::SetTheme { theme } => {
+        RuntimeCmd::SetTheme { theme, dark } => {
             let mut st = state.lock().await;
-            if let Err(e) = st.preferences.save_theme(theme.id().to_string()) {
+            if let Err(e) = st.preferences.save_theme(theme.saved_id(dark)) {
                 tracing::warn!("テーマ保存失敗: {e}");
             }
         }
@@ -501,9 +754,11 @@ async fn submit_message(
         Ok(true) => {
             st.activity.retire_host(&project_id);
             let projects = store.lock().map(|s| s.list()).unwrap_or_default();
+            let conversations = collect_conversations(&store, &projects);
             let _ = ev_tx
                 .send(RuntimeEvent::ProjectsUpdated {
                     projects,
+                    conversations,
                     active_project_id: Some(project_id.clone()),
                 })
                 .await;
@@ -578,7 +833,10 @@ async fn submit_message(
                 claude_cli_path: None,
                 policy,
                 system_prompt_file: Some(workspace::rules_file()).filter(|p| p.is_file()),
-                permission_mode: DEFAULT_PERMISSION_MODE.to_string(),
+                permission_mode: view
+                    .as_ref()
+                    .and_then(|v| v.permission_mode.clone())
+                    .unwrap_or_else(|| DEFAULT_PERMISSION_MODE.to_string()),
                 mcp: project_mcp,
                 recorder,
             })
@@ -587,7 +845,11 @@ async fn submit_message(
                 cwd: cwd.clone(),
                 project: project_id.clone(),
                 resume_session_id: resume,
-                config_intent: Vec::new(),
+                config_intent: st
+                    .agy_config_intents
+                    .get(&project_id)
+                    .cloned()
+                    .unwrap_or_default(),
                 mcp: project_mcp,
                 rules: rules_text,
                 recorder,
@@ -732,7 +994,7 @@ async fn submit_message(
                     view.as_ref()
                         .map(|v| v.codex_permission)
                         .unwrap_or_default(),
-                    None,
+                    view.as_ref().and_then(|v| v.codex_selection.clone()),
                 )
                 .await
             }
