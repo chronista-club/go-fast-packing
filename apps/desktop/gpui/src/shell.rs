@@ -5,25 +5,51 @@
 //! - Center Stage: 選択案件の概要・図面サマリ（Phase 2 で `cad-render` wgpu ビューポートを直結）
 //! - Right Panel: チャットパネル（Claude / Gemini / Codex 切替・`CreoTextarea`・`今すぐ送信` / `応答後に送信`・停止）
 
+use std::cell::Cell;
 use std::collections::HashMap;
+use std::rc::Rc;
+use std::sync::Arc;
 
+use cad_render::camera::Camera;
 use creo_ui_gpui::{
     CreoAppThemeExt, CreoButton, CreoButtonSize, CreoButtonVariant, CreoTextarea, CreoTheme,
-    TextareaSubmitMode, logical_px, to_rgba,
+    TextareaSubmitMode, logical_px, to_hsla, to_rgba,
 };
 use gfp_desktop_core::echoes::{EngineKind, ProjectRow};
 use gfp_desktop_core::plan_view::PlanView;
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AppContext, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement,
-    ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Window, div, px,
+    AppContext, Bounds, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, ParentElement,
+    PathBuilder, Pixels, Point, Render, RenderImage, ScrollDelta, ScrollEvent, SharedString,
+    StatefulInteractiveElement, Styled, StyledImage, Window, canvas, div, img, point, px,
 };
 
+use crate::cad_viewport::{
+    CadDocumentBundle, CadFloorScene, CadGpuRenderer, CadRenderRequest, CanvasAppearance,
+    PickedElement, hit_test, mention_prompt, palette_from_creo_theme,
+};
 use crate::chat_model::{
     AssistantBlock, ChatTurn, ComposerMode, GfpTheme, ProjectChatState, ScreenId, composer_mode_of,
     engine_label, parse_engine_str,
 };
 use crate::runtime::{RuntimeCmd, RuntimeEvent, RuntimeHandle};
+
+const DRAG_SLOP_PX: f32 = 4.0;
+const MIN_CAD_SCALE: f32 = 0.004;
+const MAX_CAD_SCALE: f32 = 4.0;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct CadFrameKey {
+    revision: u64,
+    doc_path: String,
+    floor: String,
+    appearance: CanvasAppearance,
+    theme: GfpTheme,
+    width: u32,
+    height: u32,
+    cam_bits: [u32; 3],
+}
 
 pub struct GfpShell {
     runtime: RuntimeHandle,
@@ -36,6 +62,19 @@ pub struct GfpShell {
     settings_error: Option<String>,
     chats: HashMap<String, ProjectChatState>,
     plans: HashMap<String, PlanView>,
+    plan_gens: HashMap<String, u64>,
+    cad_bundles: HashMap<String, CadDocumentBundle>,
+    cad_bundle_gens: HashMap<String, u64>,
+    cad_floor: Option<String>,
+    cad_appearance: CanvasAppearance,
+    cad_camera: Option<Camera>,
+    cad_viewport_bounds: Rc<Cell<Bounds<Pixels>>>,
+    cad_drag: Option<(Point<Pixels>, Camera, bool)>,
+    cad_picked: Option<PickedElement>,
+    cad_gpu: Option<CadGpuRenderer>,
+    cad_frame: Option<Arc<RenderImage>>,
+    cad_frame_key: Option<CadFrameKey>,
+    cad_render_error: Option<String>,
     composer: Entity<CreoTextarea>,
 }
 
@@ -93,12 +132,25 @@ impl GfpShell {
             focus_handle: cx.focus_handle(),
             projects: Vec::new(),
             active_project_id: None,
-            active_screen: ScreenId::Home,
+            active_screen: ScreenId::Cad,
             engine: EngineKind::Claude,
             theme: GfpTheme::OldSchool,
             settings_error: None,
             chats: HashMap::new(),
             plans: HashMap::new(),
+            plan_gens: HashMap::new(),
+            cad_bundles: HashMap::new(),
+            cad_bundle_gens: HashMap::new(),
+            cad_floor: None,
+            cad_appearance: CanvasAppearance::Theme,
+            cad_camera: None,
+            cad_viewport_bounds: Rc::new(Cell::new(Bounds::default())),
+            cad_drag: None,
+            cad_picked: None,
+            cad_gpu: CadGpuRenderer::new(),
+            cad_frame: None,
+            cad_frame_key: None,
+            cad_render_error: None,
             composer,
         }
     }
@@ -149,8 +201,52 @@ impl GfpShell {
                     chat.stopping = false;
                 }
             }
-            RuntimeEvent::PlanLoaded { project_id, view } => {
-                self.plans.insert(project_id, view);
+            RuntimeEvent::PlanLoaded {
+                project_id,
+                generation,
+                view,
+            } => {
+                if self.plan_gens.get(&project_id).copied().unwrap_or(0) <= generation {
+                    self.plan_gens.insert(project_id.clone(), generation);
+                    self.plans.insert(project_id, view);
+                }
+            }
+            RuntimeEvent::CadBundleLoaded {
+                project_id,
+                generation,
+                bundle,
+            } => {
+                if self.cad_bundle_gens.get(&project_id).copied().unwrap_or(0) > generation {
+                    return;
+                }
+                self.cad_bundle_gens.insert(project_id.clone(), generation);
+                let is_active = self.active_project_id.as_deref() == Some(project_id.as_str());
+                match bundle {
+                    Some(b) => {
+                        if is_active {
+                            let floor_exists = self
+                                .cad_floor
+                                .as_deref()
+                                .is_some_and(|f| b.floors.iter().any(|fl| fl.floor == f));
+                            if !floor_exists {
+                                self.cad_floor = b.floors.first().map(|fl| fl.floor.clone());
+                                self.cad_camera = None;
+                                self.cad_picked = None;
+                            }
+                            self.cad_frame_key = None;
+                        }
+                        self.cad_bundles.insert(project_id, b);
+                    }
+                    None => {
+                        self.cad_bundles.remove(&project_id);
+                        if is_active {
+                            self.cad_floor = None;
+                            self.cad_camera = None;
+                            self.cad_picked = None;
+                            self.cad_frame_key = None;
+                        }
+                    }
+                }
             }
             RuntimeEvent::EngineChanged { engine, error } => {
                 self.engine = engine;
@@ -201,7 +297,150 @@ impl GfpShell {
             return;
         }
         self.active_project_id = Some(project_id.clone());
+        self.cad_floor = self
+            .cad_bundles
+            .get(&project_id)
+            .and_then(|b| b.floors.first().map(|f| f.floor.clone()));
+        self.cad_camera = None;
+        self.cad_picked = None;
+        self.cad_frame_key = None;
         self.runtime.send(RuntimeCmd::AttachProject { project_id });
+        cx.notify();
+    }
+
+    fn active_cad_bundle(&self) -> Option<&CadDocumentBundle> {
+        let id = self.active_project_id.as_deref()?;
+        self.cad_bundles.get(id)
+    }
+
+    fn active_cad_floor(&self) -> Option<&CadFloorScene> {
+        let bundle = self.active_cad_bundle()?;
+        if let Some(name) = self.cad_floor.as_deref()
+            && let Some(fl) = bundle.floors.iter().find(|f| f.floor == name)
+        {
+            return Some(fl);
+        }
+        bundle.floors.first()
+    }
+
+    fn viewport_px(&self) -> [f32; 2] {
+        let b = self.cad_viewport_bounds.get();
+        let w = f32::from(b.size.width).max(1.0);
+        let h = f32::from(b.size.height).max(1.0);
+        [w, h]
+    }
+
+    fn effective_cad_camera(&self, floor: &CadFloorScene) -> Camera {
+        if let Some(cam) = self.cad_camera {
+            return cam;
+        }
+        let vp = self.viewport_px();
+        let size_mm = [
+            (floor.list.view_box[2] as f32).max(1.0),
+            (floor.list.view_box[3] as f32).max(1.0),
+        ];
+        Camera::fit(size_mm, vp)
+    }
+
+    fn ensure_cad_frame(&mut self, theme: &CreoTheme, window: &mut Window) {
+        let Some(bundle) = self.active_cad_bundle().cloned() else {
+            if let Some(old) = self.cad_frame.take() {
+                let _ = window.drop_image(old);
+            }
+            self.cad_frame_key = None;
+            return;
+        };
+        let Some(floor) = self.active_cad_floor().cloned() else {
+            if let Some(old) = self.cad_frame.take() {
+                let _ = window.drop_image(old);
+            }
+            self.cad_frame_key = None;
+            return;
+        };
+        let vp = self.viewport_px();
+        if vp[0] < 8.0 || vp[1] < 8.0 {
+            return;
+        }
+        let scale_factor = window.scale_factor().clamp(1.0, 2.0);
+        // 4096px テクスチャ上限に収まるよう X/Y 共通の実効倍率で揃え、
+        // wgpu 出力画像と GPUI オーバーレイのアスペクト比・座標を完全一致させる
+        let effective_scale = scale_factor.min(4096.0 / vp[0]).min(4096.0 / vp[1]);
+        let pw = (vp[0] * effective_scale).round().clamp(1.0, 4096.0) as u32;
+        let ph = (vp[1] * effective_scale).round().clamp(1.0, 4096.0) as u32;
+        let cam_logical = self.effective_cad_camera(&floor);
+        let cam_bits = [
+            cam_logical.center[0].to_bits(),
+            cam_logical.center[1].to_bits(),
+            cam_logical.px_per_mm.to_bits(),
+        ];
+        let key = CadFrameKey {
+            revision: bundle.revision,
+            doc_path: bundle.path.clone(),
+            floor: floor.floor.clone(),
+            appearance: self.cad_appearance,
+            theme: self.theme,
+            width: pw,
+            height: ph,
+            cam_bits,
+        };
+        if self.cad_frame_key.as_ref() == Some(&key) && self.cad_frame.is_some() {
+            return;
+        }
+        let Some(gpu) = self.cad_gpu.as_mut() else {
+            self.cad_render_error = Some("wgpu ヘッドレスデバイスを初期化できませんでした".into());
+            return;
+        };
+        let palette = palette_from_creo_theme(theme);
+        let cam_device = Camera {
+            center: cam_logical.center,
+            px_per_mm: cam_logical.px_per_mm * effective_scale,
+        };
+        match gpu.render_frame(&CadRenderRequest {
+            revision: bundle.revision,
+            doc_path: &bundle.path,
+            floor: &floor,
+            appearance: self.cad_appearance,
+            theme_id: self.theme.id(),
+            palette: &palette,
+            camera: cam_device,
+            width: pw,
+            height: ph,
+        }) {
+            Ok(next_img) => {
+                if let Some(old) = self.cad_frame.replace(next_img) {
+                    let _ = window.drop_image(old);
+                }
+                self.cad_frame_key = Some(key);
+                self.cad_render_error = None;
+            }
+            Err(err) => {
+                self.cad_render_error = Some(format!("図面 GPU 描画エラー: {err}"));
+            }
+        }
+    }
+
+    fn insert_mention_into_composer(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let Some(picked) = self.cad_picked.clone() else {
+            return;
+        };
+        let Some(bundle) = self.active_cad_bundle() else {
+            return;
+        };
+        let Some(floor) = self.active_cad_floor() else {
+            return;
+        };
+        let snippet = mention_prompt(&bundle.path, &floor.floor, &picked);
+        let existing = self.composer.read(cx).text().to_string();
+        let next = if existing.trim().is_empty() {
+            snippet
+        } else if existing.ends_with('\n') {
+            format!("{existing}{snippet}")
+        } else {
+            format!("{existing}\n{snippet}")
+        };
+        self.composer.update(cx, |input, cx| {
+            input.set_text(next, window, cx);
+        });
         cx.notify();
     }
 
@@ -443,7 +682,15 @@ impl GfpShell {
             )
     }
 
-    fn render_center_stage(&self, theme: &CreoTheme) -> impl IntoElement {
+    fn render_center_stage(
+        &mut self,
+        theme: &CreoTheme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        if self.active_screen == ScreenId::Cad {
+            return self.render_cad_stage(theme, window, cx).into_any_element();
+        }
         let project = self.active_project();
         let plan_summary = self
             .active_project_id
@@ -494,7 +741,7 @@ impl GfpShell {
                             .text_size(logical_px(12.0))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(to_rgba(theme.text_secondary))
-                            .child("Design 50 Phase 1 — GPUI ネイティブシェル並走モード"),
+                            .child("Design 50 — GPUI ネイティブシェル"),
                     )
                     .child(
                         div()
@@ -507,9 +754,431 @@ impl GfpShell {
                             .text_size(logical_px(12.0))
                             .text_color(to_rgba(theme.text_tertiary))
                             .child(
-                                "Phase 2 でこの中央エリアに cad-render (wgpu) 2D CAD ビューポート＋ GPUI オーバーレイを直結します。",
+                                "上部ナビの「CAD」から cad-render (wgpu) 2D ビューポートを開けます（Phase 3〜4 で資料・積算・納品を順次移植予定）。",
                             ),
                     ),
+            )
+            .into_any_element()
+    }
+
+    fn render_cad_stage(
+        &mut self,
+        theme: &CreoTheme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        self.ensure_cad_frame(theme, window);
+        let bundle = self.active_cad_bundle().cloned();
+        let active_floor = self.active_cad_floor().cloned();
+        let floor_names: Vec<String> = bundle
+            .as_ref()
+            .map(|b| b.floors.iter().map(|f| f.floor.clone()).collect())
+            .unwrap_or_default();
+        let active_floor_name = active_floor.as_ref().map(|f| f.floor.clone());
+        let doc_path = bundle
+            .as_ref()
+            .map(|b| b.path.clone())
+            .unwrap_or_else(|| "GFP/plan.gfp".to_string());
+        let warning_count = bundle.as_ref().map(|b| b.warnings.len()).unwrap_or(0);
+        let parse_error = bundle.as_ref().and_then(|b| b.parse_error.clone());
+        let frame = self.cad_frame.clone();
+        let bounds_cell = Rc::clone(&self.cad_viewport_bounds);
+        let picked = self.cad_picked.clone();
+        let picked_poly: Option<Vec<[f64; 2]>> = picked.as_ref().map(|p| p.polygon().to_vec());
+        let overlay_cam = active_floor.as_ref().map(|f| self.effective_cad_camera(f));
+        let overlay_origin = active_floor
+            .as_ref()
+            .map(|f| [f.list.view_box[0], f.list.view_box[1]]);
+        let highlight_color = to_hsla(theme.brand_primary);
+        let highlight_fill = gpui::hsla(
+            highlight_color.h,
+            highlight_color.s,
+            highlight_color.l,
+            0.22,
+        );
+        let canvas_bg = match self.cad_appearance {
+            CanvasAppearance::Theme => to_rgba(theme.surface_bg_base),
+            CanvasAppearance::Paper => gpui::rgba(0xffffffff),
+        };
+        let active_pid = self.active_project_id.clone();
+
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w(px(0.0))
+            .h_full()
+            .bg(to_rgba(theme.surface_bg_base))
+            // CAD Toolbar
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .px(logical_px(12.0))
+                    .py(logical_px(6.0))
+                    .bg(to_rgba(theme.surface_bg_subtle))
+                    .border_b_1()
+                    .border_color(to_rgba(theme.surface_border_subtle))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(logical_px(6.0))
+                            .child(
+                                div()
+                                    .text_size(logical_px(12.0))
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(to_rgba(theme.text_primary))
+                                    .child(doc_path),
+                            )
+                            .children(floor_names.into_iter().map(|fl| {
+                                let is_cur = active_floor_name.as_deref() == Some(fl.as_str());
+                                let fl_click = fl.clone();
+                                CreoButton::new(
+                                    SharedString::from(format!("cad-fl-{fl}")),
+                                    fl,
+                                )
+                                .variant(if is_cur {
+                                    CreoButtonVariant::Primary
+                                } else {
+                                    CreoButtonVariant::Ghost
+                                })
+                                .size(CreoButtonSize::S)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.cad_floor = Some(fl_click.clone());
+                                    this.cad_camera = None;
+                                    this.cad_picked = None;
+                                    this.cad_frame_key = None;
+                                    cx.notify();
+                                }))
+                            })),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(logical_px(4.0))
+                            .child(
+                                CreoButton::new(
+                                    "cad-appearance",
+                                    match self.cad_appearance {
+                                        CanvasAppearance::Theme => "白紙",
+                                        CanvasAppearance::Paper => "テーマ",
+                                    },
+                                )
+                                .variant(CreoButtonVariant::Ghost)
+                                .size(CreoButtonSize::S)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.cad_appearance = match this.cad_appearance {
+                                        CanvasAppearance::Theme => CanvasAppearance::Paper,
+                                        CanvasAppearance::Paper => CanvasAppearance::Theme,
+                                    };
+                                    this.cad_frame_key = None;
+                                    cx.notify();
+                                })),
+                            )
+                            .child(
+                                CreoButton::new("cad-zoom-out", "−")
+                                    .variant(CreoButtonVariant::Ghost)
+                                    .size(CreoButtonSize::S)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        if let Some(fl) = this.active_cad_floor().cloned() {
+                                            let vp = this.viewport_px();
+                                            let cam = this.effective_cad_camera(&fl);
+                                            this.cad_camera = Some(cam.zoom_at(
+                                                0.8,
+                                                [vp[0] / 2.0, vp[1] / 2.0],
+                                                vp,
+                                                MIN_CAD_SCALE,
+                                                MAX_CAD_SCALE,
+                                            ));
+                                            cx.notify();
+                                        }
+                                    })),
+                            )
+                            .child(
+                                CreoButton::new("cad-fit", "全体")
+                                    .variant(CreoButtonVariant::Ghost)
+                                    .size(CreoButtonSize::S)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.cad_camera = None;
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                CreoButton::new("cad-zoom-in", "+")
+                                    .variant(CreoButtonVariant::Ghost)
+                                    .size(CreoButtonSize::S)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        if let Some(fl) = this.active_cad_floor().cloned() {
+                                            let vp = this.viewport_px();
+                                            let cam = this.effective_cad_camera(&fl);
+                                            this.cad_camera = Some(cam.zoom_at(
+                                                1.25,
+                                                [vp[0] / 2.0, vp[1] / 2.0],
+                                                vp,
+                                                MIN_CAD_SCALE,
+                                                MAX_CAD_SCALE,
+                                            ));
+                                            cx.notify();
+                                        }
+                                    })),
+                            )
+                            .child(
+                                CreoButton::new("cad-reload", "再読込")
+                                    .variant(CreoButtonVariant::Ghost)
+                                    .size(CreoButtonSize::S)
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        if let Some(pid) = active_pid.clone() {
+                                            this.runtime.send(RuntimeCmd::ReloadCad {
+                                                project_id: pid,
+                                            });
+                                            cx.notify();
+                                        }
+                                    })),
+                            ),
+                    ),
+            )
+            // Error banner if any
+            .when_some(
+                parse_error.clone().or_else(|| self.cad_render_error.clone()),
+                |el, err| {
+                    el.child(
+                        div()
+                            .px(logical_px(12.0))
+                            .py(logical_px(6.0))
+                            .bg(to_rgba(theme.semantic_error_subtle))
+                            .text_size(logical_px(12.0))
+                            .text_color(to_rgba(theme.semantic_error_text))
+                            .child(err),
+                    )
+                },
+            )
+            // 2-Layer Viewport: wgpu RenderImage (bottom) + GPUI canvas overlay (top)
+            .child(
+                div()
+                    .id("cad-wgpu-viewport")
+                    .relative()
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .overflow_hidden()
+                    .bg(canvas_bg)
+                    .cursor_grab()
+                    .on_scroll(cx.listener(|this, ev: &ScrollEvent, _, cx| {
+                        let Some(fl) = this.active_cad_floor().cloned() else {
+                            return;
+                        };
+                        let dy = match ev.delta {
+                            ScrollDelta::Lines(d) => d.y * 24.0,
+                            ScrollDelta::Pixels(d) => f32::from(d.y),
+                        };
+                        if dy.abs() < 1e-3 {
+                            return;
+                        }
+                        let b = this.cad_viewport_bounds.get();
+                        let vp = this.viewport_px();
+                        let cursor = [
+                            f32::from(ev.position.x - b.origin.x),
+                            f32::from(ev.position.y - b.origin.y),
+                        ];
+                        let factor = (dy * 0.0025).exp().clamp(0.5, 2.0);
+                        let cam = this.effective_cad_camera(&fl);
+                        this.cad_camera = Some(cam.zoom_at(
+                            factor,
+                            cursor,
+                            vp,
+                            MIN_CAD_SCALE,
+                            MAX_CAD_SCALE,
+                        ));
+                        cx.notify();
+                    }))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, ev: &MouseDownEvent, _, _| {
+                            if let Some(fl) = this.active_cad_floor().cloned() {
+                                let cam = this.effective_cad_camera(&fl);
+                                this.cad_drag = Some((ev.position, cam, false));
+                            }
+                        }),
+                    )
+                    .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {
+                        let Some((start_pos, start_cam, mut dragged)) = this.cad_drag else {
+                            return;
+                        };
+                        if !ev.dragging() {
+                            this.cad_drag = None;
+                            return;
+                        }
+                        let dx = f32::from(ev.position.x - start_pos.x);
+                        let dy = f32::from(ev.position.y - start_pos.y);
+                        if !dragged && dx.hypot(dy) > DRAG_SLOP_PX {
+                            dragged = true;
+                        }
+                        if dragged {
+                            this.cad_drag = Some((start_pos, start_cam, true));
+                            this.cad_camera = Some(start_cam.pan_px([dx, dy]));
+                            cx.notify();
+                        }
+                    }))
+                    .on_mouse_up(
+                        MouseButton::Left,
+                        cx.listener(|this, ev: &MouseUpEvent, _, cx| {
+                            let Some((_, _, dragged)) = this.cad_drag.take() else {
+                                return;
+                            };
+                            if dragged {
+                                return;
+                            }
+                            let Some(fl) = this.active_cad_floor().cloned() else {
+                                return;
+                            };
+                            let b = this.cad_viewport_bounds.get();
+                            let vp = this.viewport_px();
+                            let cam = this.effective_cad_camera(&fl);
+                            let local = [
+                                f32::from(ev.position.x - b.origin.x),
+                                f32::from(ev.position.y - b.origin.y),
+                            ];
+                            let rel_mm = cam.from_px(local, vp);
+                            let world = [
+                                rel_mm[0] as f64 + fl.list.view_box[0],
+                                rel_mm[1] as f64 + fl.list.view_box[1],
+                            ];
+                            this.cad_picked = hit_test(&fl.geometry, world);
+                            cx.notify();
+                        }),
+                    )
+                    .when_some(frame, |el, frame_img| {
+                        el.child(
+                            img(frame_img)
+                                .size_full()
+                                .object_fit(ObjectFit::Fill),
+                        )
+                    })
+                    .when(active_floor.is_none() && parse_error.is_none(), |el| {
+                        el.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .size_full()
+                                .text_size(logical_px(13.0))
+                                .text_color(to_rgba(theme.text_tertiary))
+                                .child("図面文書（GFP/plan.gfp）はまだありません。右のチャットから Agent に作図を頼めます。"),
+                        )
+                    })
+                    .child(
+                        canvas(
+                            move |bounds, window, _cx| {
+                                let prev = bounds_cell.get();
+                                if prev != bounds {
+                                    bounds_cell.set(bounds);
+                                    window.refresh();
+                                }
+                            },
+                            move |bounds, _, window, _cx| {
+                                let (Some(poly), Some(cam), Some(origin)) =
+                                    (&picked_poly, overlay_cam, overlay_origin)
+                                else {
+                                    return;
+                                };
+                                if poly.len() < 3 {
+                                    return;
+                                }
+                                let vp = [
+                                    f32::from(bounds.size.width).max(1.0),
+                                    f32::from(bounds.size.height).max(1.0),
+                                ];
+                                let pts: Vec<Point<Pixels>> = poly
+                                    .iter()
+                                    .map(|[x, y]| {
+                                        let p = cam.to_px(
+                                            [(*x - origin[0]) as f32, (*y - origin[1]) as f32],
+                                            vp,
+                                        );
+                                        point(bounds.origin.x + px(p[0]), bounds.origin.y + px(p[1]))
+                                    })
+                                    .collect();
+                                let mut fill_builder = PathBuilder::fill();
+                                fill_builder.move_to(pts[0]);
+                                for p in &pts[1..] {
+                                    fill_builder.line_to(*p);
+                                }
+                                fill_builder.close();
+                                if let Ok(path) = fill_builder.build() {
+                                    window.paint_path(path, highlight_fill);
+                                }
+                                let mut stroke_builder = PathBuilder::stroke(px(2.0));
+                                stroke_builder.move_to(pts[0]);
+                                for p in &pts[1..] {
+                                    stroke_builder.line_to(*p);
+                                }
+                                stroke_builder.close();
+                                if let Ok(path) = stroke_builder.build() {
+                                    window.paint_path(path, highlight_color);
+                                }
+                            },
+                        )
+                        .absolute()
+                        .inset_0()
+                        .size_full(),
+                    ),
+            )
+            // Bottom HUD bar
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .px(logical_px(12.0))
+                    .py(logical_px(6.0))
+                    .bg(to_rgba(theme.surface_bg_subtle))
+                    .border_t_1()
+                    .border_color(to_rgba(theme.surface_border_subtle))
+                    .child(
+                        div()
+                            .text_size(logical_px(12.0))
+                            .text_color(to_rgba(theme.text_secondary))
+                            .child(match &picked {
+                                Some(p) => format!("選択中: {}", p.summary_label()),
+                                None => match &active_floor {
+                                    Some(fl) => format!(
+                                        "部屋 {} · 壁 {} · 開口 {} · 注意 {} 件（ドラッグ移動 / ホイール拡縮 / クリック選択）",
+                                        fl.geometry.rooms.len(),
+                                        fl.geometry.walls.len(),
+                                        fl.geometry.openings.len(),
+                                        warning_count
+                                    ),
+                                    None => "CAD ビューポート待機中".to_string(),
+                                },
+                            }),
+                    )
+                    .when(picked.is_some(), |el| {
+                        el.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(logical_px(6.0))
+                                .child(
+                                    CreoButton::new("cad-ask-chat", "チャットで頼む")
+                                        .variant(CreoButtonVariant::Primary)
+                                        .size(CreoButtonSize::S)
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.insert_mention_into_composer(window, cx);
+                                        })),
+                                )
+                                .child(
+                                    CreoButton::new("cad-clear-pick", "解除")
+                                        .variant(CreoButtonVariant::Ghost)
+                                        .size(CreoButtonSize::S)
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.cad_picked = None;
+                                            cx.notify();
+                                        })),
+                                ),
+                        )
+                    }),
             )
     }
 
@@ -825,7 +1494,7 @@ impl Render for GfpShell {
                     .flex_1()
                     .min_h(px(0.0))
                     .child(self.render_left_rail(&theme, cx))
-                    .child(self.render_center_stage(&theme))
+                    .child(self.render_center_stage(&theme, window, cx))
                     .child(self.render_chat_panel(&theme, cx)),
             )
     }
