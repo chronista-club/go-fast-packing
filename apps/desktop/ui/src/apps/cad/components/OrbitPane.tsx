@@ -6,10 +6,11 @@ import {
   type OrbitFrom, type OrbitScene, type OrbitTarget,
 } from "../orbit";
 import { svgDataUrl } from "../plan";
+import { DEFAULT_DARK_PALETTE, PAPER_ORBIT_BACKGROUND, themeSvgForCanvas, type CanvasAppearance, type PlanThemePalette } from "../plan-theme";
 
 const CLICK_SLOP = 4;
 
-function OrbitCanvas(props: { scene: OrbitScene; from: OrbitFrom; onUnavailable: () => void; selection: OrbitTarget | null; onSelect?: (target: OrbitTarget | null) => void }) {
+function OrbitCanvas(props: { scene: OrbitScene; from: OrbitFrom; background: string; onUnavailable: () => void; selection: OrbitTarget | null; onSelect?: (target: OrbitTarget | null) => void }) {
   let host!: HTMLDivElement;
   let reset = () => {};
   onSettled(() => {
@@ -28,7 +29,10 @@ function OrbitCanvas(props: { scene: OrbitScene; from: OrbitFrom; onUnavailable:
       renderer.domElement.setAttribute("aria-label", `建物の3D。ドラッグで回転、ホイールで拡大縮小、右ドラッグで移動${props.onSelect ? "、クリックで部材を選ぶ" : ""}`);
       host.append(renderer.domElement);
       const scene = new Scene();
-      scene.background = new Color(0xf7f5f0);
+      const applyBackground = (color: string) => {
+        try { scene.background = new Color(color); } catch { scene.background = new Color(DEFAULT_DARK_PALETTE.background); }
+      };
+      applyBackground(props.background);
       let model = makeOrbitModel(props.scene);
       release.push(() => disposeOrbitModel(model));
       scene.add(model, new AmbientLight(0xffffff, 0.8));
@@ -87,6 +91,7 @@ function OrbitCanvas(props: { scene: OrbitScene; from: OrbitFrom; onUnavailable:
         draw();
       });
       createEffect(() => props.selection, (sel) => { highlightOrbit(model, sel); draw(); });
+      createEffect(() => props.background, (bg, prev) => { if (prev === undefined) return; applyBackground(bg); draw(); });
       const contextLost = (event: Event) => { event.preventDefault(); if (!stopped) props.onUnavailable(); };
       renderer.domElement.addEventListener("webglcontextlost", contextLost);
       release.push(() => renderer.domElement.removeEventListener("webglcontextlost", contextLost));
@@ -128,6 +133,9 @@ type Props = {
   onRegenerate: () => void;
   selection?: OrbitTarget | null;
   onSelect?: (target: OrbitTarget | null) => void;
+  appearance?: CanvasAppearance;
+  canvasBackground?: string;
+  palette?: PlanThemePalette;
 };
 
 export default function OrbitPane(props: Props) {
@@ -152,8 +160,10 @@ export default function OrbitPane(props: Props) {
   createEffect(data, () => { setUnavailable(false); });
   const identity = createMemo(() => props.identity ?? "");
   createEffect(identity, (_, prev) => { if (prev !== undefined) { setWanted(null); setStill(false); } });
+  const appearance = (): CanvasAppearance => props.appearance ?? "theme";
+  const background = () => props.canvasBackground ?? (appearance() === "paper" ? PAPER_ORBIT_BACKGROUND : DEFAULT_DARK_PALETTE.background);
   const interactive = () => shown() !== null && !unavailable() && !(still() && !!source());
-  return <div class="plan-orbit">
+  return <div class={["plan-orbit", { paper: appearance() === "paper" }]}>
     <div class="plan-orbit-heading">
       <span>{data() ? data()!.building : "建物の立体"}
         <Show when={data()}>
@@ -182,10 +192,10 @@ export default function OrbitPane(props: Props) {
           <button class="drawing-nav-btn" onClick={props.onRegenerate}>描き直しをチャットで頼む</button>
         </div>
       </Show>
-      <Show when={source()}><img class="planpane-img plan-orbit-still" alt="建物の立体（静止画）" src={svgDataUrl(source())} /></Show>
+      <Show when={source()}><img class="planpane-img plan-orbit-still" alt="建物の立体（静止画）" src={svgDataUrl(themeSvgForCanvas(source(), appearance(), props.palette ?? DEFAULT_DARK_PALETTE))} /></Show>
     </>}>
       <Show when={identity() || "3d"} keyed>{(_identity) =>
-        <OrbitCanvas scene={shown()!} from={from()} onUnavailable={() => setUnavailable(true)} selection={props.selection ?? null} onSelect={props.onSelect} />
+        <OrbitCanvas scene={shown()!} from={from()} background={background()} onUnavailable={() => setUnavailable(true)} selection={props.selection ?? null} onSelect={props.onSelect} />
       }</Show>
     </Show>
   </div>;
