@@ -773,44 +773,68 @@ impl GfpShell {
                     ),
             )
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(logical_px(4.0))
-                    .children(GfpTheme::ALL.into_iter().map(|t| {
-                        let active = self.theme == t;
-                        CreoButton::new(SharedString::from(format!("theme-{}", t.id())), t.label())
-                            .variant(if active {
-                                CreoButtonVariant::Primary
-                            } else {
-                                CreoButtonVariant::Ghost
-                            })
-                            .size(CreoButtonSize::S)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.select_theme(t, cx);
-                            }))
-                    }))
-                    .child(
-                        div()
-                            .w(px(1.0))
-                            .h(logical_px(16.0))
-                            .mx(logical_px(4.0))
-                            .bg(to_rgba(theme.surface_border_subtle)),
-                    )
-                    .child(
-                        CreoButton::new("chat-panel-toggle", "チャット")
-                            .variant(if self.chat_panel_open {
-                                CreoButtonVariant::Primary
-                            } else {
-                                CreoButtonVariant::Ghost
-                            })
-                            .size(CreoButtonSize::S)
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.chat_panel_open = !this.chat_panel_open;
-                                cx.notify();
-                            })),
-                    ),
+                div().flex().items_center().gap(logical_px(4.0)).child(
+                    CreoButton::new("chat-panel-toggle", "チャット")
+                        .variant(if self.chat_panel_open {
+                            CreoButtonVariant::Primary
+                        } else {
+                            CreoButtonVariant::Ghost
+                        })
+                        .size(CreoButtonSize::S)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.chat_panel_open = !this.chat_panel_open;
+                            cx.notify();
+                        })),
+                ),
             )
+    }
+
+    fn render_bottom_edge(&self, theme: &CreoTheme, cx: &mut Context<Self>) -> impl IntoElement {
+        let project_name = self
+            .active_project()
+            .map(|p| p.name.clone())
+            .unwrap_or_else(|| "案件未選択".to_string());
+        let left_status = format!("{project_name} · {}", self.active_screen.label());
+
+        div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .h(logical_px(26.0))
+            .flex_shrink_0()
+            .px(logical_px(12.0))
+            .bg(to_rgba(theme.surface_bg_subtle))
+            .border_t_1()
+            .border_color(to_rgba(theme.surface_border_subtle))
+            .child(
+                div()
+                    .text_size(logical_px(11.0))
+                    .text_color(to_rgba(theme.text_tertiary))
+                    .child(left_status),
+            )
+            .child(div().flex().items_center().gap(logical_px(10.0)).children(
+                GfpTheme::ALL.into_iter().map(|t| {
+                    let active = self.theme == t;
+                    div()
+                        .id(SharedString::from(format!("theme-{}", t.id())))
+                        .cursor_pointer()
+                        .text_size(logical_px(11.0))
+                        .font_weight(if active {
+                            gpui::FontWeight::SEMIBOLD
+                        } else {
+                            gpui::FontWeight::NORMAL
+                        })
+                        .text_color(if active {
+                            to_rgba(theme.text_primary)
+                        } else {
+                            to_rgba(theme.text_tertiary)
+                        })
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.select_theme(t, cx);
+                        }))
+                        .child(t.label())
+                }),
+            ))
     }
 
     fn render_vertical_splitter(
@@ -2449,5 +2473,6 @@ impl Render for GfpShell {
                         .child(self.render_chat_panel(&theme, cx))
                     }),
             )
+            .child(self.render_bottom_edge(&theme, cx))
     }
 }
