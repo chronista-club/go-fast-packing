@@ -14,6 +14,7 @@ pub const SHADOW_MAP_SIZE: u32 = 2048;
 #[repr(C)]
 struct Frame3dUniform {
     view_proj: [[f32; 4]; 4],
+    inv_view_proj: [[f32; 4]; 4],
     light_view_proj: [[f32; 4]; 4],
     camera_pos: [f32; 4],
     sun_dir: [f32; 4],
@@ -21,6 +22,7 @@ struct Frame3dUniform {
     sky_color: [f32; 4],
     ground_color: [f32; 4],
     ambient_params: [f32; 4],
+    scene_center: [f32; 4],
 }
 
 pub struct Uploaded3d {
@@ -68,6 +70,7 @@ pub struct Renderer3d {
     bind_group: wgpu::BindGroup,
     shadow_bind_group: wgpu::BindGroup,
     shadow_pipeline: wgpu::RenderPipeline,
+    sky_pipeline: wgpu::RenderPipeline,
     opaque_pipeline: wgpu::RenderPipeline,
     glass_pipeline: wgpu::RenderPipeline,
     edge_pipeline: wgpu::RenderPipeline,
@@ -279,6 +282,46 @@ impl Renderer3d {
             cache: None,
         });
 
+        let sky_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("cad-render-3d sky"),
+            layout: Some(&main_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("sky_vs"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("sky_fs"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: Some(wgpu::BlendState::REPLACE),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                cull_mode: None,
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: Some(false),
+                depth_compare: Some(wgpu::CompareFunction::Always),
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
+            }),
+            multisample: wgpu::MultisampleState {
+                count: SAMPLE_COUNT,
+                mask: !0,
+                alpha_to_coverage_enabled: false,
+            },
+            multiview_mask: None,
+            cache: None,
+        });
+
         let opaque_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("cad-render-3d opaque"),
             layout: Some(&main_layout),
@@ -409,6 +452,7 @@ impl Renderer3d {
             bind_group,
             shadow_bind_group,
             shadow_pipeline,
+            sky_pipeline,
             opaque_pipeline,
             glass_pipeline,
             edge_pipeline,
@@ -527,6 +571,7 @@ impl Renderer3d {
         let height = params.height.clamp(1, 4096);
         let aspect = width as f32 / height as f32;
         let view_proj = params.camera.view_proj(aspect);
+        let inv_view_proj = params.camera.sky_inv_view_proj(aspect);
         let light_view_proj = params
             .sun
             .light_view_proj(uploaded.bounds_min, uploaded.bounds_max);
@@ -547,21 +592,27 @@ impl Renderer3d {
                 (Render3dStyle::ArchitecturalPbr, true) => {
                     ([0.50, 0.64, 0.84], [0.22, 0.21, 0.20], 0.62, 0.66, 1.06)
                 }
+                (Render3dStyle::PhotorealPersp, _) => {
+                    ([0.58, 0.76, 0.98], [0.32, 0.29, 0.24], 0.76, 0.70, 1.14)
+                }
             };
+
+        // 昼・朝は澄んだ青空と自然光を保ち、夕景（R-B 差が大きい暖色太陽）のみ茜空＋室内暖色光を効かせる
+        let evening_warmth =
+            ((params.sun.color[0] - params.sun.color[2] - 0.18) * 5.5).clamp(0.0, 1.0);
+        let cx = (uploaded.bounds_min[0] + uploaded.bounds_max[0]) * 0.5;
+        let cy = (uploaded.bounds_min[1] + uploaded.bounds_max[1]) * 0.5;
+        let cz = (uploaded.bounds_min[2] + uploaded.bounds_max[2]) * 0.5;
+        let ex = (uploaded.bounds_max[0] - uploaded.bounds_min[0]) * 0.5;
+        let ey = (uploaded.bounds_max[1] - uploaded.bounds_min[1]) * 0.5;
+        let ez = (uploaded.bounds_max[2] - uploaded.bounds_min[2]) * 0.5;
+        let radius = (ex * ex + ey * ey + ez * ez).sqrt().max(2000.0);
 
         let frame_uniform = Frame3dUniform {
             view_proj,
+            inv_view_proj,
             light_view_proj,
-            camera_pos: [
-                eye[0],
-                eye[1],
-                eye[2],
-                if params.style == Render3dStyle::ArchitecturalPbr {
-                    1.0
-                } else {
-                    0.0
-                },
-            ],
+            camera_pos: [eye[0], eye[1], eye[2], params.style.shader_mode()],
             sun_dir: [sun_dir[0], sun_dir[1], sun_dir[2], params.sun.intensity],
             sun_color: [
                 params.sun.color[0],
@@ -585,7 +636,8 @@ impl Renderer3d {
                     0.00004
                 },
             ],
-            ambient_params: [ambient_strength, shadow_strength, exposure, 0.0],
+            ambient_params: [ambient_strength, shadow_strength, exposure, evening_warmth],
+            scene_center: [cx, cy, cz, radius],
         };
         self.queue
             .write_buffer(&self.uniform, 0, bytemuck::bytes_of(&frame_uniform));
@@ -673,13 +725,17 @@ impl Renderer3d {
             });
 
             pass.set_bind_group(0, &self.bind_group, &[]);
+            if params.style == Render3dStyle::PhotorealPersp {
+                pass.set_pipeline(&self.sky_pipeline);
+                pass.draw(0..3, 0..1);
+            }
             if uploaded.opaque_index_count > 0 {
                 pass.set_pipeline(&self.opaque_pipeline);
                 pass.set_vertex_buffer(0, uploaded.opaque_vertices.slice(..));
                 pass.set_index_buffer(uploaded.opaque_indices.slice(..), wgpu::IndexFormat::Uint32);
                 pass.draw_indexed(0..uploaded.opaque_index_count, 0, 0..1);
             }
-            if uploaded.edge_vertex_count > 0 {
+            if uploaded.edge_vertex_count > 0 && params.style != Render3dStyle::PhotorealPersp {
                 pass.set_pipeline(&self.edge_pipeline);
                 pass.set_vertex_buffer(0, uploaded.edge_vertices.slice(..));
                 pass.draw(0..uploaded.edge_vertex_count, 0..1);
@@ -768,7 +824,8 @@ mod tests {
             bmin,
             bmax,
             [0.86, 0.85, 0.82, 1.0],
-            [0.70, 0.70, 0.68, 0.35],
+            Some([0.70, 0.70, 0.68, 0.35]),
+            false,
         );
 
         let renderer = Renderer3d::new(device, queue, OFFSCREEN_FORMAT);
@@ -810,5 +867,29 @@ mod tests {
         );
         assert_eq!(rgba2.len(), 256 * 192 * 4);
         assert_ne!(rgba, rgba2);
+
+        // 3 フレーム目：写実パース（物理空ドーム＋プロシージャル素材＋夕景）
+        let rgba3 = renderer.render_to_rgba(
+            &uploaded,
+            &Render3dParams {
+                camera: cam,
+                sun: SunPreset::Evening.sun(),
+                style: Render3dStyle::PhotorealPersp,
+                dark_bg: false,
+                clear: [0.0, 0.0, 0.0, 1.0],
+                width: 256,
+                height: 192,
+            },
+        );
+        assert_eq!(rgba3.len(), 256 * 192 * 4);
+        assert_ne!(rgba, rgba3);
+        // 物理空ドームが描画されるため背景クリア色の黒ピクセルが残らないこと
+        let black_px = rgba3
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|px| px[0] == 0 && px[1] == 0 && px[2] == 0)
+            .count();
+        assert_eq!(black_px, 0, "sky dome should cover entire background");
     }
 }

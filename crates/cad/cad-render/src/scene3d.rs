@@ -7,13 +7,115 @@
 
 use bytemuck::{Pod, Zeroable};
 
+/// 3D 表現スタイル（3 モード構成）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Render3dStyle {
-    /// 建築白模型（マットな白＋柔らかい影＋くっきりしたエッジ線）
+    /// 建築白模型（平行投影既定・マットな白＋柔らかい影＋くっきりしたエッジ線）
     #[default]
     WhiteModel,
-    /// 建築ビジュアライゼーション寄り（外壁・内壁・床・アルミサッシ・建具の色分け＋PBR質感）
+    /// スタディ（平行投影既定・外壁/内壁/床/建具の色分け PBR＋控えめエッジ線）
     ArchitecturalPbr,
+    /// 写実パース（透視投影既定・プロシージャル建築素材＋物理ベース空ドーム＋ソフト影）
+    PhotorealPersp,
+}
+
+impl Render3dStyle {
+    pub const ALL: [Self; 3] = [
+        Self::WhiteModel,
+        Self::ArchitecturalPbr,
+        Self::PhotorealPersp,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::WhiteModel => "白模型",
+            Self::ArchitecturalPbr => "スタディ",
+            Self::PhotorealPersp => "写実パース",
+        }
+    }
+
+    pub fn default_perspective(self) -> bool {
+        matches!(self, Self::PhotorealPersp)
+    }
+
+    pub fn shader_mode(self) -> f32 {
+        match self {
+            Self::WhiteModel => 0.0,
+            Self::ArchitecturalPbr => 1.0,
+            Self::PhotorealPersp => 2.0,
+        }
+    }
+}
+
+/// WGSL プロシージャル素材 ID（`MeshVertex::material[3]` に格納）。
+pub mod material_id {
+    pub const GENERIC: f32 = 0.0;
+    pub const EXTERIOR_STUCCO: f32 = 1.0;
+    pub const INTERIOR_WALL: f32 = 2.0;
+    pub const OAK_FLOOR: f32 = 3.0;
+    pub const TILE: f32 = 4.0;
+    pub const TATAMI: f32 = 5.0;
+    pub const STONE: f32 = 6.0;
+    pub const WOOD_DOOR: f32 = 7.0;
+    pub const ALUMINUM: f32 = 8.0;
+    pub const GROUND: f32 = 9.0;
+    pub const GLASS: f32 = 10.0;
+}
+
+/// 建築 3D カメラの視点プリセット。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CameraPreset {
+    /// 鳥瞰（俯角 ~32°）
+    #[default]
+    Birdseye,
+    /// アイレベル（GL+1500mm 付近から見上げる建築パース視点）
+    EyeLevel,
+}
+
+impl CameraPreset {
+    pub const ALL: [Self; 2] = [Self::Birdseye, Self::EyeLevel];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Birdseye => "鳥瞰",
+            Self::EyeLevel => "アイレベル",
+        }
+    }
+}
+
+/// 透視投影時の焦点距離（35mm フルサイズ換算）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LensMm {
+    Wide24,
+    #[default]
+    Standard35,
+    Tele50,
+}
+
+impl LensMm {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Wide24 => "24mm",
+            Self::Standard35 => "35mm",
+            Self::Tele50 => "50mm",
+        }
+    }
+
+    pub fn fov_y_rad(self) -> f32 {
+        match self {
+            Self::Wide24 => 53.0_f32.to_radians(),
+            Self::Standard35 => 37.8_f32.to_radians(),
+            Self::Tele50 => 27.0_f32.to_radians(),
+        }
+    }
+
+    pub fn next(self) -> Self {
+        match self {
+            Self::Wide24 => Self::Standard35,
+            Self::Standard35 => Self::Tele50,
+            Self::Tele50 => Self::Wide24,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -117,7 +219,7 @@ pub struct MeshVertex {
     pub position: [f32; 3],
     pub normal: [f32; 3],
     pub color: [f32; 4],
-    /// `[roughness, metallic, ao_hint, is_glass]`
+    /// `[roughness, metallic, ao_hint, material_id]`
     pub material: [f32; 4],
 }
 
@@ -410,8 +512,8 @@ impl Scene3d {
         let frame_w = 45.0_f32.min(width * 0.12).min(height * 0.12);
         let frame_d = (thickness * 0.65).clamp(45.0, 90.0);
         let glass_d = 16.0_f32;
-        let frame_mat = [0.32, 0.72, 1.0, 0.0];
-        let glass_mat = [0.06, 0.12, 1.0, 1.0];
+        let frame_mat = [0.30, 0.78, 1.0, material_id::ALUMINUM];
+        let glass_mat = [0.06, 0.12, 1.0, material_id::GLASS];
 
         let rect = |s0: f32, s1: f32, d: f32| {
             let hd = d * 0.5;
@@ -510,8 +612,8 @@ impl Scene3d {
         let frame_w = 36.0_f32.min(width * 0.1);
         let frame_d = (thickness * 0.85).clamp(50.0, 120.0);
         let panel_d = 38.0_f32;
-        let frame_mat = [0.55, 0.15, 1.0, 0.0];
-        let panel_mat = [0.68, 0.04, 1.0, 0.0];
+        let frame_mat = [0.55, 0.15, 1.0, material_id::WOOD_DOOR];
+        let panel_mat = [0.62, 0.04, 1.0, material_id::WOOD_DOOR];
 
         let rect = |s0: f32, s1: f32, d: f32| {
             let hd = d * 0.5;
@@ -565,19 +667,25 @@ impl Scene3d {
     }
 
     /// 敷地地盤プレート＋建築グリッド線を Z=0 の下に敷く。
+    /// `wide_horizon` が true のとき（写実パース等）はアイレベルでも地平線が途切れにくい広い敷地を敷く。
     pub fn push_ground_and_grid(
         &mut self,
         bounds_min: [f32; 3],
         bounds_max: [f32; 3],
         ground_color: [f32; 4],
-        grid_color: [f32; 4],
+        grid_color: Option<[f32; 4]>,
+        wide_horizon: bool,
     ) {
         let cx = (bounds_min[0] + bounds_max[0]) * 0.5;
         let cy = (bounds_min[1] + bounds_max[1]) * 0.5;
         let span = (bounds_max[0] - bounds_min[0])
             .max(bounds_max[1] - bounds_min[1])
             .max(6000.0);
-        let half = span * 0.95;
+        let half = if wide_horizon {
+            (span * 5.0).max(45_000.0)
+        } else {
+            span * 0.95
+        };
         let foot = [
             [cx - half, cy - half],
             [cx + half, cy - half],
@@ -592,7 +700,7 @@ impl Scene3d {
             -40.0,
             -2.0,
             ground_color,
-            [0.92, 0.0, 0.95, 0.0],
+            [0.92, 0.0, 0.96, material_id::GROUND],
             false,
             None,
         );
@@ -600,20 +708,23 @@ impl Scene3d {
         self.bounds_min = saved_min;
         self.bounds_max = saved_max;
 
-        let step = 1000.0_f32;
-        let x0 = ((cx - half) / step).ceil() * step;
-        let x1 = ((cx + half) / step).floor() * step;
-        let y0 = ((cy - half) / step).ceil() * step;
-        let y1 = ((cy + half) / step).floor() * step;
-        let mut x = x0;
-        while x <= x1 {
-            self.push_edge([x, cy - half, 0.0], [x, cy + half, 0.0], grid_color);
-            x += step;
-        }
-        let mut y = y0;
-        while y <= y1 {
-            self.push_edge([cx - half, y, 0.0], [cx + half, y, 0.0], grid_color);
-            y += step;
+        if let Some(gc) = grid_color {
+            let grid_half = span * 0.95;
+            let step = 1000.0_f32;
+            let x0 = ((cx - grid_half) / step).ceil() * step;
+            let x1 = ((cx + grid_half) / step).floor() * step;
+            let y0 = ((cy - grid_half) / step).ceil() * step;
+            let y1 = ((cy + grid_half) / step).floor() * step;
+            let mut x = x0;
+            while x <= x1 {
+                self.push_edge([x, cy - grid_half, 0.0], [x, cy + grid_half, 0.0], gc);
+                x += step;
+            }
+            let mut y = y0;
+            while y <= y1 {
+                self.push_edge([cx - grid_half, y, 0.0], [cx + grid_half, y, 0.0], gc);
+                y += step;
+            }
         }
     }
 }
@@ -633,11 +744,25 @@ pub struct Camera3d {
 
 impl Camera3d {
     pub fn fit_bounds(bounds_min: [f32; 3], bounds_max: [f32; 3], perspective: bool) -> Self {
-        let target = [
-            (bounds_min[0] + bounds_max[0]) * 0.5,
-            (bounds_min[1] + bounds_max[1]) * 0.5,
-            (bounds_min[2] + bounds_max[2]) * 0.5,
-        ];
+        Self::fit_with_preset(
+            bounds_min,
+            bounds_max,
+            perspective,
+            CameraPreset::Birdseye,
+            LensMm::Standard35,
+        )
+    }
+
+    pub fn fit_with_preset(
+        bounds_min: [f32; 3],
+        bounds_max: [f32; 3],
+        perspective: bool,
+        preset: CameraPreset,
+        lens: LensMm,
+    ) -> Self {
+        let cx = (bounds_min[0] + bounds_max[0]) * 0.5;
+        let cy = (bounds_min[1] + bounds_max[1]) * 0.5;
+        let cz = (bounds_min[2] + bounds_max[2]) * 0.5;
         let ext = [
             (bounds_max[0] - bounds_min[0]) * 0.5,
             (bounds_max[1] - bounds_min[1]) * 0.5,
@@ -646,13 +771,41 @@ impl Camera3d {
         let radius = (ext[0] * ext[0] + ext[1] * ext[1] + ext[2] * ext[2])
             .sqrt()
             .max(2000.0);
+        let fov_y_rad = lens.fov_y_rad();
+        match preset {
+            CameraPreset::Birdseye => Self {
+                target: [cx, cy, cz],
+                yaw: -0.78,  // 南東（建築パースの王道アングル）
+                pitch: 0.56, // 俯角 ~32°
+                distance: radius * 2.65,
+                perspective,
+                fov_y_rad,
+            },
+            CameraPreset::EyeLevel => {
+                // GL+1500mm 付近の目線から建物中心を自然に見渡す外観パース
+                let horiz_r = ext[0].hypot(ext[1]).max(3000.0);
+                let dist = (horiz_r * 2.15).max(8500.0);
+                let target_z = (bounds_min[2] + 1850.0).min(cz + 600.0).max(1400.0);
+                let desired_eye_z = bounds_min[2].max(0.0) + 1550.0;
+                let pitch = ((desired_eye_z - target_z) / dist)
+                    .clamp(-0.08, 0.14)
+                    .asin();
+                Self {
+                    target: [cx, cy, target_z],
+                    yaw: -0.92,
+                    pitch,
+                    distance: dist,
+                    perspective,
+                    fov_y_rad,
+                }
+            }
+        }
+    }
+
+    pub fn with_lens(self, lens: LensMm) -> Self {
         Self {
-            target,
-            yaw: -0.78,  // 南東（建築パースの王道アングル）
-            pitch: 0.56, // 俯角 ~32°
-            distance: radius * 2.75,
-            perspective,
-            fov_y_rad: 36.0_f32.to_radians(),
+            fov_y_rad: lens.fov_y_rad(),
+            ..self
         }
     }
 
@@ -668,7 +821,7 @@ impl Camera3d {
     pub fn orbit(self, delta_yaw: f32, delta_pitch: f32) -> Self {
         Self {
             yaw: self.yaw - delta_yaw,
-            pitch: (self.pitch + delta_pitch).clamp(0.08, 1.48),
+            pitch: (self.pitch + delta_pitch).clamp(-0.15, 1.48),
             ..self
         }
     }
@@ -715,6 +868,22 @@ impl Camera3d {
             ortho_wgpu(-half_w, half_w, -half_h, half_h, -far * 0.5, far)
         };
         mul_mat4(proj, view)
+    }
+
+    /// 物理ベース空ドームシェーダ用：カメラ平行移動を除いた回転のみの逆 View-Projection 行列。
+    /// 平行投影でも空ドームが単色潰れしないよう常に透視投影で視線レイを展開し、
+    /// 座標が数万 mm 離れても `f32` 精度劣化ゼロで正確なワールド視線方向を復元できる。
+    pub fn sky_inv_view_proj(self, aspect: f32) -> [[f32; 4]; 4] {
+        let aspect = aspect.max(0.1);
+        let dir = normalize3(sub3(self.target, self.eye()));
+        let view_rot = look_at([0.0, 0.0, 0.0], dir, [0.0, 0.0, 1.0]);
+        let proj = perspective_wgpu(self.fov_y_rad, aspect, 0.1, 100.0);
+        invert_mat4(mul_mat4(proj, view_rot)).unwrap_or([
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ])
     }
 }
 
@@ -789,6 +958,54 @@ fn mul_mat4(a: [[f32; 4]; 4], b: [[f32; 4]; 4]) -> [[f32; 4]; 4] {
         }
     }
     out
+}
+
+/// 列優先 4×4 行列の汎用逆行列（ガウス・ジョルダン法）。
+fn invert_mat4(m: [[f32; 4]; 4]) -> Option<[[f32; 4]; 4]> {
+    let mut a = [[0.0_f64; 8]; 4];
+    for r in 0..4 {
+        for c in 0..4 {
+            a[r][c] = m[c][r] as f64;
+        }
+        a[r][4 + r] = 1.0;
+    }
+    for col in 0..4 {
+        let mut pivot = col;
+        let mut best = a[col][col].abs();
+        for (r, row) in a.iter().enumerate().skip(col + 1) {
+            if row[col].abs() > best {
+                best = row[col].abs();
+                pivot = r;
+            }
+        }
+        if best < 1e-12 {
+            return None;
+        }
+        a.swap(col, pivot);
+        let div = a[col][col];
+        for v in &mut a[col] {
+            *v /= div;
+        }
+        for r in 0..4 {
+            if r == col {
+                continue;
+            }
+            let factor = a[r][col];
+            if factor == 0.0 {
+                continue;
+            }
+            for k in 0..8 {
+                a[r][k] -= factor * a[col][k];
+            }
+        }
+    }
+    let mut inv = [[0.0_f32; 4]; 4];
+    for r in 0..4 {
+        for c in 0..4 {
+            inv[c][r] = a[r][4 + c] as f32;
+        }
+    }
+    Some(inv)
 }
 
 fn signed_area_2d(poly: &[[f32; 2]]) -> f32 {
@@ -890,5 +1107,56 @@ mod tests {
             .sun()
             .light_view_proj([0.0, 0.0, 0.0], [10000.0, 8000.0, 6000.0]);
         assert!(sun_vp.iter().flatten().all(|v| v.is_finite()));
+
+        // sky_inv_view_proj は有限かつ非特異であること
+        let sky_inv = moved.sky_inv_view_proj(1.5);
+        assert!(sky_inv.iter().flatten().all(|v| v.is_finite()));
+        let dir = normalize3(sub3(moved.target, moved.eye()));
+        let view_rot = look_at([0.0, 0.0, 0.0], dir, [0.0, 0.0, 1.0]);
+        let proj = perspective_wgpu(moved.fov_y_rad, 1.5, 0.1, 100.0);
+        let prod = mul_mat4(sky_inv, mul_mat4(proj, view_rot));
+        for (c, col) in prod.iter().enumerate() {
+            for (r, &v) in col.iter().enumerate() {
+                let expected = if c == r { 1.0 } else { 0.0 };
+                assert!(
+                    (v - expected).abs() < 1e-4,
+                    "sky_inv*vp mismatch at ({c},{r}): {v}"
+                );
+            }
+        }
+
+        // 平行投影でも sky_inv_view_proj は上下で異なる視線レイを展開し、空が単色潰れしないこと
+        let ortho_cam = Camera3d {
+            perspective: false,
+            ..moved
+        };
+        let ortho_sky = ortho_cam.sky_inv_view_proj(1.5);
+        let unproj = |ndc_y: f32| {
+            let mul = |z: f32| {
+                let mut v = [0.0_f32; 4];
+                for (r, out) in v.iter_mut().enumerate() {
+                    *out = ortho_sky[1][r] * ndc_y + ortho_sky[2][r] * z + ortho_sky[3][r];
+                }
+                [v[0] / v[3], v[1] / v[3], v[2] / v[3]]
+            };
+            normalize3(sub3(mul(1.0), mul(0.0)))
+        };
+        let ray_top = unproj(0.8);
+        let ray_bot = unproj(-0.8);
+        assert!(
+            (ray_top[2] - ray_bot[2]).abs() > 0.2,
+            "ortho sky rays should diverge vertically: top={ray_top:?}, bot={ray_bot:?}"
+        );
+
+        // アイレベルプリセットは GL+1500mm 付近の目線高さに配置されること
+        let eye_cam = Camera3d::fit_with_preset(
+            [0.0, 0.0, 0.0],
+            [10000.0, 8000.0, 6000.0],
+            true,
+            CameraPreset::EyeLevel,
+            LensMm::Wide24,
+        );
+        let eye = eye_cam.eye();
+        assert!((1000.0..=2200.0).contains(&eye[2]), "eye z = {}", eye[2]);
     }
 }
