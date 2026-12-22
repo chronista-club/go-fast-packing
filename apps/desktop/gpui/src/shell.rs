@@ -42,6 +42,13 @@ const DRAG_SLOP_PX: f32 = 4.0;
 const MIN_CAD_SCALE: f32 = 0.004;
 const MAX_CAD_SCALE: f32 = 4.0;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ResizeTarget {
+    LeftRail,
+    CadRpeek,
+    ChatPanel,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum CadFrameKey {
     Plan2d {
@@ -106,6 +113,11 @@ pub struct GfpShell {
     cad_frame: Option<Arc<RenderImage>>,
     cad_frame_key: Option<CadFrameKey>,
     cad_render_error: Option<String>,
+    chat_panel_open: bool,
+    left_rail_width: f32,
+    cad_rpeek_width: f32,
+    chat_panel_width: f32,
+    panel_resize: Option<(ResizeTarget, Pixels, f32)>,
     composer: Entity<CreoTextarea>,
 }
 
@@ -194,6 +206,11 @@ impl GfpShell {
             cad_frame: None,
             cad_frame_key: None,
             cad_render_error: None,
+            chat_panel_open: true,
+            left_rail_width: 220.0,
+            cad_rpeek_width: 228.0,
+            chat_panel_width: 420.0,
+            panel_resize: None,
             composer,
         }
     }
@@ -604,6 +621,7 @@ impl GfpShell {
         } else {
             format!("{existing}\n{snippet}")
         };
+        self.chat_panel_open = true;
         self.composer.update(cx, |input, cx| {
             input.set_text(next, window, cx);
         });
@@ -754,33 +772,95 @@ impl GfpShell {
                             })),
                     ),
             )
-            .child(div().flex().items_center().gap(logical_px(4.0)).children(
-                GfpTheme::ALL.into_iter().map(|t| {
-                    let active = self.theme == t;
-                    CreoButton::new(SharedString::from(format!("theme-{}", t.id())), t.label())
-                        .variant(if active {
-                            CreoButtonVariant::Primary
-                        } else {
-                            CreoButtonVariant::Ghost
-                        })
-                        .size(CreoButtonSize::S)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.select_theme(t, cx);
-                        }))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(logical_px(4.0))
+                    .children(GfpTheme::ALL.into_iter().map(|t| {
+                        let active = self.theme == t;
+                        CreoButton::new(SharedString::from(format!("theme-{}", t.id())), t.label())
+                            .variant(if active {
+                                CreoButtonVariant::Primary
+                            } else {
+                                CreoButtonVariant::Ghost
+                            })
+                            .size(CreoButtonSize::S)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.select_theme(t, cx);
+                            }))
+                    }))
+                    .child(
+                        div()
+                            .w(px(1.0))
+                            .h(logical_px(16.0))
+                            .mx(logical_px(4.0))
+                            .bg(to_rgba(theme.surface_border_subtle)),
+                    )
+                    .child(
+                        CreoButton::new("chat-panel-toggle", "チャット")
+                            .variant(if self.chat_panel_open {
+                                CreoButtonVariant::Primary
+                            } else {
+                                CreoButtonVariant::Ghost
+                            })
+                            .size(CreoButtonSize::S)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.chat_panel_open = !this.chat_panel_open;
+                                cx.notify();
+                            })),
+                    ),
+            )
+    }
+
+    fn render_vertical_splitter(
+        &self,
+        id: &'static str,
+        target: ResizeTarget,
+        theme: &CreoTheme,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let active = self.panel_resize.is_some_and(|(t, _, _)| t == target);
+        let line_color = if active {
+            to_rgba(theme.brand_primary)
+        } else {
+            to_rgba(theme.surface_border_subtle)
+        };
+        let hover_color = to_rgba(theme.brand_primary);
+        div()
+            .id(id)
+            .flex()
+            .justify_center()
+            .w(px(5.0))
+            .flex_shrink_0()
+            .h_full()
+            .bg(to_rgba(theme.surface_bg_subtle))
+            .cursor_col_resize()
+            .hover(move |s| s.bg(hover_color))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                    let start_w = match target {
+                        ResizeTarget::LeftRail => this.left_rail_width,
+                        ResizeTarget::CadRpeek => this.cad_rpeek_width,
+                        ResizeTarget::ChatPanel => this.chat_panel_width,
+                    };
+                    this.panel_resize = Some((target, ev.position.x, start_w));
+                    cx.stop_propagation();
+                    cx.notify();
                 }),
-            ))
+            )
+            .child(div().w(px(1.0)).h_full().bg(line_color))
     }
 
     fn render_left_rail(&self, theme: &CreoTheme, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .flex()
             .flex_col()
-            .w(logical_px(220.0))
+            .w(logical_px(self.left_rail_width))
             .flex_shrink_0()
             .h_full()
             .bg(to_rgba(theme.surface_bg_subtle))
-            .border_r_1()
-            .border_color(to_rgba(theme.surface_border_subtle))
             .child(
                 div()
                     .px(logical_px(12.0))
@@ -1587,7 +1667,13 @@ impl GfpShell {
                     ),
                     )
                     .when(self.cad_rpeek_open, |el| {
-                        el.child(self.render_cad_rpeek(
+                        el.child(self.render_vertical_splitter(
+                            "splitter-cad-rpeek",
+                            ResizeTarget::CadRpeek,
+                            theme,
+                            cx,
+                        ))
+                        .child(self.render_cad_rpeek(
                             theme,
                             active_floor.as_ref(),
                             bundle.as_ref(),
@@ -1685,12 +1771,10 @@ impl GfpShell {
         div()
             .flex()
             .flex_col()
-            .w(logical_px(228.0))
+            .w(logical_px(self.cad_rpeek_width))
             .flex_shrink_0()
             .h_full()
             .bg(to_rgba(theme.surface_bg_subtle))
-            .border_l_1()
-            .border_color(to_rgba(theme.surface_border_subtle))
             // Header + flat text tabs
             .child(
                 div()
@@ -2029,12 +2113,10 @@ impl GfpShell {
         div()
             .flex()
             .flex_col()
-            .w(logical_px(420.0))
+            .w(logical_px(self.chat_panel_width))
             .flex_shrink_0()
             .h_full()
             .bg(to_rgba(theme.surface_bg_subtle))
-            .border_l_1()
-            .border_color(to_rgba(theme.surface_border_subtle))
             // Header
             .child(
                 div()
@@ -2312,6 +2394,37 @@ impl Render for GfpShell {
             .size_full()
             .bg(to_rgba(theme.surface_bg_base))
             .text_color(to_rgba(theme.text_primary))
+            .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {
+                let Some((target, start_x, start_w)) = this.panel_resize else {
+                    return;
+                };
+                if !ev.dragging() {
+                    this.panel_resize = None;
+                    cx.notify();
+                    return;
+                }
+                let dx = f32::from(ev.position.x - start_x);
+                match target {
+                    ResizeTarget::LeftRail => {
+                        this.left_rail_width = (start_w + dx).clamp(160.0, 360.0);
+                    }
+                    ResizeTarget::CadRpeek => {
+                        this.cad_rpeek_width = (start_w - dx).clamp(170.0, 420.0);
+                    }
+                    ResizeTarget::ChatPanel => {
+                        this.chat_panel_width = (start_w - dx).clamp(280.0, 720.0);
+                    }
+                }
+                cx.notify();
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    if this.panel_resize.take().is_some() {
+                        cx.notify();
+                    }
+                }),
+            )
             .child(self.render_top_bar(&theme, cx))
             .child(
                 div()
@@ -2319,8 +2432,22 @@ impl Render for GfpShell {
                     .flex_1()
                     .min_h(px(0.0))
                     .child(self.render_left_rail(&theme, cx))
+                    .child(self.render_vertical_splitter(
+                        "splitter-left-rail",
+                        ResizeTarget::LeftRail,
+                        &theme,
+                        cx,
+                    ))
                     .child(self.render_center_stage(&theme, window, cx))
-                    .child(self.render_chat_panel(&theme, cx)),
+                    .when(self.chat_panel_open, |el| {
+                        el.child(self.render_vertical_splitter(
+                            "splitter-chat-panel",
+                            ResizeTarget::ChatPanel,
+                            &theme,
+                            cx,
+                        ))
+                        .child(self.render_chat_panel(&theme, cx))
+                    }),
             )
     }
 }
