@@ -228,7 +228,7 @@ test("応答中でも Claude は Enter で今すぐ送信でき、応答後に�
   expect(m.doc.querySelector('[aria-label="応答後に送信する列"]')).toBeNull();
 });
 
-test("応答中の Gemini (agy) は Enter で応答後に送信キューへそのまま予約でき、turn_completed で自動送信する", () => {
+test("応答中の Gemini (agy) は Enter で今すぐ送信でき、応答後に送信キューも turn_completed で自動送信する", () => {
   const m = mountApp(false);
   m.emit("gfp:ai-settings", {
     request_id: m.latest("get_settings")!.request_id,
@@ -239,6 +239,61 @@ test("応答中の Gemini (agy) は Enter で応答後に送信キューへそ�
   m.emit("gfp:echoes-sessions", {
     active_project_id: "case-a",
     projects: [{ id: "case-a", name: "案件A", engine: "agy", last_active_ms: 1 }],
+  });
+  m.emit("gfp:pane-state", { project_id: "case-a", pane: null });
+  m.emit("gfp:conversation-status", { project_id: "case-a", busy: true });
+
+  const textarea = m.doc.querySelector<HTMLTextAreaElement>(".chat-input textarea")!;
+  const sendBtn = () => m.doc.querySelector<HTMLButtonElement>(".chat-input button.chat-input-send")!;
+  const queueBtn = () => m.doc.querySelector<HTMLButtonElement>(".chat-input button.chat-input-queue")!;
+  expect(sendBtn().textContent?.trim()).toBe("今すぐ送信");
+  expect(sendBtn().disabled).toBe(false);
+  expect(queueBtn().textContent?.trim()).toBe("応答後に送信");
+
+  // Enter で即座に submit（今すぐ送信）され、チャットへ反映される
+  textarea.value = "茶沢通り沿いでお願い";
+  textarea.dispatchEvent(new m.win.Event("input", { bubbles: true }));
+  textarea.dispatchEvent(new m.win.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  expect(textarea.value).toBe("");
+  expect(m.latest("submit")).toMatchObject({ type: "submit", project_id: "case-a", text: expect.stringContaining("茶沢通り沿いでお願い") });
+
+  // 副ボタンで応答後に送信キューへ予約 → turn_completed で自動送信
+  textarea.value = "次これお願い";
+  textarea.dispatchEvent(new m.win.Event("input", { bubbles: true }));
+  queueBtn().click();
+  expect(textarea.value).toBe("");
+  expect(m.doc.querySelector('[aria-label="応答後に送信する列"]')!.textContent).toContain("次これお願い");
+
+  const submitCountBefore = m.messages.filter((x) => x.cmd?.type === "submit").length;
+  m.emit("gfp:echoes-event", { project_id: "case-a", event: { kind: "turn_completed" } });
+  expect(m.messages.filter((x) => x.cmd?.type === "submit").length).toBe(submitCountBefore + 1);
+  expect(m.latest("submit")).toMatchObject({ type: "submit", project_id: "case-a", text: expect.stringContaining("次これお願い") });
+  expect(m.doc.querySelector('[aria-label="応答後に送信する列"]')).toBeNull();
+
+  // 停止処理中（cancel_grace）は即時送信を止め、応答後に送信モードへ倒す
+  m.emit("gfp:conversation-status", { project_id: "case-a", busy: true });
+  const stopBtn = m.doc.querySelector<HTMLButtonElement>(".chat-input button.chat-input-stop")!;
+  stopBtn.click();
+  expect(sendBtn().textContent?.trim()).toBe("応答後に送信");
+  const submitCountStopping = m.messages.filter((x) => x.cmd?.type === "submit").length;
+  textarea.value = "停止中の入力";
+  textarea.dispatchEvent(new m.win.Event("input", { bubbles: true }));
+  textarea.dispatchEvent(new m.win.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  expect(m.messages.filter((x) => x.cmd?.type === "submit").length).toBe(submitCountStopping);
+  expect(m.doc.querySelector('[aria-label="応答後に送信する列"]')!.textContent).toContain("停止中の入力");
+});
+
+test("応答中の Codex は Enter で応答後に送信キューへそのまま予約でき、turn_completed で自動送信する", () => {
+  const m = mountApp(false);
+  m.emit("gfp:ai-settings", {
+    request_id: m.latest("get_settings")!.request_id,
+    engine: "codex",
+    installed: { claude: true, codex: true, agy: true },
+    error: null,
+  });
+  m.emit("gfp:echoes-sessions", {
+    active_project_id: "case-a",
+    projects: [{ id: "case-a", name: "案件A", engine: "codex", last_active_ms: 1 }],
   });
   m.emit("gfp:pane-state", { project_id: "case-a", pane: null });
   m.emit("gfp:conversation-status", { project_id: "case-a", busy: true });
