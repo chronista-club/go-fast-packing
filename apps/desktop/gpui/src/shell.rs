@@ -10,6 +10,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use cad_plan::display_list::RoomLabelMode;
 use cad_render::camera::Camera;
 use cad_render::scene3d::{Camera3d, CameraPreset, LensMm, Render3dStyle, SunPreset};
 use creo_ui_gpui::{
@@ -47,6 +48,7 @@ enum CadFrameKey {
         revision: u64,
         doc_path: String,
         floor: String,
+        label_mode: RoomLabelMode,
         appearance: CanvasAppearance,
         theme: GfpTheme,
         width: u32,
@@ -84,6 +86,7 @@ pub struct GfpShell {
     cad_bundle_gens: HashMap<String, u64>,
     cad_mode: CadViewMode,
     cad_floor: Option<String>,
+    cad_label_mode: RoomLabelMode,
     cad_3d_max_floor: Option<String>,
     cad_3d_style: Render3dStyle,
     cad_3d_perspective: bool,
@@ -169,6 +172,7 @@ impl GfpShell {
             cad_bundle_gens: HashMap::new(),
             cad_mode: CadViewMode::Plan2d,
             cad_floor: None,
+            cad_label_mode: RoomLabelMode::Hybrid,
             cad_3d_max_floor: None,
             cad_3d_style: Render3dStyle::PhotorealPersp,
             cad_3d_perspective: true,
@@ -384,9 +388,10 @@ impl GfpShell {
             return cam;
         }
         let vp = self.viewport_px();
+        let list = floor.list_for(self.cad_label_mode);
         let size_mm = [
-            (floor.list.view_box[2] as f32).max(1.0),
-            (floor.list.view_box[3] as f32).max(1.0),
+            (list.view_box[2] as f32).max(1.0),
+            (list.view_box[3] as f32).max(1.0),
         ];
         Camera::fit(size_mm, vp)
     }
@@ -532,6 +537,7 @@ impl GfpShell {
             revision: bundle.revision,
             doc_path: bundle.path.clone(),
             floor: floor.floor.clone(),
+            label_mode: self.cad_label_mode,
             appearance: self.cad_appearance,
             theme: self.theme,
             width: pw,
@@ -554,6 +560,7 @@ impl GfpShell {
             revision: bundle.revision,
             doc_path: &bundle.path,
             floor: &floor,
+            label_mode: self.cad_label_mode,
             appearance: self.cad_appearance,
             theme_id: self.theme.id(),
             palette: &palette,
@@ -941,9 +948,10 @@ impl GfpShell {
         let picked = self.cad_picked.clone();
         let picked_poly: Option<Vec<[f64; 2]>> = picked.as_ref().map(|p| p.polygon().to_vec());
         let overlay_cam = active_floor.as_ref().map(|f| self.effective_cad_camera(f));
-        let overlay_origin = active_floor
-            .as_ref()
-            .map(|f| [f.list.view_box[0], f.list.view_box[1]]);
+        let overlay_origin = active_floor.as_ref().map(|f| {
+            let list = f.list_for(self.cad_label_mode);
+            [list.view_box[0], list.view_box[1]]
+        });
         let highlight_color = to_hsla(theme.brand_primary);
         let highlight_fill = gpui::hsla(
             highlight_color.h,
@@ -1088,6 +1096,22 @@ impl GfpShell {
                             .flex()
                             .items_center()
                             .gap(logical_px(4.0))
+                            .when(!is_3d, |el| {
+                                el.child(
+                                    CreoButton::new(
+                                        "cad-label-mode",
+                                        self.cad_label_mode.label(),
+                                    )
+                                    .variant(CreoButtonVariant::Ghost)
+                                    .size(CreoButtonSize::S)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.cad_label_mode = this.cad_label_mode.toggle_modern();
+                                        this.cad_camera = None;
+                                        this.cad_frame_key = None;
+                                        cx.notify();
+                                    })),
+                                )
+                            })
                             .when(is_3d, |el| {
                                 el.children(Render3dStyle::ALL.into_iter().map(|style| {
                                     let active = self.cad_3d_style == style;
@@ -1450,9 +1474,10 @@ impl GfpShell {
                                 f32::from(ev.position.y - b.origin.y),
                             ];
                             let rel_mm = cam.from_px(local, vp);
+                            let list = fl.list_for(this.cad_label_mode);
                             let world = [
-                                rel_mm[0] as f64 + fl.list.view_box[0],
-                                rel_mm[1] as f64 + fl.list.view_box[1],
+                                rel_mm[0] as f64 + list.view_box[0],
+                                rel_mm[1] as f64 + list.view_box[1],
                             ];
                             this.cad_picked = hit_test(&fl.geometry, world);
                             cx.notify();

@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use cad_plan::Plan;
-use cad_plan::display_list::{DisplayList, floor_display_list};
+use cad_plan::display_list::{DisplayList, RoomLabelMode, floor_display_list_with_mode};
 use cad_plan::geometry::FloorGeometry;
 use cad_render::adapter::{CanvasPalette, drawing_with_palette, scene3d_from_plan};
 use cad_render::camera::Camera;
@@ -40,8 +40,18 @@ pub enum CanvasAppearance {
 #[derive(Debug, Clone)]
 pub struct CadFloorScene {
     pub floor: String,
-    pub list: DisplayList,
+    pub list_hybrid: DisplayList,
+    pub list_legend: DisplayList,
     pub geometry: FloorGeometry,
+}
+
+impl CadFloorScene {
+    pub fn list_for(&self, mode: RoomLabelMode) -> &DisplayList {
+        match mode {
+            RoomLabelMode::Legend => &self.list_legend,
+            RoomLabelMode::Hybrid | RoomLabelMode::Classic => &self.list_hybrid,
+        }
+    }
 }
 
 static NEXT_BUNDLE_REVISION: AtomicU64 = AtomicU64::new(1);
@@ -118,11 +128,15 @@ pub fn load_case_cad_bundle(case_dir: &Path) -> Option<CadDocumentBundle> {
         .floors
         .iter()
         .filter_map(|fl| {
-            let list = floor_display_list(&plan, &fl.name, None).ok()?;
-            let geometry = list.geometry();
+            let list_hybrid =
+                floor_display_list_with_mode(&plan, &fl.name, None, RoomLabelMode::Hybrid).ok()?;
+            let list_legend =
+                floor_display_list_with_mode(&plan, &fl.name, None, RoomLabelMode::Legend).ok()?;
+            let geometry = list_hybrid.geometry();
             Some(CadFloorScene {
                 floor: fl.name.clone(),
-                list,
+                list_hybrid,
+                list_legend,
                 geometry,
             })
         })
@@ -313,6 +327,7 @@ struct UploadKey {
     revision: u64,
     doc_path: String,
     floor: String,
+    label_mode: RoomLabelMode,
     appearance: CanvasAppearance,
     theme_id: String,
 }
@@ -339,6 +354,7 @@ pub struct CadRenderRequest<'a> {
     pub revision: u64,
     pub doc_path: &'a str,
     pub floor: &'a CadFloorScene,
+    pub label_mode: RoomLabelMode,
     pub appearance: CanvasAppearance,
     pub theme_id: &'a str,
     pub palette: &'a CanvasPalette,
@@ -445,6 +461,7 @@ impl CadGpuRenderer {
             revision: req.revision,
             doc_path: req.doc_path.to_string(),
             floor: req.floor.floor.clone(),
+            label_mode: req.label_mode,
             appearance: req.appearance,
             theme_id: req.theme_id.to_string(),
         };
@@ -454,7 +471,7 @@ impl CadGpuRenderer {
                 CanvasAppearance::Theme => Some(req.palette),
                 CanvasAppearance::Paper => None,
             };
-            let drawing = drawing_with_palette(&req.floor.list, pal)?;
+            let drawing = drawing_with_palette(req.floor.list_for(req.label_mode), pal)?;
             let geometry = build_scene(&drawing);
             let uploaded = self.renderer.upload(&geometry);
             self.cached = Some((key, uploaded));
@@ -488,7 +505,7 @@ mod tests {
     fn hit_test_prefers_opening_over_wall_over_room() {
         let text = include_str!("../../../../crates/cad/cad-plan/tests/fixtures/sample-house.gfp");
         let plan = cad_plan::parse(text).unwrap();
-        let list = floor_display_list(&plan, "1F", None).unwrap();
+        let list = floor_display_list_with_mode(&plan, "1F", None, RoomLabelMode::Hybrid).unwrap();
         let geom = list.geometry();
 
         // 部屋 LDK の重心付近は Room を拾う
