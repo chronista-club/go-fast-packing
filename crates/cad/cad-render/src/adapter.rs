@@ -402,6 +402,72 @@ fn is_void_room_use(use_: Option<&str>) -> bool {
         .any(|k| lower.contains(k))
 }
 
+struct ResolvedWall {
+    index: usize,
+    a: Pt,
+    b: Pt,
+    len: f64,
+    u: (f64, f64),
+    half_t: f64,
+    height: f64,
+    exterior: bool,
+}
+
+/// 建築の壁納まりに基づく端点伸縮量（正 = 外側へ延長、負 = 相手壁の内面側へ後退）。
+///
+/// - 内壁が外壁に接する場合は外壁内面（中心線から `h_ext - 2mm` 内側）で止め、外壁表面への突き抜け・Z-fighting を防ぐ。
+/// - T 字接続（相手壁の途中への突き当て）は相手壁の側面で止める。
+/// - L 字コーナーは同種壁の片側（高さ優先・同高なら小インデックス優先）が `+h_other` で角を埋め、もう片側は相手壁の内面で止めて共面 Z-fighting を防ぐ。
+/// - 共線接続（一直線に並ぶ壁同士）は延長しない。
+fn wall_end_extension(w: &ResolvedWall, p: Pt, all: &[ResolvedWall]) -> f64 {
+    let mut best_retreat: Option<f64> = None;
+    let mut best_extend: Option<f64> = None;
+
+    for other in all {
+        if other.index == w.index || !on_segment(p, other.a, other.b) {
+            continue;
+        }
+        // 共線（同一直線上の継ぎ目）は延長・後退不要
+        let cos_angle = (w.u.0 * other.u.0 + w.u.1 * other.u.1).abs();
+        if cos_angle > 0.99 {
+            continue;
+        }
+        // 外壁は内壁に干渉されない
+        if w.exterior && !other.exterior {
+            continue;
+        }
+        // 内壁が外壁にぶつかる場合は常に外壁の内面で止める（外壁外表面へ突き出させない）
+        if !w.exterior && other.exterior {
+            let retreat = -(other.half_t - 2.0).max(0.0);
+            best_retreat = Some(best_retreat.map_or(retreat, |cur| cur.min(retreat)));
+            continue;
+        }
+        // 同種壁同士（外壁×外壁 または 内壁×内壁）
+        let at_other_end = p.dist(other.a) <= 1.0 || p.dist(other.b) <= 1.0;
+        if !at_other_end {
+            // T 字接続：相手壁を突き抜けないよう側面で止める
+            let retreat = -(other.half_t - 2.0).max(0.0);
+            best_retreat = Some(best_retreat.map_or(retreat, |cur| cur.min(retreat)));
+        } else {
+            // L 字コーナー：高い壁、同高なら小インデックスの壁が角を埋める
+            let other_wins = other.height > w.height + 1.0
+                || ((other.height - w.height).abs() <= 1.0 && other.index < w.index);
+            if other_wins {
+                let retreat = -(other.half_t - 2.0).max(0.0);
+                best_retreat = Some(best_retreat.map_or(retreat, |cur| cur.min(retreat)));
+            } else {
+                best_extend = Some(best_extend.map_or(other.half_t, |cur| cur.max(other.half_t)));
+            }
+        }
+    }
+
+    if let Some(r) = best_retreat {
+        r
+    } else {
+        best_extend.unwrap_or(0.0)
+    }
+}
+
 struct PlanHole {
     start: f64,
     end: f64,
@@ -477,46 +543,63 @@ pub fn scene3d_from_plan(
         }
 
         // 2) 壁・開口（窓サッシ＋ガラス / ドア枠＋扉）
-        let resolved_walls: Vec<(usize, Pt, Pt)> = floor
+        let resolved_walls: Vec<ResolvedWall> = floor
             .walls
             .iter()
             .enumerate()
-            .filter_map(|(i, w)| Some((i, pts.resolve(&w.from)?, pts.resolve(&w.to)?)))
-            .filter(|(_, a, b)| {
-                a.x.is_finite()
-                    && a.y.is_finite()
-                    && b.x.is_finite()
-                    && b.y.is_finite()
-                    && a.x.abs() <= max_c
-                    && a.y.abs() <= max_c
-                    && b.x.abs() <= max_c
-                    && b.y.abs() <= max_c
-                    && a.dist(*b) > 1e-6
+            .filter_map(|(i, w)| {
+                let a = pts.resolve(&w.from)?;
+                let b = pts.resolve(&w.to)?;
+                if !a.x.is_finite()
+                    || !a.y.is_finite()
+                    || !b.x.is_finite()
+                    || !b.y.is_finite()
+                    || a.x.abs() > max_c
+                    || a.y.abs() > max_c
+                    || b.x.abs() > max_c
+                    || b.y.abs() > max_c
+                {
+                    return None;
+                }
+                let len = a.dist(b);
+                if len <= 1e-6 {
+                    return None;
+                }
+                let wall_h = w.height.map(|x| x.0).unwrap_or(floor.height.0);
+                if !wall_h.is_finite() || wall_h <= 1.0 || wall_h > max_c {
+                    return None;
+                }
+                if !w.thickness.0.is_finite() || w.thickness.0 > max_c {
+                    return None;
+                }
+                let thickness = w.thickness.0.max(20.0);
+                Some(ResolvedWall {
+                    index: i,
+                    a,
+                    b,
+                    len,
+                    u: ((b.x - a.x) / len, (b.y - a.y) / len),
+                    half_t: thickness * 0.5,
+                    height: wall_h,
+                    exterior: w.kind == WallKind::Exterior,
+                })
             })
             .collect();
 
-        for &(i, a, b) in &resolved_walls {
-            let w = &floor.walls[i];
-            let wall_h = w.height.map(|x| x.0).unwrap_or(floor.height.0);
-            if !wall_h.is_finite() || wall_h <= 1.0 || wall_h > max_c {
-                continue;
-            }
-            if !w.thickness.0.is_finite() || w.thickness.0 > max_c {
-                continue;
-            }
-            let len = a.dist(b);
-            let u = ((b.x - a.x) / len, (b.y - a.y) / len);
+        for rw in &resolved_walls {
+            let w = &floor.walls[rw.index];
+            let (a, len, u) = (rw.a, rw.len, rw.u);
             let n = (-u.1, u.0);
-            let thickness = w.thickness.0.max(20.0);
-            let h = thickness * 0.5;
-            let touches = |p: Pt| {
-                resolved_walls
-                    .iter()
-                    .any(|&(j, oa, ob)| j != i && on_segment(p, oa, ob))
-            };
-            let s0 = if touches(a) { -h } else { 0.0 };
-            let s1 = if touches(b) { len + h } else { len };
-            let top = level_f64 + wall_h;
+            let h = rw.half_t;
+            let thickness = h * 2.0;
+            let ext_a = wall_end_extension(rw, rw.a, &resolved_walls);
+            let ext_b = wall_end_extension(rw, rw.b, &resolved_walls);
+            let s0 = -ext_a;
+            let s1 = len + ext_b;
+            if s1 <= s0 + 1.0 {
+                continue;
+            }
+            let top = level_f64 + rw.height;
 
             let mut holes: Vec<PlanHole> = floor
                 .doors
@@ -732,6 +815,41 @@ mod tests {
         // 負の壁高さや NaN が混入しても clamp パニックしないこと
         plan.building.floors[0].walls[0].height = Some(cad_plan::model::Mm(-100.0));
         let _ = scene3d_from_plan(&plan, Some("1F"), Render3dStyle::WhiteModel, false).unwrap();
+    }
+
+    #[test]
+    fn interior_partition_t_junction_stops_at_exterior_inner_face() {
+        // 外壁（y=0, 厚さ150mm → 外表面 y=-75, 内表面 y=+75）に内壁（x=3000, y=0..4000, 厚さ120mm）が T 字接続
+        let ext = ResolvedWall {
+            index: 0,
+            a: Pt::new(0.0, 0.0),
+            b: Pt::new(6000.0, 0.0),
+            len: 6000.0,
+            u: (1.0, 0.0),
+            half_t: 75.0,
+            height: 2700.0,
+            exterior: true,
+        };
+        let part = ResolvedWall {
+            index: 1,
+            a: Pt::new(3000.0, 0.0),
+            b: Pt::new(3000.0, 4000.0),
+            len: 4000.0,
+            u: (0.0, 1.0),
+            half_t: 60.0,
+            height: 2700.0,
+            exterior: false,
+        };
+        let all = [ext, part];
+        // 内壁の始点 (3000, 0) は外壁内面側へ後退（負の値）し、外壁外表面 (-75) 側へ絶対に突き出さないこと
+        let ext_a = wall_end_extension(&all[1], all[1].a, &all);
+        assert!(
+            ext_a <= -70.0,
+            "interior partition should retreat to exterior inner face, got {ext_a}"
+        );
+        // 外壁自体は内壁の影響で伸縮しないこと
+        assert_eq!(wall_end_extension(&all[0], all[0].a, &all), 0.0);
+        assert_eq!(wall_end_extension(&all[0], all[0].b, &all), 0.0);
     }
 
     #[test]
