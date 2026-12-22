@@ -55,8 +55,8 @@ impl Service {
             lock_path: crate::echoes::workspace::root().join("locks/creo-oauth.lock"),
         })
     }
-    #[cfg(test)]
-    pub(crate) fn for_test(store: Arc<dyn CredentialStore>, lock_path: PathBuf) -> Self {
+    #[cfg(any(test, feature = "test-util"))]
+    pub fn for_test(store: Arc<dyn CredentialStore>, lock_path: PathBuf) -> Self {
         Self {
             endpoint: "http://127.0.0.1:0".into(),
             http: reqwest::Client::new(),

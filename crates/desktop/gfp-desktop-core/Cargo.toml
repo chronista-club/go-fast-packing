@@ -1,0 +1,43 @@
+[package]
+name = "gfp-desktop-core"
+version.workspace = true
+license.workspace = true
+edition = "2024"
+description = "GFP desktop UI-independent service layer (echoes / sources / plan / estimate / workflow / integrations)"
+
+[features]
+test-util = []
+
+[dependencies]
+# VP / GFP 共有のチャット基盤（vendor/agent-chat submodule、design 11）
+agent-chat-acp = { path = "../../../vendor/agent-chat/crates/acp" }
+agent-chat-host = { path = "../../../vendor/agent-chat/crates/host" }
+agent-chat-protocol = { path = "../../../vendor/agent-chat/crates/protocol" }
+agent-client-protocol = "5.6.1"
+tokio-util = { version = "0.7", features = ["compat"] }
+tempfile = "3"
+gfp-estimate-core = { path = "../../estimate/gfp-estimate-core" }
+gfp-case-store = { path = "../../integrations/gfp-case-store" }
+unison = { workspace = true }
+cad-core = { path = "../../cad/cad-core" }
+cad-plan = { path = "../../cad/cad-plan" }
+cad-render = { path = "../../cad/cad-render" }
+uuid = { workspace = true }
+cad-pdf = { path = "../../formats/cad-pdf" }
+chrono = { workspace = true }
+dirs = "6"
+unicode-normalization = "0.1"
+tokio = { workspace = true, features = ["net", "time", "sync", "io-util", "process", "rt-multi-thread", "macros"] }
+anyhow = { workspace = true }
+tracing = { workspace = true }
+reqwest = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+toml = "0.8.2"
+keyring = { version = "4", features = ["apple-native-keyring-store"] }
+open = "5"
+url = "2"
+sha2 = "0.10"
+base64 = "0.22"
+getrandom = "0.3"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif", "bmp", "tiff"] }

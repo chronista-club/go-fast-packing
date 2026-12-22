@@ -15,6 +15,8 @@ name = "gfp_app"
 path = "src/lib.rs"
 
 [dependencies]
+# デスクトップ共通サービス層（GUI 非依存の業務ロジック。WebView / GPUI の双方から利用、design 50）
+gfp-desktop-core = { path = "../../../crates/desktop/gfp-desktop-core" }
 # VP / GFP 共有のチャット基盤（公開リポジトリ chronista-club/agent-chat を vendor/agent-chat に submodule で固定、design 11）。
 agent-chat-acp = { path = "../../../vendor/agent-chat/crates/acp" }
 agent-chat-host = { path = "../../../vendor/agent-chat/crates/host" }
@@ -114,4 +116,5 @@ objc2-app-kit = { version = "0.3", default-features = false, features = ["std", 
 objc2-quartz-core = { version = "0.3", default-features = false, features = ["std", "CALayer", "CAMetalLayer", "objc2-core-foundation"] }
 
 [dev-dependencies]
+gfp-desktop-core = { path = "../../../crates/desktop/gfp-desktop-core", features = ["test-util"] }
 # D3 Echoes — host roundtrip 統合テスト (#[ignore]、要 claude CLI) の作業ディレクトリ

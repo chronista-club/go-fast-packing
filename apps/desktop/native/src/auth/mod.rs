@@ -1,7 +1,4 @@
-pub mod pkce;
-pub mod store {
-    pub const SERVICE: &str = "works.gfp.app";
-}
+pub use gfp_desktop_core::auth::{pkce, store};
 
 use serde::Deserialize;
 

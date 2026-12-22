@@ -1,7 +1,7 @@
 pub mod diff;
 pub mod resolve;
 pub mod scan;
-pub(crate) mod service;
+pub mod service;
 
 use std::path::Path;
 
