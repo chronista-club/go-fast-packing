@@ -1,0 +1,727 @@
+//! `gfp-desktop-core` をインプロセスで駆動する Tokio バックグラウンドブリッジ。
+//!
+//! UI スレッド（GPUI）とは `RuntimeCmd` / `RuntimeEvent` の非同期チャネルのみで通信し、
+//! ファイル I/O・Agent CLI spawn・MCP 接続が描画フレームをブロックしない構造を保つ。
+
+use std::sync::Arc;
+
+use gfp_desktop_core::echoes::codex_host::{CodexEngine, CodexHostConfig};
+use gfp_desktop_core::echoes::policy::PathPolicy;
+use gfp_desktop_core::echoes::pool::{LanePool, default_cap};
+use gfp_desktop_core::echoes::preferences::Preferences;
+use gfp_desktop_core::echoes::transcript::body_events as transcript_body_events;
+use gfp_desktop_core::echoes::turn_tracking::TurnTracking;
+use gfp_desktop_core::echoes::{
+    AgyAgentHost, AgyHostConfig, ChatHost, CodexAgentHost, DEFAULT_PERMISSION_MODE,
+    EchoesAgentHost, EchoesEvent, EchoesHostConfig, EngineKind, McpAuth, ProjectRow, ProjectStore,
+    ProjectView, StoreRecorder, replay_log, workspace,
+};
+use gfp_desktop_core::plan_view::{self, PlanView};
+use tokio::sync::{Mutex, mpsc};
+
+use crate::chat_model::{GfpTheme, parse_engine_str};
+
+#[derive(Debug, Clone)]
+pub enum RuntimeCmd {
+    LoadInitial,
+    AttachProject { project_id: String },
+    Submit { project_id: String, text: String },
+    StopTurn { project_id: String },
+    SwitchEngine { engine: EngineKind },
+    NewConversation { project_id: String },
+    SetTheme { theme: GfpTheme },
+}
+
+#[derive(Debug, Clone)]
+pub enum RuntimeEvent {
+    InitialLoaded {
+        projects: Vec<ProjectRow>,
+        active_project_id: Option<String>,
+        engine: EngineKind,
+        theme: GfpTheme,
+        settings_error: Option<String>,
+    },
+    ProjectsUpdated {
+        projects: Vec<ProjectRow>,
+        active_project_id: Option<String>,
+    },
+    ChatEvent {
+        project_id: String,
+        event: EchoesEvent,
+    },
+    BusyChanged {
+        project_id: String,
+        busy: bool,
+    },
+    PlanLoaded {
+        project_id: String,
+        view: PlanView,
+    },
+    EngineChanged {
+        engine: EngineKind,
+        error: Option<String>,
+    },
+    StopFailed {
+        project_id: String,
+        message: String,
+    },
+}
+
+#[derive(Clone)]
+pub struct RuntimeHandle {
+    cmd_tx: mpsc::UnboundedSender<RuntimeCmd>,
+}
+
+impl RuntimeHandle {
+    pub fn send(&self, cmd: RuntimeCmd) {
+        let _ = self.cmd_tx.send(cmd);
+    }
+}
+
+struct BackendState {
+    pool: LanePool<ChatHost>,
+    activity: TurnTracking,
+    preferences: Preferences,
+    active_project_id: String,
+}
+
+pub fn spawn_runtime() -> anyhow::Result<(RuntimeHandle, async_channel::Receiver<RuntimeEvent>)> {
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?;
+    let (cmd_tx, mut cmd_rx) = mpsc::unbounded_channel::<RuntimeCmd>();
+    let (ev_tx, ev_rx) = async_channel::unbounded::<RuntimeEvent>();
+
+    std::thread::Builder::new()
+        .name("gfp-gpui-runtime".into())
+        .spawn(move || {
+            rt.block_on(async move {
+                if let Err(e) = workspace::ensure_scaffold() {
+                    tracing::warn!("workspace scaffold 失敗（続行）: {e}");
+                }
+                let mcp_auth = Arc::new(McpAuth::local(workspace::root()));
+                let store = Arc::new(std::sync::Mutex::new(ProjectStore::load()));
+                let prefs =
+                    Preferences::load(workspace::root().join("settings.json"), EngineKind::Claude);
+                let state = Arc::new(Mutex::new(BackendState {
+                    pool: LanePool::new(default_cap()),
+                    activity: TurnTracking::default(),
+                    preferences: prefs,
+                    active_project_id: String::new(),
+                }));
+
+                while let Some(cmd) = cmd_rx.recv().await {
+                    // コマンドは FIFO 逐次処理して SwitchEngine -> Submit や AttachProject の順序を保証する
+                    handle_cmd(
+                        cmd,
+                        Arc::clone(&state),
+                        Arc::clone(&store),
+                        Arc::clone(&mcp_auth),
+                        ev_tx.clone(),
+                    )
+                    .await;
+                }
+            });
+        })?;
+
+    Ok((RuntimeHandle { cmd_tx }, ev_rx))
+}
+
+fn project_cwd(project_id: &str, view: Option<&ProjectView>) -> String {
+    view.and_then(|v| v.case_dir.as_ref())
+        .map(|d| workspace::case_gfp_dir(d))
+        .unwrap_or_else(|| workspace::project_dir(project_id))
+        .to_string_lossy()
+        .into_owned()
+}
+
+fn resolve_engine(view: Option<&ProjectView>, fallback: EngineKind) -> EngineKind {
+    view.and_then(|v| v.engine.as_deref())
+        .and_then(parse_engine_str)
+        .unwrap_or(fallback)
+}
+
+async fn handle_cmd(
+    cmd: RuntimeCmd,
+    state: Arc<Mutex<BackendState>>,
+    store: Arc<std::sync::Mutex<ProjectStore>>,
+    mcp_auth: Arc<McpAuth>,
+    ev_tx: async_channel::Sender<RuntimeEvent>,
+) {
+    match cmd {
+        RuntimeCmd::LoadInitial => {
+            let projects = store.lock().map(|s| s.list()).unwrap_or_default();
+            let active = projects.first().map(|p| p.id.clone());
+            let (engine, theme, settings_error) = {
+                let mut st = state.lock().await;
+                if let Some(id) = &active {
+                    st.active_project_id = id.clone();
+                }
+                (
+                    st.preferences.engine,
+                    GfpTheme::from_saved(st.preferences.theme.as_deref()),
+                    st.preferences.error.clone(),
+                )
+            };
+            let _ = ev_tx
+                .send(RuntimeEvent::InitialLoaded {
+                    projects,
+                    active_project_id: active.clone(),
+                    engine,
+                    theme,
+                    settings_error,
+                })
+                .await;
+            if let Some(project_id) = active {
+                attach_project(project_id, state, store, ev_tx).await;
+            }
+        }
+        RuntimeCmd::AttachProject { project_id } => {
+            attach_project(project_id, state, store, ev_tx).await;
+        }
+        RuntimeCmd::Submit { project_id, text } => {
+            submit_message(project_id, text, state, store, mcp_auth, ev_tx).await;
+        }
+        RuntimeCmd::StopTurn { project_id } => {
+            let st = state.lock().await;
+            match st.pool.get(&project_id) {
+                Some(ChatHost::Agy(host)) => {
+                    if let Err(e) = host.interrupt() {
+                        let _ = ev_tx
+                            .send(RuntimeEvent::StopFailed {
+                                project_id,
+                                message: format!("停止に失敗しました: {e}"),
+                            })
+                            .await;
+                    }
+                }
+                Some(ChatHost::Codex(_)) => {
+                    let _ = ev_tx
+                        .send(RuntimeEvent::StopFailed {
+                            project_id,
+                            message: "Codex の途中停止は次フェーズで対応予定です。".into(),
+                        })
+                        .await;
+                }
+                _ => {
+                    let _ = ev_tx
+                        .send(RuntimeEvent::StopFailed {
+                            project_id,
+                            message: "停止できる応答が見つかりませんでした。".into(),
+                        })
+                        .await;
+                }
+            }
+        }
+        RuntimeCmd::SwitchEngine { engine } => {
+            let err = {
+                let mut st = state.lock().await;
+                st.preferences.save(engine).err().map(|e| e.to_string())
+            };
+            let _ = ev_tx
+                .send(RuntimeEvent::EngineChanged { engine, error: err })
+                .await;
+        }
+        RuntimeCmd::NewConversation { project_id } => {
+            let removed = {
+                let mut st = state.lock().await;
+                if st.activity.is_busy(&project_id) {
+                    let _ = ev_tx
+                        .send(RuntimeEvent::ChatEvent {
+                            project_id,
+                            event: EchoesEvent::Notice {
+                                message: "応答中は新しい会話を開始できません。".into(),
+                            },
+                        })
+                        .await;
+                    return;
+                }
+                let old = st.pool.remove(&project_id);
+                if old.is_some() {
+                    st.activity.retire_host(&project_id);
+                }
+                old
+            };
+            if let Some(mut host) = removed {
+                host.stop().await;
+            }
+            let current_key = store
+                .lock()
+                .ok()
+                .and_then(|s| s.view(&project_id))
+                .and_then(|v| v.conversation_key)
+                .unwrap_or_else(|| "legacy".to_string());
+            let res = store
+                .lock()
+                .map_err(|_| anyhow::anyhow!("案件ストアのロックに失敗"))
+                .and_then(|mut s| s.new_conversation(&project_id, &current_key));
+            if let Err(e) = res {
+                let _ = ev_tx
+                    .send(RuntimeEvent::ChatEvent {
+                        project_id,
+                        event: EchoesEvent::Error {
+                            message: format!("新しい会話を開始できませんでした: {e}"),
+                        },
+                    })
+                    .await;
+                return;
+            }
+            let projects = store.lock().map(|s| s.list()).unwrap_or_default();
+            let _ = ev_tx
+                .send(RuntimeEvent::ProjectsUpdated {
+                    projects,
+                    active_project_id: Some(project_id.clone()),
+                })
+                .await;
+            let _ = ev_tx
+                .send(RuntimeEvent::ChatEvent {
+                    project_id: project_id.clone(),
+                    event: EchoesEvent::ReplayStart,
+                })
+                .await;
+            let _ = ev_tx
+                .send(RuntimeEvent::ChatEvent {
+                    project_id,
+                    event: EchoesEvent::ReplayEnd { in_flight: false },
+                })
+                .await;
+        }
+        RuntimeCmd::SetTheme { theme } => {
+            let mut st = state.lock().await;
+            if let Err(e) = st.preferences.save_theme(theme.id().to_string()) {
+                tracing::warn!("テーマ保存失敗: {e}");
+            }
+        }
+    }
+}
+
+async fn attach_project(
+    project_id: String,
+    state: Arc<Mutex<BackendState>>,
+    store: Arc<std::sync::Mutex<ProjectStore>>,
+    ev_tx: async_channel::Sender<RuntimeEvent>,
+) {
+    let (in_flight, fallback_engine) = {
+        let mut st = state.lock().await;
+        st.active_project_id = project_id.clone();
+        (st.activity.is_busy(&project_id), st.preferences.engine)
+    };
+    let view = store.lock().ok().and_then(|s| s.view(&project_id));
+    let engine = resolve_engine(view.as_ref(), fallback_engine);
+    let _ = ev_tx
+        .send(RuntimeEvent::ChatEvent {
+            project_id: project_id.clone(),
+            event: EchoesEvent::ReplayStart,
+        })
+        .await;
+
+    let events: Vec<EchoesEvent> = match engine {
+        EngineKind::Claude => view
+            .as_ref()
+            .filter(|v| !v.session_id.is_empty())
+            .map(|v| transcript_body_events(&v.session_id))
+            .unwrap_or_default(),
+        EngineKind::Codex | EngineKind::Agy => {
+            let log_key = view.as_ref().and_then(|v| v.conversation_key.as_deref());
+            replay_log::load_conversation(&project_id, log_key).unwrap_or_default()
+        }
+    };
+    for event in events {
+        let _ = ev_tx
+            .send(RuntimeEvent::ChatEvent {
+                project_id: project_id.clone(),
+                event,
+            })
+            .await;
+    }
+    let _ = ev_tx
+        .send(RuntimeEvent::ChatEvent {
+            project_id: project_id.clone(),
+            event: EchoesEvent::ReplayEnd { in_flight },
+        })
+        .await;
+    let _ = ev_tx
+        .send(RuntimeEvent::BusyChanged {
+            project_id: project_id.clone(),
+            busy: in_flight,
+        })
+        .await;
+
+    // 案件の最新図面サマリをバックグラウンド読取（Phase 2 CAD ビューポートの前段確認用）
+    if let Some(case_dir) = view.and_then(|v| v.case_dir) {
+        let pid = project_id.clone();
+        let tx = ev_tx.clone();
+        tokio::task::spawn_blocking(move || {
+            let plan = plan_view::gather(&case_dir);
+            let _ = tx.send_blocking(RuntimeEvent::PlanLoaded {
+                project_id: pid,
+                view: plan,
+            });
+        });
+    }
+}
+
+async fn submit_message(
+    project_id: String,
+    text: String,
+    state: Arc<Mutex<BackendState>>,
+    store: Arc<std::sync::Mutex<ProjectStore>>,
+    mcp_auth: Arc<McpAuth>,
+    ev_tx: async_channel::Sender<RuntimeEvent>,
+) {
+    let mut st = state.lock().await;
+    if st.activity.is_busy(&project_id) {
+        match st.pool.get(&project_id) {
+            Some(ChatHost::Claude(host)) => {
+                if let Err(e) = host.submit(&text).await {
+                    let _ = ev_tx
+                        .send(RuntimeEvent::ChatEvent {
+                            project_id: project_id.clone(),
+                            event: EchoesEvent::Notice {
+                                message: format!("応答中の送信に失敗しました: {e}"),
+                            },
+                        })
+                        .await;
+                }
+            }
+            Some(ChatHost::Agy(host)) => {
+                if !host.is_alive() {
+                    if let Some(gen_id) = st.activity.generation(&project_id) {
+                        st.activity.finish(&project_id, gen_id);
+                    }
+                    let _ = ev_tx
+                        .send(RuntimeEvent::ChatEvent {
+                            project_id: project_id.clone(),
+                            event: EchoesEvent::Error {
+                                message:
+                                    "Agent との接続が終了しています。もう一度送信してください。"
+                                        .into(),
+                            },
+                        })
+                        .await;
+                    let _ = ev_tx
+                        .send(RuntimeEvent::BusyChanged {
+                            project_id,
+                            busy: false,
+                        })
+                        .await;
+                    return;
+                }
+                match host.submit(&text).await {
+                    Ok(()) => {
+                        let log_key = store
+                            .lock()
+                            .ok()
+                            .and_then(|s| s.view(&project_id))
+                            .and_then(|v| v.conversation_key);
+                        let _ = replay_log::append_conversation(
+                            &project_id,
+                            log_key.as_deref(),
+                            &EchoesEvent::UserMessage { text: text.clone() },
+                        );
+                    }
+                    Err(e) => {
+                        let _ = ev_tx
+                            .send(RuntimeEvent::ChatEvent {
+                                project_id: project_id.clone(),
+                                event: EchoesEvent::Notice {
+                                    message: format!("応答中の送信に失敗しました: {e}"),
+                                },
+                            })
+                            .await;
+                    }
+                }
+            }
+            _ => {
+                let _ = ev_tx
+                    .send(RuntimeEvent::ChatEvent {
+                        project_id: project_id.clone(),
+                        event: EchoesEvent::Notice {
+                            message:
+                                "応答中の即時送信に対応していないため、応答後に送信してください。"
+                                    .into(),
+                        },
+                    })
+                    .await;
+            }
+        }
+        let busy = st.activity.is_busy(&project_id);
+        let _ = ev_tx
+            .send(RuntimeEvent::BusyChanged { project_id, busy })
+            .await;
+        return;
+    }
+
+    let pref_engine = st.preferences.engine;
+    let switched = store
+        .lock()
+        .map_err(|_| anyhow::anyhow!("案件情報を読めません"))
+        .and_then(|mut s| s.switch_engine(&project_id, pref_engine));
+    match switched {
+        Ok(true) => {
+            st.activity.retire_host(&project_id);
+            let projects = store.lock().map(|s| s.list()).unwrap_or_default();
+            let _ = ev_tx
+                .send(RuntimeEvent::ProjectsUpdated {
+                    projects,
+                    active_project_id: Some(project_id.clone()),
+                })
+                .await;
+        }
+        Ok(false) => {}
+        Err(e) => {
+            let _ = ev_tx
+                .send(RuntimeEvent::ChatEvent {
+                    project_id,
+                    event: EchoesEvent::Error {
+                        message: format!("Agent を切り替えられませんでした: {e}"),
+                    },
+                })
+                .await;
+            return;
+        }
+    }
+
+    let view = store.lock().ok().and_then(|s| s.view(&project_id));
+    let engine = resolve_engine(view.as_ref(), pref_engine);
+    let cwd = project_cwd(&project_id, view.as_ref());
+    let _ = std::fs::create_dir_all(&cwd);
+
+    let needs_spawn = match st.pool.get(&project_id) {
+        None => true,
+        Some(host)
+            if host.engine() != engine || matches!(host, ChatHost::Agy(h) if !h.is_alive()) =>
+        {
+            if let Some(mut old) = st.pool.remove(&project_id) {
+                st.activity.retire_host(&project_id);
+                old.stop().await;
+            }
+            true
+        }
+        Some(_) => false,
+    };
+
+    if needs_spawn {
+        let project_mcp =
+            match mcp_auth.inject_for_project(view.as_ref().and_then(|v| v.case_dir.as_deref())) {
+                Ok(m) => m,
+                Err(e) => {
+                    let _ = ev_tx
+                        .send(RuntimeEvent::ChatEvent {
+                            project_id,
+                            event: EchoesEvent::Error {
+                                message: e.to_string(),
+                            },
+                        })
+                        .await;
+                    return;
+                }
+            };
+        let resume = view
+            .as_ref()
+            .filter(|v| !v.session_id.is_empty())
+            .map(|v| v.session_id.clone());
+        let policy = view
+            .as_ref()
+            .and_then(|v| v.case_dir.as_deref())
+            .map(PathPolicy::for_case)
+            .unwrap_or_default();
+        let rules_text = std::fs::read_to_string(workspace::rules_file()).ok();
+        let recorder = Arc::new(StoreRecorder::bound(Arc::clone(&store), &project_id));
+        let spawned: anyhow::Result<ChatHost> = match engine {
+            EngineKind::Claude => EchoesAgentHost::spawn(EchoesHostConfig {
+                cwd: cwd.clone(),
+                project: project_id.clone(),
+                lane: "chat".to_string(),
+                resume_session_id: resume,
+                model: view.as_ref().and_then(|v| v.model.clone()),
+                claude_cli_path: None,
+                policy,
+                system_prompt_file: Some(workspace::rules_file()).filter(|p| p.is_file()),
+                permission_mode: DEFAULT_PERMISSION_MODE.to_string(),
+                mcp: project_mcp,
+                recorder,
+            })
+            .map(|h| ChatHost::Claude(Box::new(h))),
+            EngineKind::Agy => AgyAgentHost::spawn(AgyHostConfig {
+                cwd: cwd.clone(),
+                project: project_id.clone(),
+                resume_session_id: resume,
+                config_intent: Vec::new(),
+                mcp: project_mcp,
+                rules: rules_text,
+                recorder,
+            })
+            .map(ChatHost::Agy),
+            EngineKind::Codex => (|| -> anyhow::Result<ChatHost> {
+                let mcp = project_mcp.as_ref().ok_or_else(|| {
+                    anyhow::anyhow!(
+                        "積算MCPを接続できません。gfp-estimateの配置と設定を確認してください。"
+                    )
+                })?;
+                let rules = rules_text.as_deref().unwrap_or_default();
+                let codex_engine = CodexEngine::with_context(mcp, rules)?;
+                Ok(ChatHost::Codex(CodexAgentHost::spawn_with_engine(
+                    CodexHostConfig {
+                        cwd: cwd.clone(),
+                        project: project_id.clone(),
+                        lane: "chat".to_string(),
+                        session_id: resume,
+                        recorder,
+                    },
+                    codex_engine,
+                )))
+            })(),
+        };
+        match spawned {
+            Ok(host) => {
+                let mut rx = host.subscribe();
+                let generation = st.activity.replace_host(&project_id);
+                let pump_project = project_id.clone();
+                let pump_state = Arc::clone(&state);
+                let pump_tx = ev_tx.clone();
+                let tap_replay = matches!(engine, EngineKind::Codex | EngineKind::Agy);
+                let log_key = view.as_ref().and_then(|v| v.conversation_key.clone());
+                tokio::spawn(async move {
+                    loop {
+                        match rx.recv().await {
+                            Ok(ev) => {
+                                if tap_replay && replay_log::should_record(&ev) {
+                                    let _ = replay_log::append_conversation(
+                                        &pump_project,
+                                        log_key.as_deref(),
+                                        &ev,
+                                    );
+                                    if matches!(ev, EchoesEvent::TurnCompleted { .. }) {
+                                        let _ = replay_log::truncate_conversation(
+                                            &pump_project,
+                                            log_key.as_deref(),
+                                        );
+                                    }
+                                }
+                                let is_terminal = matches!(
+                                    ev,
+                                    EchoesEvent::TurnCompleted { .. }
+                                        | EchoesEvent::Error { .. }
+                                        | EchoesEvent::EngineExited { .. }
+                                );
+                                if is_terminal {
+                                    let mut guard = pump_state.lock().await;
+                                    guard.activity.finish(&pump_project, generation);
+                                }
+                                let _ = pump_tx
+                                    .send(RuntimeEvent::ChatEvent {
+                                        project_id: pump_project.clone(),
+                                        event: ev,
+                                    })
+                                    .await;
+                                if is_terminal {
+                                    let _ = pump_tx
+                                        .send(RuntimeEvent::BusyChanged {
+                                            project_id: pump_project.clone(),
+                                            busy: false,
+                                        })
+                                        .await;
+                                }
+                            }
+                            Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                            Err(tokio::sync::broadcast::error::RecvError::Closed) => {
+                                let mut guard = pump_state.lock().await;
+                                if guard.activity.is_current(&pump_project, generation) {
+                                    guard.activity.finish(&pump_project, generation);
+                                    let _ = pump_tx
+                                        .send(RuntimeEvent::BusyChanged {
+                                            project_id: pump_project.clone(),
+                                            busy: false,
+                                        })
+                                        .await;
+                                }
+                                break;
+                            }
+                        }
+                    }
+                });
+                if let Some((evicted_id, mut evicted)) = st.pool.insert(project_id.clone(), host) {
+                    st.activity.retire_host(&evicted_id);
+                    evicted.stop().await;
+                }
+            }
+            Err(e) => {
+                let _ = ev_tx
+                    .send(RuntimeEvent::ChatEvent {
+                        project_id,
+                        event: EchoesEvent::Error {
+                            message: format!("Agent の起動に失敗しました: {e}"),
+                        },
+                    })
+                    .await;
+                return;
+            }
+        }
+    }
+
+    let generation = st.activity.generation(&project_id);
+    if !st.activity.begin(&project_id) {
+        let _ = ev_tx
+            .send(RuntimeEvent::BusyChanged {
+                project_id,
+                busy: false,
+            })
+            .await;
+        return;
+    }
+    let _ = ev_tx
+        .send(RuntimeEvent::BusyChanged {
+            project_id: project_id.clone(),
+            busy: true,
+        })
+        .await;
+
+    if let Some(host) = st.pool.get(&project_id) {
+        let result = match host {
+            ChatHost::Codex(h) => {
+                h.submit_with_images(
+                    &text,
+                    &serde_json::json!([]),
+                    view.as_ref()
+                        .map(|v| v.codex_permission)
+                        .unwrap_or_default(),
+                    None,
+                )
+                .await
+            }
+            ChatHost::Agy(h) => h.submit(&text).await,
+            _ => host.submit(&text).await,
+        };
+        match result {
+            Ok(()) => {
+                if matches!(engine, EngineKind::Codex | EngineKind::Agy) {
+                    let _ = replay_log::append_conversation(
+                        &project_id,
+                        view.as_ref().and_then(|v| v.conversation_key.as_deref()),
+                        &EchoesEvent::UserMessage { text },
+                    );
+                }
+            }
+            Err(e) => {
+                if let Some(gen_id) = generation {
+                    st.activity.finish(&project_id, gen_id);
+                }
+                let _ = ev_tx
+                    .send(RuntimeEvent::ChatEvent {
+                        project_id: project_id.clone(),
+                        event: EchoesEvent::Error {
+                            message: format!("送信に失敗しました: {e}"),
+                        },
+                    })
+                    .await;
+                let _ = ev_tx
+                    .send(RuntimeEvent::BusyChanged {
+                        project_id,
+                        busy: false,
+                    })
+                    .await;
+            }
+        }
+    }
+}
