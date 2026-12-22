@@ -8,17 +8,27 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use cad_plan::Plan;
 use cad_plan::display_list::{DisplayList, floor_display_list};
 use cad_plan::geometry::FloorGeometry;
-use cad_render::adapter::{CanvasPalette, drawing_with_palette};
+use cad_render::adapter::{CanvasPalette, drawing_with_palette, scene3d_from_plan};
 use cad_render::camera::Camera;
 use cad_render::gpu::{OFFSCREEN_FORMAT, Renderer, Uploaded, headless, render_to_rgba};
+use cad_render::gpu3d::{Render3dParams, Renderer3d, Uploaded3d};
 use cad_render::scene::{Rgba, build as build_scene};
+use cad_render::scene3d::{Camera3d, Render3dStyle, SunLight};
 use cad_render::text::Font;
 use creo_ui::CreoTheme;
 use creo_ui::tokens::Rgb;
 use gpui::RenderImage;
 use image::{Frame, RgbaImage};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CadViewMode {
+    #[default]
+    Plan2d,
+    Orbit3d,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum CanvasAppearance {
@@ -40,6 +50,7 @@ static NEXT_BUNDLE_REVISION: AtomicU64 = AtomicU64::new(1);
 pub struct CadDocumentBundle {
     pub revision: u64,
     pub path: String,
+    pub plan: Option<Arc<Plan>>,
     pub floors: Vec<CadFloorScene>,
     pub warnings: Vec<String>,
     pub parse_error: Option<String>,
@@ -75,6 +86,7 @@ pub fn load_case_cad_bundle(case_dir: &Path) -> Option<CadDocumentBundle> {
             return Some(CadDocumentBundle {
                 revision,
                 path: rel,
+                plan: None,
                 floors: Vec::new(),
                 warnings: Vec::new(),
                 parse_error: Some(format!("図面文書を読めませんでした: {e}")),
@@ -87,6 +99,7 @@ pub fn load_case_cad_bundle(case_dir: &Path) -> Option<CadDocumentBundle> {
             return Some(CadDocumentBundle {
                 revision,
                 path: rel,
+                plan: None,
                 floors: Vec::new(),
                 warnings: Vec::new(),
                 parse_error: Some(e.to_string()),
@@ -117,10 +130,19 @@ pub fn load_case_cad_bundle(case_dir: &Path) -> Option<CadDocumentBundle> {
     Some(CadDocumentBundle {
         revision,
         path: rel,
+        plan: Some(Arc::new(plan)),
         floors,
         warnings,
         parse_error: None,
     })
+}
+
+/// RGB 背景色がダーク寄りかどうかを相対輝度で判定する（Pure Core）。
+pub fn is_dark_rgb(c: Rgb) -> bool {
+    let lum = 0.2126 * (c.r as f32 / 255.0)
+        + 0.7152 * (c.g as f32 / 255.0)
+        + 0.0722 * (c.b as f32 / 255.0);
+    lum < 0.45
 }
 
 fn rgb_to_rgba(c: Rgb) -> Rgba {
@@ -295,11 +317,22 @@ struct UploadKey {
     theme_id: String,
 }
 
-/// `cad-render`（`wgpu`）をオフスクリーン保持し、パン・ズーム時は GPU バッファ再アップロードなしで
-/// 4x MSAA フレームを `gpui::RenderImage`（BGRA）として返すレンダラ。
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Upload3dKey {
+    revision: u64,
+    doc_path: String,
+    max_floor: Option<String>,
+    style: Render3dStyle,
+    dark_bg: bool,
+}
+
+/// `cad-render`（`wgpu`）をオフスクリーン保持し、2D パン・ズームおよび 3D オービット時は
+/// GPU バッファ再アップロードなしで 4x MSAA フレームを `gpui::RenderImage`（BGRA）として返すレンダラ。
 pub struct CadGpuRenderer {
     renderer: Renderer,
+    renderer_3d: Renderer3d,
     cached: Option<(UploadKey, Uploaded)>,
+    cached_3d: Option<(Upload3dKey, Uploaded3d)>,
 }
 
 pub struct CadRenderRequest<'a> {
@@ -314,17 +347,95 @@ pub struct CadRenderRequest<'a> {
     pub height: u32,
 }
 
+pub struct CadRender3dRequest<'a> {
+    pub revision: u64,
+    pub doc_path: &'a str,
+    pub plan: &'a Plan,
+    pub max_floor: Option<&'a str>,
+    pub style: Render3dStyle,
+    pub sun: SunLight,
+    pub dark_bg: bool,
+    pub clear: [f64; 4],
+    pub camera: Camera3d,
+    pub width: u32,
+    pub height: u32,
+}
+
 impl CadGpuRenderer {
     pub fn new() -> Option<Self> {
         let (device, queue) = headless()?;
+        let renderer_3d = Renderer3d::new(device.clone(), queue.clone(), OFFSCREEN_FORMAT);
         let mut renderer = Renderer::new(device, queue, OFFSCREEN_FORMAT);
         if let Some(font) = Font::system() {
             renderer.set_font(font);
         }
         Some(Self {
             renderer,
+            renderer_3d,
             cached: None,
+            cached_3d: None,
         })
+    }
+
+    pub fn ensure_3d_bounds(
+        &mut self,
+        revision: u64,
+        doc_path: &str,
+        plan: &Plan,
+        max_floor: Option<&str>,
+        style: Render3dStyle,
+        dark_bg: bool,
+    ) -> anyhow::Result<([f32; 3], [f32; 3])> {
+        let key = Upload3dKey {
+            revision,
+            doc_path: doc_path.to_string(),
+            max_floor: max_floor.map(ToString::to_string),
+            style,
+            dark_bg,
+        };
+        let needs_upload = self.cached_3d.as_ref().is_none_or(|(k, _)| *k != key);
+        if needs_upload {
+            let scene = scene3d_from_plan(plan, max_floor, style, dark_bg)?;
+            let uploaded = self.renderer_3d.upload(&scene);
+            self.cached_3d = Some((key, uploaded));
+        }
+        let (_, uploaded) = self.cached_3d.as_ref().expect("3d uploaded just populated");
+        Ok((uploaded.bounds_min, uploaded.bounds_max))
+    }
+
+    pub fn render_3d_frame(
+        &mut self,
+        req: &CadRender3dRequest<'_>,
+    ) -> anyhow::Result<Arc<RenderImage>> {
+        let width = req.width.clamp(1, 4096);
+        let height = req.height.clamp(1, 4096);
+        let _ = self.ensure_3d_bounds(
+            req.revision,
+            req.doc_path,
+            req.plan,
+            req.max_floor,
+            req.style,
+            req.dark_bg,
+        )?;
+        let (_, uploaded) = self.cached_3d.as_ref().expect("3d uploaded just populated");
+        let mut pixels = self.renderer_3d.render_to_rgba(
+            uploaded,
+            &Render3dParams {
+                camera: req.camera,
+                sun: req.sun,
+                style: req.style,
+                dark_bg: req.dark_bg,
+                clear: req.clear,
+                width,
+                height,
+            },
+        );
+        for chunk in pixels.as_chunks_mut::<4>().0 {
+            chunk.swap(0, 2);
+        }
+        let img = RgbaImage::from_raw(width, height, pixels)
+            .ok_or_else(|| anyhow::anyhow!("3D RenderImage バッファサイズが一致しません"))?;
+        Ok(Arc::new(RenderImage::new(vec![Frame::new(img)])))
     }
 
     pub fn render_frame(&mut self, req: &CadRenderRequest<'_>) -> anyhow::Result<Arc<RenderImage>> {

@@ -11,6 +11,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use cad_render::camera::Camera;
+use cad_render::scene3d::{Camera3d, Render3dStyle, SunPreset};
 use creo_ui_gpui::{
     CreoAppThemeExt, CreoButton, CreoButtonSize, CreoButtonVariant, CreoTextarea, CreoTheme,
     TextareaSubmitMode, logical_px, to_hsla, to_rgba,
@@ -26,8 +27,9 @@ use gpui::{
 };
 
 use crate::cad_viewport::{
-    CadDocumentBundle, CadFloorScene, CadGpuRenderer, CadRenderRequest, CanvasAppearance,
-    PickedElement, hit_test, mention_prompt, palette_from_creo_theme,
+    CadDocumentBundle, CadFloorScene, CadGpuRenderer, CadRender3dRequest, CadRenderRequest,
+    CadViewMode, CanvasAppearance, PickedElement, hit_test, is_dark_rgb, mention_prompt,
+    palette_from_creo_theme,
 };
 use crate::chat_model::{
     AssistantBlock, ChatTurn, ComposerMode, GfpTheme, ProjectChatState, ScreenId, composer_mode_of,
@@ -40,15 +42,30 @@ const MIN_CAD_SCALE: f32 = 0.004;
 const MAX_CAD_SCALE: f32 = 4.0;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct CadFrameKey {
-    revision: u64,
-    doc_path: String,
-    floor: String,
-    appearance: CanvasAppearance,
-    theme: GfpTheme,
-    width: u32,
-    height: u32,
-    cam_bits: [u32; 3],
+enum CadFrameKey {
+    Plan2d {
+        revision: u64,
+        doc_path: String,
+        floor: String,
+        appearance: CanvasAppearance,
+        theme: GfpTheme,
+        width: u32,
+        height: u32,
+        cam_bits: [u32; 3],
+    },
+    Orbit3d {
+        revision: u64,
+        doc_path: String,
+        max_floor: Option<String>,
+        style: Render3dStyle,
+        sun: SunPreset,
+        appearance: CanvasAppearance,
+        theme: GfpTheme,
+        width: u32,
+        height: u32,
+        perspective: bool,
+        cam_bits: [u32; 6],
+    },
 }
 
 pub struct GfpShell {
@@ -65,11 +82,18 @@ pub struct GfpShell {
     plan_gens: HashMap<String, u64>,
     cad_bundles: HashMap<String, CadDocumentBundle>,
     cad_bundle_gens: HashMap<String, u64>,
+    cad_mode: CadViewMode,
     cad_floor: Option<String>,
+    cad_3d_max_floor: Option<String>,
+    cad_3d_style: Render3dStyle,
+    cad_3d_perspective: bool,
+    cad_3d_sun: SunPreset,
     cad_appearance: CanvasAppearance,
     cad_camera: Option<Camera>,
+    cad_3d_camera: Option<Camera3d>,
     cad_viewport_bounds: Rc<Cell<Bounds<Pixels>>>,
     cad_drag: Option<(Point<Pixels>, Camera, bool)>,
+    cad_3d_drag: Option<(Point<Pixels>, Camera3d, bool)>,
     cad_picked: Option<PickedElement>,
     cad_gpu: Option<CadGpuRenderer>,
     cad_frame: Option<Arc<RenderImage>>,
@@ -141,11 +165,18 @@ impl GfpShell {
             plan_gens: HashMap::new(),
             cad_bundles: HashMap::new(),
             cad_bundle_gens: HashMap::new(),
+            cad_mode: CadViewMode::Plan2d,
             cad_floor: None,
+            cad_3d_max_floor: None,
+            cad_3d_style: Render3dStyle::ArchitecturalPbr,
+            cad_3d_perspective: true,
+            cad_3d_sun: SunPreset::Noon,
             cad_appearance: CanvasAppearance::Theme,
             cad_camera: None,
+            cad_3d_camera: None,
             cad_viewport_bounds: Rc::new(Cell::new(Bounds::default())),
             cad_drag: None,
+            cad_3d_drag: None,
             cad_picked: None,
             cad_gpu: CadGpuRenderer::new(),
             cad_frame: None,
@@ -233,6 +264,13 @@ impl GfpShell {
                                 self.cad_camera = None;
                                 self.cad_picked = None;
                             }
+                            let max_exists = self
+                                .cad_3d_max_floor
+                                .as_deref()
+                                .is_none_or(|f| b.floors.iter().any(|fl| fl.floor == f));
+                            if !max_exists {
+                                self.cad_3d_max_floor = None;
+                            }
                             self.cad_frame_key = None;
                         }
                         self.cad_bundles.insert(project_id, b);
@@ -241,7 +279,9 @@ impl GfpShell {
                         self.cad_bundles.remove(&project_id);
                         if is_active {
                             self.cad_floor = None;
+                            self.cad_3d_max_floor = None;
                             self.cad_camera = None;
+                            self.cad_3d_camera = None;
                             self.cad_picked = None;
                             self.cad_frame_key = None;
                         }
@@ -301,9 +341,14 @@ impl GfpShell {
             .cad_bundles
             .get(&project_id)
             .and_then(|b| b.floors.first().map(|f| f.floor.clone()));
+        self.cad_3d_max_floor = None;
         self.cad_camera = None;
+        self.cad_3d_camera = None;
+        self.cad_drag = None;
+        self.cad_3d_drag = None;
         self.cad_picked = None;
         self.cad_frame_key = None;
+        self.cad_render_error = None;
         self.runtime.send(RuntimeCmd::AttachProject { project_id });
         cx.notify();
     }
@@ -350,13 +395,6 @@ impl GfpShell {
             self.cad_frame_key = None;
             return;
         };
-        let Some(floor) = self.active_cad_floor().cloned() else {
-            if let Some(old) = self.cad_frame.take() {
-                let _ = window.drop_image(old);
-            }
-            self.cad_frame_key = None;
-            return;
-        };
         let vp = self.viewport_px();
         if vp[0] < 8.0 || vp[1] < 8.0 {
             return;
@@ -367,13 +405,118 @@ impl GfpShell {
         let effective_scale = scale_factor.min(4096.0 / vp[0]).min(4096.0 / vp[1]);
         let pw = (vp[0] * effective_scale).round().clamp(1.0, 4096.0) as u32;
         let ph = (vp[1] * effective_scale).round().clamp(1.0, 4096.0) as u32;
+
+        if self.cad_mode == CadViewMode::Orbit3d {
+            let Some(plan) = bundle.plan.clone() else {
+                if let Some(old) = self.cad_frame.take() {
+                    let _ = window.drop_image(old);
+                }
+                self.cad_frame_key = None;
+                return;
+            };
+            let dark_bg = self.cad_appearance == CanvasAppearance::Theme
+                && is_dark_rgb(theme.surface_bg_base);
+            let clear = match self.cad_appearance {
+                CanvasAppearance::Theme => [
+                    theme.surface_bg_base.r as f64 / 255.0,
+                    theme.surface_bg_base.g as f64 / 255.0,
+                    theme.surface_bg_base.b as f64 / 255.0,
+                    1.0,
+                ],
+                CanvasAppearance::Paper => [0.95, 0.96, 0.98, 1.0],
+            };
+            let Some(gpu) = self.cad_gpu.as_mut() else {
+                self.cad_render_error =
+                    Some("wgpu ヘッドレスデバイスを初期化できませんでした".into());
+                return;
+            };
+            let mut cam3d = match self.cad_3d_camera {
+                Some(c) => c,
+                None => match gpu.ensure_3d_bounds(
+                    bundle.revision,
+                    &bundle.path,
+                    &plan,
+                    self.cad_3d_max_floor.as_deref(),
+                    self.cad_3d_style,
+                    dark_bg,
+                ) {
+                    Ok((bmin, bmax)) => {
+                        let fitted = Camera3d::fit_bounds(bmin, bmax, self.cad_3d_perspective);
+                        self.cad_3d_camera = Some(fitted);
+                        fitted
+                    }
+                    Err(err) => {
+                        self.cad_render_error = Some(format!("3D シーン生成エラー: {err}"));
+                        return;
+                    }
+                },
+            };
+            cam3d.perspective = self.cad_3d_perspective;
+            let cam_bits = [
+                cam3d.target[0].to_bits(),
+                cam3d.target[1].to_bits(),
+                cam3d.target[2].to_bits(),
+                cam3d.yaw.to_bits(),
+                cam3d.pitch.to_bits(),
+                cam3d.distance.to_bits(),
+            ];
+            let key = CadFrameKey::Orbit3d {
+                revision: bundle.revision,
+                doc_path: bundle.path.clone(),
+                max_floor: self.cad_3d_max_floor.clone(),
+                style: self.cad_3d_style,
+                sun: self.cad_3d_sun,
+                appearance: self.cad_appearance,
+                theme: self.theme,
+                width: pw,
+                height: ph,
+                perspective: self.cad_3d_perspective,
+                cam_bits,
+            };
+            if self.cad_frame_key.as_ref() == Some(&key) && self.cad_frame.is_some() {
+                return;
+            }
+            match gpu.render_3d_frame(&CadRender3dRequest {
+                revision: bundle.revision,
+                doc_path: &bundle.path,
+                plan: &plan,
+                max_floor: self.cad_3d_max_floor.as_deref(),
+                style: self.cad_3d_style,
+                sun: self.cad_3d_sun.sun(),
+                dark_bg,
+                clear,
+                camera: cam3d,
+                width: pw,
+                height: ph,
+            }) {
+                Ok(next_img) => {
+                    if let Some(old) = self.cad_frame.replace(next_img) {
+                        let _ = window.drop_image(old);
+                    }
+                    self.cad_frame_key = Some(key);
+                    self.cad_render_error = None;
+                }
+                Err(err) => {
+                    self.cad_render_error = Some(format!("3D GPU 描画エラー: {err}"));
+                }
+            }
+            return;
+        }
+
+        let Some(floor) = self.active_cad_floor().cloned() else {
+            if let Some(old) = self.cad_frame.take() {
+                let _ = window.drop_image(old);
+            }
+            self.cad_frame_key = None;
+            return;
+        };
         let cam_logical = self.effective_cad_camera(&floor);
         let cam_bits = [
             cam_logical.center[0].to_bits(),
             cam_logical.center[1].to_bits(),
             cam_logical.px_per_mm.to_bits(),
         ];
-        let key = CadFrameKey {
+        let key = CadFrameKey::Plan2d {
             revision: bundle.revision,
             doc_path: bundle.path.clone(),
             floor: floor.floor.clone(),
@@ -796,9 +939,12 @@ impl GfpShell {
             highlight_color.l,
             0.22,
         );
-        let canvas_bg = match self.cad_appearance {
-            CanvasAppearance::Theme => to_rgba(theme.surface_bg_base),
-            CanvasAppearance::Paper => gpui::rgba(0xffffffff),
+        let is_3d = self.cad_mode == CadViewMode::Orbit3d;
+        let max_floor_3d = self.cad_3d_max_floor.clone();
+        let canvas_bg = match (is_3d, self.cad_appearance) {
+            (_, CanvasAppearance::Theme) => to_rgba(theme.surface_bg_base),
+            (false, CanvasAppearance::Paper) => gpui::rgba(0xffffffff),
+            (true, CanvasAppearance::Paper) => gpui::rgba(0xf2f5faff),
         };
         let active_pid = self.active_project_id.clone();
 
@@ -826,39 +972,173 @@ impl GfpShell {
                             .items_center()
                             .gap(logical_px(6.0))
                             .child(
+                                CreoButton::new("cad-mode-2d", "2D")
+                                    .variant(if !is_3d {
+                                        CreoButtonVariant::Primary
+                                    } else {
+                                        CreoButtonVariant::Ghost
+                                    })
+                                    .size(CreoButtonSize::S)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        if this.cad_mode != CadViewMode::Plan2d {
+                                            this.cad_mode = CadViewMode::Plan2d;
+                                            this.cad_3d_drag = None;
+                                            this.cad_frame_key = None;
+                                            this.cad_render_error = None;
+                                            cx.notify();
+                                        }
+                                    })),
+                            )
+                            .child(
+                                CreoButton::new("cad-mode-3d", "3D")
+                                    .variant(if is_3d {
+                                        CreoButtonVariant::Primary
+                                    } else {
+                                        CreoButtonVariant::Ghost
+                                    })
+                                    .size(CreoButtonSize::S)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        if this.cad_mode != CadViewMode::Orbit3d {
+                                            this.cad_mode = CadViewMode::Orbit3d;
+                                            this.cad_drag = None;
+                                            this.cad_frame_key = None;
+                                            this.cad_render_error = None;
+                                            cx.notify();
+                                        }
+                                    })),
+                            )
+                            .child(
                                 div()
                                     .text_size(logical_px(12.0))
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_color(to_rgba(theme.text_primary))
                                     .child(doc_path),
                             )
-                            .children(floor_names.into_iter().map(|fl| {
-                                let is_cur = active_floor_name.as_deref() == Some(fl.as_str());
-                                let fl_click = fl.clone();
-                                CreoButton::new(
-                                    SharedString::from(format!("cad-fl-{fl}")),
-                                    fl,
-                                )
-                                .variant(if is_cur {
-                                    CreoButtonVariant::Primary
-                                } else {
-                                    CreoButtonVariant::Ghost
-                                })
-                                .size(CreoButtonSize::S)
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.cad_floor = Some(fl_click.clone());
-                                    this.cad_camera = None;
-                                    this.cad_picked = None;
-                                    this.cad_frame_key = None;
-                                    cx.notify();
+                            .when(!is_3d, |el| {
+                                el.children(floor_names.iter().cloned().map(|fl| {
+                                    let is_cur = active_floor_name.as_deref() == Some(fl.as_str());
+                                    let fl_click = fl.clone();
+                                    CreoButton::new(SharedString::from(format!("cad-fl-{fl}")), fl)
+                                        .variant(if is_cur {
+                                            CreoButtonVariant::Primary
+                                        } else {
+                                            CreoButtonVariant::Ghost
+                                        })
+                                        .size(CreoButtonSize::S)
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.cad_floor = Some(fl_click.clone());
+                                            this.cad_camera = None;
+                                            this.cad_picked = None;
+                                            this.cad_frame_key = None;
+                                            cx.notify();
+                                        }))
                                 }))
-                            })),
+                            })
+                            .when(is_3d && !floor_names.is_empty(), |el| {
+                                let all_active = max_floor_3d.is_none();
+                                el.child(
+                                    CreoButton::new("cad-3d-fl-all", "全階")
+                                        .variant(if all_active {
+                                            CreoButtonVariant::Primary
+                                        } else {
+                                            CreoButtonVariant::Ghost
+                                        })
+                                        .size(CreoButtonSize::S)
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.cad_3d_max_floor = None;
+                                            this.cad_frame_key = None;
+                                            cx.notify();
+                                        })),
+                                )
+                                .children(floor_names.iter().map(|fl| {
+                                    let is_cur = max_floor_3d.as_deref() == Some(fl.as_str());
+                                    let fl_click = fl.clone();
+                                    CreoButton::new(
+                                        SharedString::from(format!("cad-3d-fl-{fl}")),
+                                        format!("{fl} まで"),
+                                    )
+                                    .variant(if is_cur {
+                                        CreoButtonVariant::Primary
+                                    } else {
+                                        CreoButtonVariant::Ghost
+                                    })
+                                    .size(CreoButtonSize::S)
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.cad_3d_max_floor = Some(fl_click.clone());
+                                        this.cad_frame_key = None;
+                                        cx.notify();
+                                    }))
+                                }))
+                            }),
                     )
                     .child(
                         div()
                             .flex()
                             .items_center()
                             .gap(logical_px(4.0))
+                            .when(is_3d, |el| {
+                                el.child(
+                                    CreoButton::new(
+                                        "cad-3d-style",
+                                        match self.cad_3d_style {
+                                            Render3dStyle::ArchitecturalPbr => "PBR",
+                                            Render3dStyle::WhiteModel => "白模型",
+                                        },
+                                    )
+                                    .variant(CreoButtonVariant::Ghost)
+                                    .size(CreoButtonSize::S)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.cad_3d_style = match this.cad_3d_style {
+                                            Render3dStyle::ArchitecturalPbr => {
+                                                Render3dStyle::WhiteModel
+                                            }
+                                            Render3dStyle::WhiteModel => {
+                                                Render3dStyle::ArchitecturalPbr
+                                            }
+                                        };
+                                        this.cad_frame_key = None;
+                                        cx.notify();
+                                    })),
+                                )
+                                .child(
+                                    CreoButton::new(
+                                        "cad-3d-proj",
+                                        if self.cad_3d_perspective {
+                                            "透視"
+                                        } else {
+                                            "平行"
+                                        },
+                                    )
+                                    .variant(CreoButtonVariant::Ghost)
+                                    .size(CreoButtonSize::S)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.cad_3d_perspective = !this.cad_3d_perspective;
+                                        if let Some(cam) = this.cad_3d_camera.as_mut() {
+                                            cam.perspective = this.cad_3d_perspective;
+                                        }
+                                        this.cad_frame_key = None;
+                                        cx.notify();
+                                    })),
+                                )
+                                .children(SunPreset::ALL.into_iter().map(|sun| {
+                                    let active = self.cad_3d_sun == sun;
+                                    CreoButton::new(
+                                        SharedString::from(format!("cad-3d-sun-{}", sun.label())),
+                                        sun.label(),
+                                    )
+                                    .variant(if active {
+                                        CreoButtonVariant::Primary
+                                    } else {
+                                        CreoButtonVariant::Ghost
+                                    })
+                                    .size(CreoButtonSize::S)
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.cad_3d_sun = sun;
+                                        this.cad_frame_key = None;
+                                        cx.notify();
+                                    }))
+                                }))
+                            })
                             .child(
                                 CreoButton::new(
                                     "cad-appearance",
@@ -883,6 +1163,13 @@ impl GfpShell {
                                     .variant(CreoButtonVariant::Ghost)
                                     .size(CreoButtonSize::S)
                                     .on_click(cx.listener(|this, _, _, cx| {
+                                        if this.cad_mode == CadViewMode::Orbit3d {
+                                            if let Some(cam) = this.cad_3d_camera {
+                                                this.cad_3d_camera = Some(cam.zoom(0.8));
+                                                cx.notify();
+                                            }
+                                            return;
+                                        }
                                         if let Some(fl) = this.active_cad_floor().cloned() {
                                             let vp = this.viewport_px();
                                             let cam = this.effective_cad_camera(&fl);
@@ -902,7 +1189,11 @@ impl GfpShell {
                                     .variant(CreoButtonVariant::Ghost)
                                     .size(CreoButtonSize::S)
                                     .on_click(cx.listener(|this, _, _, cx| {
-                                        this.cad_camera = None;
+                                        if this.cad_mode == CadViewMode::Orbit3d {
+                                            this.cad_3d_camera = None;
+                                        } else {
+                                            this.cad_camera = None;
+                                        }
                                         cx.notify();
                                     })),
                             )
@@ -911,6 +1202,13 @@ impl GfpShell {
                                     .variant(CreoButtonVariant::Ghost)
                                     .size(CreoButtonSize::S)
                                     .on_click(cx.listener(|this, _, _, cx| {
+                                        if this.cad_mode == CadViewMode::Orbit3d {
+                                            if let Some(cam) = this.cad_3d_camera {
+                                                this.cad_3d_camera = Some(cam.zoom(1.25));
+                                                cx.notify();
+                                            }
+                                            return;
+                                        }
                                         if let Some(fl) = this.active_cad_floor().cloned() {
                                             let vp = this.viewport_px();
                                             let cam = this.effective_cad_camera(&fl);
@@ -966,9 +1264,6 @@ impl GfpShell {
                     .bg(canvas_bg)
                     .cursor_grab()
                     .on_scroll(cx.listener(|this, ev: &ScrollEvent, _, cx| {
-                        let Some(fl) = this.active_cad_floor().cloned() else {
-                            return;
-                        };
                         let dy = match ev.delta {
                             ScrollDelta::Lines(d) => d.y * 24.0,
                             ScrollDelta::Pixels(d) => f32::from(d.y),
@@ -976,13 +1271,23 @@ impl GfpShell {
                         if dy.abs() < 1e-3 {
                             return;
                         }
+                        let factor = (dy * 0.0025).exp().clamp(0.5, 2.0);
+                        if this.cad_mode == CadViewMode::Orbit3d {
+                            if let Some(cam) = this.cad_3d_camera {
+                                this.cad_3d_camera = Some(cam.zoom(factor));
+                                cx.notify();
+                            }
+                            return;
+                        }
+                        let Some(fl) = this.active_cad_floor().cloned() else {
+                            return;
+                        };
                         let b = this.cad_viewport_bounds.get();
                         let vp = this.viewport_px();
                         let cursor = [
                             f32::from(ev.position.x - b.origin.x),
                             f32::from(ev.position.y - b.origin.y),
                         ];
-                        let factor = (dy * 0.0025).exp().clamp(0.5, 2.0);
                         let cam = this.effective_cad_camera(&fl);
                         this.cad_camera = Some(cam.zoom_at(
                             factor,
@@ -996,13 +1301,52 @@ impl GfpShell {
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|this, ev: &MouseDownEvent, _, _| {
+                            if this.cad_mode == CadViewMode::Orbit3d {
+                                if let Some(cam) = this.cad_3d_camera {
+                                    this.cad_3d_drag =
+                                        Some((ev.position, cam, ev.modifiers.shift));
+                                }
+                                return;
+                            }
                             if let Some(fl) = this.active_cad_floor().cloned() {
                                 let cam = this.effective_cad_camera(&fl);
                                 this.cad_drag = Some((ev.position, cam, false));
                             }
                         }),
                     )
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(|this, ev: &MouseDownEvent, _, _| {
+                            if this.cad_mode == CadViewMode::Orbit3d
+                                && let Some(cam) = this.cad_3d_camera
+                            {
+                                this.cad_3d_drag = Some((ev.position, cam, true));
+                            }
+                        }),
+                    )
                     .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {
+                        if this.cad_mode == CadViewMode::Orbit3d {
+                            let Some((start_pos, start_cam, is_pan)) = this.cad_3d_drag else {
+                                return;
+                            };
+                            if !matches!(
+                                ev.pressed_button,
+                                Some(MouseButton::Left | MouseButton::Right)
+                            ) {
+                                this.cad_3d_drag = None;
+                                return;
+                            }
+                            let dx = f32::from(ev.position.x - start_pos.x);
+                            let dy = f32::from(ev.position.y - start_pos.y);
+                            let vp = this.viewport_px();
+                            this.cad_3d_camera = Some(if is_pan {
+                                start_cam.pan(dx, dy, vp[1])
+                            } else {
+                                start_cam.orbit(dx * 0.007, dy * 0.007)
+                            });
+                            cx.notify();
+                            return;
+                        }
                         let Some((start_pos, start_cam, mut dragged)) = this.cad_drag else {
                             return;
                         };
@@ -1022,8 +1366,18 @@ impl GfpShell {
                         }
                     }))
                     .on_mouse_up(
+                        MouseButton::Right,
+                        cx.listener(|this, _, _, _| {
+                            this.cad_3d_drag = None;
+                        }),
+                    )
+                    .on_mouse_up(
                         MouseButton::Left,
                         cx.listener(|this, ev: &MouseUpEvent, _, cx| {
+                            if this.cad_mode == CadViewMode::Orbit3d {
+                                this.cad_3d_drag = None;
+                                return;
+                            }
                             let Some((_, _, dragged)) = this.cad_drag.take() else {
                                 return;
                             };
@@ -1078,6 +1432,9 @@ impl GfpShell {
                                 }
                             },
                             move |bounds, _, window, _cx| {
+                                if is_3d {
+                                    return;
+                                }
                                 let (Some(poly), Some(cam), Some(origin)) =
                                     (&picked_poly, overlay_cam, overlay_origin)
                                 else {
@@ -1140,21 +1497,25 @@ impl GfpShell {
                         div()
                             .text_size(logical_px(12.0))
                             .text_color(to_rgba(theme.text_secondary))
-                            .child(match &picked {
-                                Some(p) => format!("選択中: {}", p.summary_label()),
-                                None => match &active_floor {
-                                    Some(fl) => format!(
-                                        "部屋 {} · 壁 {} · 開口 {} · 注意 {} 件（ドラッグ移動 / ホイール拡縮 / クリック選択）",
-                                        fl.geometry.rooms.len(),
-                                        fl.geometry.walls.len(),
-                                        fl.geometry.openings.len(),
-                                        warning_count
-                                    ),
-                                    None => "CAD ビューポート待機中".to_string(),
-                                },
+                            .child(if is_3d {
+                                "3D 建築ビュー（左ドラッグ: 回転 · Shift+ドラッグ / 右ドラッグ: 移動 · ホイール: 拡縮 · Shadow Map + 4x MSAA PBR）".to_string()
+                            } else {
+                                match &picked {
+                                    Some(p) => format!("選択中: {}", p.summary_label()),
+                                    None => match &active_floor {
+                                        Some(fl) => format!(
+                                            "部屋 {} · 壁 {} · 開口 {} · 注意 {} 件（ドラッグ移動 / ホイール拡縮 / クリック選択）",
+                                            fl.geometry.rooms.len(),
+                                            fl.geometry.walls.len(),
+                                            fl.geometry.openings.len(),
+                                            warning_count
+                                        ),
+                                        None => "CAD ビューポート待機中".to_string(),
+                                    },
+                                }
                             }),
                     )
-                    .when(picked.is_some(), |el| {
+                    .when(!is_3d && picked.is_some(), |el| {
                         el.child(
                             div()
                                 .flex()

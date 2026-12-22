@@ -1,8 +1,12 @@
+use cad_plan::check::{counts_as_floor_area, points as floor_points};
 use cad_plan::display_list::{
     DisplayList, Layer, Length, ResolveError, Shape as PlanShape, format_text_runs,
 };
+use cad_plan::geom::{Pt, on_segment};
+use cad_plan::model::{Plan, WallKind};
 
 use crate::scene::{Drawing, Item, MAX_COORDINATE, Paint, Rgba, Shape};
+use crate::scene3d::{Render3dStyle, Scene3d};
 
 /// 画面表示用の配色パレット（ダークテーマ連動等）。
 /// `None` のときは `DisplayList` 既定の印刷用白紙配色をそのまま使う。
@@ -267,9 +271,436 @@ pub fn drawing_with_palette(
     Ok(Drawing { size, items })
 }
 
+struct Style3dPalette {
+    exterior_wall: [f32; 4],
+    interior_wall: [f32; 4],
+    wall_mat: [f32; 4],
+    slab_mat: [f32; 4],
+    window_frame: [f32; 4],
+    window_glass: [f32; 4],
+    door_frame: [f32; 4],
+    door_panel: [f32; 4],
+    edge: [f32; 4],
+    ground: [f32; 4],
+    grid: [f32; 4],
+}
+
+fn style3d_palette(style: Render3dStyle, dark_bg: bool) -> Style3dPalette {
+    match style {
+        Render3dStyle::WhiteModel => Style3dPalette {
+            exterior_wall: [0.95, 0.94, 0.92, 1.0],
+            interior_wall: [0.90, 0.89, 0.87, 1.0],
+            wall_mat: [0.86, 0.0, 1.0, 0.0],
+            slab_mat: [0.88, 0.0, 0.96, 0.0],
+            window_frame: [0.74, 0.75, 0.78, 1.0],
+            window_glass: [0.74, 0.86, 0.94, 0.28],
+            door_frame: [0.80, 0.79, 0.77, 1.0],
+            door_panel: [0.87, 0.86, 0.84, 1.0],
+            edge: if dark_bg {
+                [0.14, 0.15, 0.18, 0.68]
+            } else {
+                [0.24, 0.25, 0.28, 0.56]
+            },
+            ground: if dark_bg {
+                [0.22, 0.23, 0.25, 1.0]
+            } else {
+                [0.89, 0.88, 0.85, 1.0]
+            },
+            grid: if dark_bg {
+                [0.42, 0.44, 0.48, 0.24]
+            } else {
+                [0.58, 0.58, 0.56, 0.28]
+            },
+        },
+        Render3dStyle::ArchitecturalPbr => Style3dPalette {
+            exterior_wall: [0.90, 0.87, 0.82, 1.0],
+            interior_wall: [0.94, 0.93, 0.90, 1.0],
+            wall_mat: [0.80, 0.0, 1.0, 0.0],
+            slab_mat: [0.68, 0.04, 0.96, 0.0],
+            window_frame: [0.18, 0.20, 0.24, 1.0],
+            window_glass: [0.42, 0.66, 0.78, 0.34],
+            door_frame: [0.30, 0.24, 0.19, 1.0],
+            door_panel: [0.58, 0.43, 0.30, 1.0],
+            edge: if dark_bg {
+                [0.10, 0.10, 0.12, 0.42]
+            } else {
+                [0.18, 0.17, 0.16, 0.32]
+            },
+            ground: if dark_bg {
+                [0.20, 0.21, 0.20, 1.0]
+            } else {
+                [0.84, 0.83, 0.79, 1.0]
+            },
+            grid: if dark_bg {
+                [0.40, 0.42, 0.44, 0.22]
+            } else {
+                [0.54, 0.54, 0.50, 0.26]
+            },
+        },
+    }
+}
+
+fn slab_color_for_room(style: Render3dStyle, use_: Option<&str>) -> [f32; 4] {
+    match style {
+        Render3dStyle::WhiteModel => {
+            if !counts_as_floor_area(use_) {
+                [0.86, 0.86, 0.85, 1.0]
+            } else {
+                [0.92, 0.91, 0.89, 1.0]
+            }
+        }
+        Render3dStyle::ArchitecturalPbr => {
+            let u = use_.unwrap_or("").to_ascii_lowercase();
+            if !counts_as_floor_area(use_) {
+                [0.72, 0.72, 0.70, 1.0] // バルコニー・ポーチ・石調
+            } else if ["bath", "wash", "toilet", "lavatory", "wc", "浴", "洗", "便"]
+                .iter()
+                .any(|k| u.contains(k))
+            {
+                [0.78, 0.84, 0.86, 1.0] // 水回りタイル
+            } else if ["tatami", "和室", "畳"].iter().any(|k| u.contains(k)) {
+                [0.73, 0.77, 0.55, 1.0] // 畳
+            } else {
+                [0.78, 0.67, 0.52, 1.0] // オークフローリング
+            }
+        }
+    }
+}
+
+fn is_void_room_use(use_: Option<&str>) -> bool {
+    let Some(u) = use_ else {
+        return false;
+    };
+    let lower = u.to_ascii_lowercase();
+    ["void", "atrium", "吹抜", "吹き抜"]
+        .iter()
+        .any(|k| lower.contains(k))
+}
+
+struct PlanHole {
+    start: f64,
+    end: f64,
+    bottom: f64,
+    head: f64,
+    is_window: bool,
+}
+
+/// `Plan` から緻密な建築 3D シーン（スラブ・開口貫通壁・サッシ＋ガラス・ドア枠＋扉・地盤グリッド）を構築する。
+/// 既存の `cad_plan::axo` には一切触れず独立に生成する。
+pub fn scene3d_from_plan(
+    plan: &Plan,
+    max_floor: Option<&str>,
+    style: Render3dStyle,
+    dark_bg: bool,
+) -> Result<Scene3d, Unsupported> {
+    let mut all_floors: Vec<_> = plan.building.floors.iter().collect();
+    all_floors.sort_by(|a, b| a.level.0.total_cmp(&b.level.0));
+
+    let mut scene = Scene3d {
+        floor_names: all_floors.iter().map(|f| f.name.clone()).collect(),
+        ..Scene3d::default()
+    };
+    let pal = style3d_palette(style, dark_bg);
+
+    let max_level = max_floor
+        .and_then(|name| all_floors.iter().find(|f| f.name == name))
+        .map(|f| f.level.0);
+
+    for floor in all_floors
+        .into_iter()
+        .filter(|f| max_level.is_none_or(|ml| f.level.0 <= ml))
+    {
+        let pts = floor_points(plan, floor);
+        let level_f64 = floor.level.0;
+        let max_c = MAX_COORDINATE as f64;
+        if !level_f64.is_finite() || level_f64.abs() > max_c {
+            return Err(Unsupported::ViewBox);
+        }
+        let level = level_f64 as f32;
+
+        // 1) 部屋ごとの床スラブ（吹抜け・ボイドは除外）
+        let (slab_z0, slab_z1) = if level <= 1.0 {
+            (level, level + 24.0)
+        } else {
+            (level - 140.0, level + 2.0)
+        };
+        for room in &floor.rooms {
+            if is_void_room_use(room.use_.as_deref()) {
+                continue;
+            }
+            let poly: Vec<[f32; 2]> = room
+                .corners
+                .iter()
+                .filter_map(|p| pts.resolve(p))
+                .filter(|p| {
+                    p.x.is_finite() && p.y.is_finite() && p.x.abs() <= max_c && p.y.abs() <= max_c
+                })
+                .map(|p| [p.x as f32, p.y as f32])
+                .collect();
+            if poly.len() < 3 {
+                continue;
+            }
+            let color = slab_color_for_room(style, room.use_.as_deref());
+            scene.push_polygon_slab(&poly, slab_z0, slab_z1, color, pal.slab_mat, Some(pal.edge));
+        }
+
+        // 2) 壁・開口（窓サッシ＋ガラス / ドア枠＋扉）
+        let resolved_walls: Vec<(usize, Pt, Pt)> = floor
+            .walls
+            .iter()
+            .enumerate()
+            .filter_map(|(i, w)| Some((i, pts.resolve(&w.from)?, pts.resolve(&w.to)?)))
+            .filter(|(_, a, b)| {
+                a.x.is_finite()
+                    && a.y.is_finite()
+                    && b.x.is_finite()
+                    && b.y.is_finite()
+                    && a.x.abs() <= max_c
+                    && a.y.abs() <= max_c
+                    && b.x.abs() <= max_c
+                    && b.y.abs() <= max_c
+                    && a.dist(*b) > 1e-6
+            })
+            .collect();
+
+        for &(i, a, b) in &resolved_walls {
+            let w = &floor.walls[i];
+            let wall_h = w.height.map(|x| x.0).unwrap_or(floor.height.0);
+            if !wall_h.is_finite() || wall_h <= 1.0 || wall_h > max_c {
+                continue;
+            }
+            if !w.thickness.0.is_finite() || w.thickness.0 > max_c {
+                continue;
+            }
+            let len = a.dist(b);
+            let u = ((b.x - a.x) / len, (b.y - a.y) / len);
+            let n = (-u.1, u.0);
+            let thickness = w.thickness.0.max(20.0);
+            let h = thickness * 0.5;
+            let touches = |p: Pt| {
+                resolved_walls
+                    .iter()
+                    .any(|&(j, oa, ob)| j != i && on_segment(p, oa, ob))
+            };
+            let s0 = if touches(a) { -h } else { 0.0 };
+            let s1 = if touches(b) { len + h } else { len };
+            let top = level_f64 + wall_h;
+
+            let mut holes: Vec<PlanHole> = floor
+                .doors
+                .iter()
+                .filter(|d| {
+                    d.wall == w.name
+                        && d.at.0.is_finite()
+                        && d.width.0.is_finite()
+                        && d.height.0.is_finite()
+                        && d.width.0 > 0.0
+                        && d.height.0 > 0.0
+                })
+                .map(|d| PlanHole {
+                    start: d.at.0 - d.width.0 * 0.5,
+                    end: d.at.0 + d.width.0 * 0.5,
+                    bottom: 0.0,
+                    head: d.height.0,
+                    is_window: false,
+                })
+                .chain(
+                    floor
+                        .windows
+                        .iter()
+                        .filter(|o| {
+                            o.wall == w.name
+                                && o.at.0.is_finite()
+                                && o.width.0.is_finite()
+                                && o.height.0.is_finite()
+                                && o.sill.is_none_or(|s| s.0.is_finite())
+                                && o.width.0 > 0.0
+                                && o.height.0 > 0.0
+                        })
+                        .map(|o| {
+                            let sill = o.sill.map(|s| s.0).unwrap_or(0.0);
+                            PlanHole {
+                                start: o.at.0 - o.width.0 * 0.5,
+                                end: o.at.0 + o.width.0 * 0.5,
+                                bottom: sill,
+                                head: sill + o.height.0,
+                                is_window: true,
+                            }
+                        }),
+                )
+                .map(|mut hole| {
+                    hole.start = hole.start.max(s0);
+                    hole.end = hole.end.min(s1);
+                    hole
+                })
+                .filter(|hole| hole.end > hole.start + 1.0)
+                .collect();
+            holes.sort_by(|p, q| p.start.total_cmp(&q.start));
+
+            let wall_color = if w.kind == WallKind::Exterior {
+                pal.exterior_wall
+            } else {
+                pal.interior_wall
+            };
+            let make_foot = |from_s: f64, to_s: f64| {
+                let pt = |s: f64, k: f64| {
+                    [
+                        (a.x + u.0 * s + n.0 * k) as f32,
+                        (a.y + u.1 * s + n.1 * k) as f32,
+                    ]
+                };
+                [pt(from_s, -h), pt(to_s, -h), pt(to_s, h), pt(from_s, h)]
+            };
+
+            let mut cur = s0;
+            for hole in holes {
+                let (o0, o1) = (hole.start, hole.end);
+                if o0 > cur + 1.0 {
+                    scene.push_prism_box(
+                        make_foot(cur, o0),
+                        level,
+                        top as f32,
+                        wall_color,
+                        pal.wall_mat,
+                        false,
+                        Some(pal.edge),
+                    );
+                }
+                let lo = o0.max(cur);
+                let hi = o1;
+                if hi <= lo + 1.0 {
+                    continue;
+                }
+                let z_bot = (level_f64 + hole.bottom).clamp(level_f64, top);
+                let z_head = (level_f64 + hole.head).clamp(level_f64, top);
+                // 腰壁
+                if z_bot > floor.level.0 + 1.0 {
+                    scene.push_prism_box(
+                        make_foot(lo, hi),
+                        level,
+                        z_bot as f32,
+                        wall_color,
+                        pal.wall_mat,
+                        false,
+                        Some(pal.edge),
+                    );
+                }
+                // 垂れ壁（まぐさ）
+                if top > z_head + 1.0 {
+                    scene.push_prism_box(
+                        make_foot(lo, hi),
+                        z_head as f32,
+                        top as f32,
+                        wall_color,
+                        pal.wall_mat,
+                        false,
+                        Some(pal.edge),
+                    );
+                }
+                // 建具ディテール（サッシ＋ガラス / ドア枠＋扉）
+                let opening_origin = [(a.x + u.0 * lo) as f32, (a.y + u.1 * lo) as f32];
+                let u_f = [u.0 as f32, u.1 as f32];
+                let n_f = [n.0 as f32, n.1 as f32];
+                let width_f = (hi - lo) as f32;
+                if hole.is_window {
+                    scene.push_window_assembly(
+                        opening_origin,
+                        u_f,
+                        n_f,
+                        width_f,
+                        thickness as f32,
+                        z_bot as f32,
+                        z_head as f32,
+                        pal.window_frame,
+                        pal.window_glass,
+                        Some(pal.edge),
+                    );
+                } else {
+                    scene.push_door_assembly(
+                        opening_origin,
+                        u_f,
+                        n_f,
+                        width_f,
+                        thickness as f32,
+                        z_bot as f32,
+                        z_head as f32,
+                        pal.door_frame,
+                        pal.door_panel,
+                        Some(pal.edge),
+                    );
+                }
+                cur = cur.max(hi);
+            }
+            if s1 > cur + 1.0 {
+                scene.push_prism_box(
+                    make_foot(cur, s1),
+                    level,
+                    top as f32,
+                    wall_color,
+                    pal.wall_mat,
+                    false,
+                    Some(pal.edge),
+                );
+            }
+        }
+    }
+
+    if !scene.is_empty() {
+        let (bmin, bmax) = scene.safe_bounds();
+        scene.push_ground_and_grid(bmin, bmax, pal.ground, pal.grid);
+    }
+
+    Ok(scene)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scene3d_from_plan_builds_walls_slabs_windows_doors_and_edges() {
+        let text = include_str!("../../cad-plan/tests/fixtures/sample-house.gfp");
+        let plan = cad_plan::parse(text).unwrap();
+
+        let full = scene3d_from_plan(&plan, None, Render3dStyle::ArchitecturalPbr, false).unwrap();
+        assert!(!full.opaque_indices.is_empty());
+        assert!(!full.glass_indices.is_empty());
+        assert!(!full.edge_vertices.is_empty());
+        assert!(full.floor_names.iter().any(|f| f == "1F"));
+
+        let f1_only =
+            scene3d_from_plan(&plan, Some("1F"), Render3dStyle::WhiteModel, true).unwrap();
+        assert!(!f1_only.opaque_indices.is_empty());
+        if full.floor_names.len() > 1 {
+            assert!(f1_only.opaque_indices.len() < full.opaque_indices.len());
+        }
+    }
+
+    #[test]
+    fn scene3d_from_plan_ignores_contained_overlapping_openings_and_bad_heights() {
+        let text = include_str!("../../cad-plan/tests/fixtures/sample-house.gfp");
+        let mut plan = cad_plan::parse(text).unwrap();
+        // 既存窓の内部にすっぽり収まる重複窓を追加しても不正ジオメトリ・パニックが起きないこと
+        let base_opaque = scene3d_from_plan(&plan, Some("1F"), Render3dStyle::WhiteModel, false)
+            .unwrap()
+            .opaque_indices
+            .len();
+        if let Some(first_win) = plan.building.floors[0].windows.first().cloned() {
+            let mut inner = first_win.clone();
+            inner.name = "W-OVERLAP-INNER".into();
+            inner.width.0 = (first_win.width.0 * 0.5).max(100.0);
+            plan.building.floors[0].windows.push(inner);
+        }
+        let after_opaque = scene3d_from_plan(&plan, Some("1F"), Render3dStyle::WhiteModel, false)
+            .unwrap()
+            .opaque_indices
+            .len();
+        assert_eq!(base_opaque, after_opaque);
+
+        // 負の壁高さや NaN が混入しても clamp パニックしないこと
+        plan.building.floors[0].walls[0].height = Some(cad_plan::model::Mm(-100.0));
+        let _ = scene3d_from_plan(&plan, Some("1F"), Render3dStyle::WhiteModel, false).unwrap();
+    }
 
     #[test]
     fn drawing_with_palette_remaps_background_and_walls_without_mutating_paper_default() {
