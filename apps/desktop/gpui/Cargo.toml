@@ -16,6 +16,8 @@ path = "src/lib.rs"
 [dependencies]
 gfp-desktop-core = { path = "../../../crates/desktop/gfp-desktop-core" }
 cad-plan = { path = "../../../crates/cad/cad-plan" }
+cad-render = { path = "../../../crates/cad/cad-render" }
+image = { version = "0.25", default-features = false }
 
 # Native GPU GUI (公式 gpui 0.3.0 Apache-2.0 + creo-ui-gpui — VP と同一版)
 gpui = { version = "0.3.0", default-features = false }

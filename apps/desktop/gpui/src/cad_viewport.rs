@@ -1,0 +1,430 @@
+//! GPUI 2D CAD ビューポート（Design 50 Phase 2）。
+//!
+//! - **底面（Heavy Geometry）**: `cad-render`（`wgpu` 4x MSAA オフスクリーン）で GPU バッファ保持＋描画 → `gpui::RenderImage`
+//! - **上面（Interactive Overlay）**: `cad_render::camera::Camera` を共有し、クリック選択・ハイライト・`チャットで頼む` 連携を行う。
+//! - **Pure Core**: `hit_test`, `point_in_polygon`, `palette_from_creo_theme`, `mention_prompt`
+
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use cad_plan::display_list::{DisplayList, floor_display_list};
+use cad_plan::geometry::FloorGeometry;
+use cad_render::adapter::{CanvasPalette, drawing_with_palette};
+use cad_render::camera::Camera;
+use cad_render::gpu::{OFFSCREEN_FORMAT, Renderer, Uploaded, headless, render_to_rgba};
+use cad_render::scene::{Rgba, build as build_scene};
+use cad_render::text::Font;
+use creo_ui::CreoTheme;
+use creo_ui::tokens::Rgb;
+use gpui::RenderImage;
+use image::{Frame, RgbaImage};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CanvasAppearance {
+    #[default]
+    Theme,
+    Paper,
+}
+
+#[derive(Debug, Clone)]
+pub struct CadFloorScene {
+    pub floor: String,
+    pub list: DisplayList,
+    pub geometry: FloorGeometry,
+}
+
+static NEXT_BUNDLE_REVISION: AtomicU64 = AtomicU64::new(1);
+
+#[derive(Debug, Clone)]
+pub struct CadDocumentBundle {
+    pub revision: u64,
+    pub path: String,
+    pub floors: Vec<CadFloorScene>,
+    pub warnings: Vec<String>,
+    pub parse_error: Option<String>,
+}
+
+/// 案件フォルダ配下の `GFP/plan.gfp`（最新 `.gfp`）を読み込み、各階の `DisplayList` と `FloorGeometry` を生成する。
+pub fn load_case_cad_bundle(case_dir: &Path) -> Option<CadDocumentBundle> {
+    let revision = NEXT_BUNDLE_REVISION.fetch_add(1, Ordering::Relaxed);
+    let gfp_dir = case_dir.join("GFP");
+    let plan_path = {
+        let primary = gfp_dir.join("plan.gfp");
+        if primary.is_file() {
+            primary
+        } else {
+            let mut candidates: Vec<_> = std::fs::read_dir(&gfp_dir)
+                .ok()?
+                .filter_map(|e| e.ok())
+                .map(|e| e.path())
+                .filter(|p| p.extension().is_some_and(|ext| ext == "gfp") && p.is_file())
+                .collect();
+            candidates.sort();
+            candidates.into_iter().next()?
+        }
+    };
+    let rel = plan_path
+        .strip_prefix(case_dir)
+        .unwrap_or(&plan_path)
+        .to_string_lossy()
+        .replace('\\', "/");
+    let text = match std::fs::read_to_string(&plan_path) {
+        Ok(t) => t,
+        Err(e) => {
+            return Some(CadDocumentBundle {
+                revision,
+                path: rel,
+                floors: Vec::new(),
+                warnings: Vec::new(),
+                parse_error: Some(format!("図面文書を読めませんでした: {e}")),
+            });
+        }
+    };
+    let plan = match cad_plan::parse(&text) {
+        Ok(p) => p,
+        Err(e) => {
+            return Some(CadDocumentBundle {
+                revision,
+                path: rel,
+                floors: Vec::new(),
+                warnings: Vec::new(),
+                parse_error: Some(e.to_string()),
+            });
+        }
+    };
+    let report = cad_plan::check(&plan);
+    let warnings = report
+        .errors
+        .iter()
+        .map(|v| v.message.clone())
+        .chain(report.warnings.iter().map(|w| w.message.clone()))
+        .collect();
+    let floors = plan
+        .building
+        .floors
+        .iter()
+        .filter_map(|fl| {
+            let list = floor_display_list(&plan, &fl.name, None).ok()?;
+            let geometry = list.geometry();
+            Some(CadFloorScene {
+                floor: fl.name.clone(),
+                list,
+                geometry,
+            })
+        })
+        .collect();
+    Some(CadDocumentBundle {
+        revision,
+        path: rel,
+        floors,
+        warnings,
+        parse_error: None,
+    })
+}
+
+fn rgb_to_rgba(c: Rgb) -> Rgba {
+    [
+        c.r as f32 / 255.0,
+        c.g as f32 / 255.0,
+        c.b as f32 / 255.0,
+        1.0,
+    ]
+}
+
+/// アクティブな `CreoTheme` から `cad-render` 用の `CanvasPalette` を導出する（Pure Core）。
+pub fn palette_from_creo_theme(theme: &CreoTheme) -> CanvasPalette {
+    CanvasPalette {
+        background: rgb_to_rgba(theme.surface_bg_base),
+        room_fill: rgb_to_rgba(theme.surface_bg_subtle),
+        exterior_wall: rgb_to_rgba(theme.text_primary),
+        partition_wall: rgb_to_rgba(theme.text_secondary),
+        ink_primary: rgb_to_rgba(theme.text_primary),
+        ink_secondary: rgb_to_rgba(theme.text_secondary),
+        grid_line: rgb_to_rgba(theme.surface_border_subtle),
+        grid_bubble_stroke: rgb_to_rgba(theme.surface_border),
+        sketch_stroke: rgb_to_rgba(theme.brand_primary),
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum PickedElement {
+    Opening {
+        name: String,
+        kind: String,
+        wall: String,
+        width_mm: f64,
+        polygon: Vec<[f64; 2]>,
+    },
+    Wall {
+        name: String,
+        kind: String,
+        thickness_mm: f64,
+        from: String,
+        to: String,
+        polygon: Vec<[f64; 2]>,
+    },
+    Room {
+        name: String,
+        polygon: Vec<[f64; 2]>,
+    },
+}
+
+impl PickedElement {
+    pub fn polygon(&self) -> &[[f64; 2]] {
+        match self {
+            Self::Opening { polygon, .. }
+            | Self::Wall { polygon, .. }
+            | Self::Room { polygon, .. } => polygon,
+        }
+    }
+
+    pub fn summary_label(&self) -> String {
+        match self {
+            Self::Opening {
+                name,
+                kind,
+                wall,
+                width_mm,
+                ..
+            } => format!("開口 {name}（{kind} / 壁 {wall} / 幅 {width_mm:.0} mm）"),
+            Self::Wall {
+                name,
+                kind,
+                thickness_mm,
+                from,
+                to,
+                ..
+            } => format!("壁 {name}（{from} → {to} / {kind} / 厚さ {thickness_mm:.0} mm）"),
+            Self::Room { name, .. } => format!("部屋 {name}"),
+        }
+    }
+}
+
+/// 選んだ部材をチャット入力欄へ差し込む定型参照文（Pure Core）。
+pub fn mention_prompt(doc_path: &str, floor: &str, picked: &PickedElement) -> String {
+    match picked {
+        PickedElement::Opening {
+            name,
+            kind,
+            wall,
+            width_mm,
+            ..
+        } => format!(
+            "[選んだ部材] {doc_path} · 階 {floor} · {kind} \"{name}\"（壁 {wall}、幅 {width_mm:.0} mm）\n"
+        ),
+        PickedElement::Wall {
+            name,
+            kind,
+            thickness_mm,
+            from,
+            to,
+            ..
+        } => format!(
+            "[選んだ部材] {doc_path} · 階 {floor} · wall \"{name}\"（今 thickness={thickness_mm:.0} kind={kind}、{from} → {to}）\n"
+        ),
+        PickedElement::Room { name, .. } => {
+            format!("[選んだ部材] {doc_path} · 階 {floor} · room \"{name}\"\n")
+        }
+    }
+}
+
+/// 偶奇規則（ray casting）による 2D ポリゴン内包判定（Pure Core）。
+pub fn point_in_polygon(pt: [f64; 2], poly: &[[f64; 2]]) -> bool {
+    if poly.len() < 3 {
+        return false;
+    }
+    let mut inside = false;
+    let (px, py) = (pt[0], pt[1]);
+    let mut j = poly.len() - 1;
+    for i in 0..poly.len() {
+        let (xi, yi) = (poly[i][0], poly[i][1]);
+        let (xj, yj) = (poly[j][0], poly[j][1]);
+        // (yi > py) != (yj > py) が成立する時点で yj != yi が保証される
+        let intersects = ((yi > py) != (yj > py)) && (px < (xj - xi) * (py - yi) / (yj - yi) + xi);
+        if intersects {
+            inside = !inside;
+        }
+        j = i;
+    }
+    inside
+}
+
+/// 図面座標（`DisplayList` viewBox 座標系）から開口 > 壁 > 部屋の優先順で部材を拾う（Pure Core）。
+pub fn hit_test(geometry: &FloorGeometry, pt: [f64; 2]) -> Option<PickedElement> {
+    for o in &geometry.openings {
+        if point_in_polygon(pt, &o.polygon) {
+            return Some(PickedElement::Opening {
+                name: o.name.clone(),
+                kind: o.kind.to_string(),
+                wall: o.wall.clone(),
+                width_mm: o.width_mm,
+                polygon: o.polygon.to_vec(),
+            });
+        }
+    }
+    for w in &geometry.walls {
+        if point_in_polygon(pt, &w.polygon) {
+            return Some(PickedElement::Wall {
+                name: w.name.clone(),
+                kind: w.kind.to_string(),
+                thickness_mm: w.thickness_mm,
+                from: w.from.clone(),
+                to: w.to.clone(),
+                polygon: w.polygon.to_vec(),
+            });
+        }
+    }
+    for r in &geometry.rooms {
+        if point_in_polygon(pt, &r.polygon) {
+            return Some(PickedElement::Room {
+                name: r.name.clone(),
+                polygon: r.polygon.clone(),
+            });
+        }
+    }
+    None
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct UploadKey {
+    revision: u64,
+    doc_path: String,
+    floor: String,
+    appearance: CanvasAppearance,
+    theme_id: String,
+}
+
+/// `cad-render`（`wgpu`）をオフスクリーン保持し、パン・ズーム時は GPU バッファ再アップロードなしで
+/// 4x MSAA フレームを `gpui::RenderImage`（BGRA）として返すレンダラ。
+pub struct CadGpuRenderer {
+    renderer: Renderer,
+    cached: Option<(UploadKey, Uploaded)>,
+}
+
+pub struct CadRenderRequest<'a> {
+    pub revision: u64,
+    pub doc_path: &'a str,
+    pub floor: &'a CadFloorScene,
+    pub appearance: CanvasAppearance,
+    pub theme_id: &'a str,
+    pub palette: &'a CanvasPalette,
+    pub camera: Camera,
+    pub width: u32,
+    pub height: u32,
+}
+
+impl CadGpuRenderer {
+    pub fn new() -> Option<Self> {
+        let (device, queue) = headless()?;
+        let mut renderer = Renderer::new(device, queue, OFFSCREEN_FORMAT);
+        if let Some(font) = Font::system() {
+            renderer.set_font(font);
+        }
+        Some(Self {
+            renderer,
+            cached: None,
+        })
+    }
+
+    pub fn render_frame(&mut self, req: &CadRenderRequest<'_>) -> anyhow::Result<Arc<RenderImage>> {
+        let width = req.width.clamp(1, 4096);
+        let height = req.height.clamp(1, 4096);
+        let key = UploadKey {
+            revision: req.revision,
+            doc_path: req.doc_path.to_string(),
+            floor: req.floor.floor.clone(),
+            appearance: req.appearance,
+            theme_id: req.theme_id.to_string(),
+        };
+        let needs_upload = self.cached.as_ref().is_none_or(|(k, _)| *k != key);
+        if needs_upload {
+            let pal = match req.appearance {
+                CanvasAppearance::Theme => Some(req.palette),
+                CanvasAppearance::Paper => None,
+            };
+            let drawing = drawing_with_palette(&req.floor.list, pal)?;
+            let geometry = build_scene(&drawing);
+            let uploaded = self.renderer.upload(&geometry);
+            self.cached = Some((key, uploaded));
+        }
+        let (_, uploaded) = self.cached.as_ref().expect("uploaded just populated");
+        let clear = match req.appearance {
+            CanvasAppearance::Theme => [
+                req.palette.background[0] as f64,
+                req.palette.background[1] as f64,
+                req.palette.background[2] as f64,
+                1.0,
+            ],
+            CanvasAppearance::Paper => [1.0, 1.0, 1.0, 1.0],
+        };
+        let mut pixels = render_to_rgba(&self.renderer, uploaded, req.camera, width, height, clear);
+        // gpui::RenderImage は BGRA バイト順を要求する
+        for chunk in pixels.as_chunks_mut::<4>().0 {
+            chunk.swap(0, 2);
+        }
+        let img = RgbaImage::from_raw(width, height, pixels)
+            .ok_or_else(|| anyhow::anyhow!("RenderImage バッファサイズが一致しません"))?;
+        Ok(Arc::new(RenderImage::new(vec![Frame::new(img)])))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hit_test_prefers_opening_over_wall_over_room() {
+        let text = include_str!("../../../../crates/cad/cad-plan/tests/fixtures/sample-house.gfp");
+        let plan = cad_plan::parse(text).unwrap();
+        let list = floor_display_list(&plan, "1F", None).unwrap();
+        let geom = list.geometry();
+
+        // 部屋 LDK の重心付近は Room を拾う
+        let ldk = geom.rooms.iter().find(|r| r.name == "LDK").unwrap();
+        let cx = ldk.polygon.iter().map(|p| p[0]).sum::<f64>() / ldk.polygon.len() as f64;
+        let cy = ldk.polygon.iter().map(|p| p[1]).sum::<f64>() / ldk.polygon.len() as f64;
+        assert!(matches!(
+            hit_test(&geom, [cx, cy]),
+            Some(PickedElement::Room { name, .. }) if name == "LDK"
+        ));
+
+        // 開口の重心は壁より優先して Opening を拾う
+        let door = &geom.openings[0];
+        let ox = door.polygon.iter().map(|p| p[0]).sum::<f64>() / door.polygon.len() as f64;
+        let oy = door.polygon.iter().map(|p| p[1]).sum::<f64>() / door.polygon.len() as f64;
+        assert!(matches!(
+            hit_test(&geom, [ox, oy]),
+            Some(PickedElement::Opening { name, .. }) if name == door.name
+        ));
+    }
+
+    #[test]
+    fn point_in_polygon_handles_diagonal_and_downward_slanted_edges() {
+        // ひし形（上り・下りの斜辺を両方含む）
+        let diamond = [[50.0, 0.0], [100.0, 50.0], [50.0, 100.0], [0.0, 50.0]];
+        assert!(point_in_polygon([50.0, 50.0], &diamond));
+        assert!(point_in_polygon([30.0, 40.0], &diamond));
+        assert!(point_in_polygon([70.0, 60.0], &diamond));
+        assert!(!point_in_polygon([10.0, 10.0], &diamond));
+        assert!(!point_in_polygon([90.0, 10.0], &diamond));
+        assert!(!point_in_polygon([90.0, 90.0], &diamond));
+        assert!(!point_in_polygon([10.0, 90.0], &diamond));
+    }
+
+    #[test]
+    fn mention_prompt_formats_wall_and_room() {
+        let wall = PickedElement::Wall {
+            name: "EW-N".into(),
+            kind: "exterior".into(),
+            thickness_mm: 150.0,
+            from: "X1/Y5".into(),
+            to: "X4/Y5".into(),
+            polygon: vec![],
+        };
+        assert_eq!(
+            mention_prompt("GFP/plan.gfp", "1F", &wall),
+            "[選んだ部材] GFP/plan.gfp · 階 1F · wall \"EW-N\"（今 thickness=150 kind=exterior、X1/Y5 → X4/Y5）\n"
+        );
+    }
+}

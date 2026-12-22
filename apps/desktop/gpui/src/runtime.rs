@@ -4,6 +4,7 @@
 //! ファイル I/O・Agent CLI spawn・MCP 接続が描画フレームをブロックしない構造を保つ。
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use gfp_desktop_core::echoes::codex_host::{CodexEngine, CodexHostConfig};
 use gfp_desktop_core::echoes::policy::PathPolicy;
@@ -19,12 +20,14 @@ use gfp_desktop_core::echoes::{
 use gfp_desktop_core::plan_view::{self, PlanView};
 use tokio::sync::{Mutex, mpsc};
 
+use crate::cad_viewport::{self, CadDocumentBundle};
 use crate::chat_model::{GfpTheme, parse_engine_str};
 
 #[derive(Debug, Clone)]
 pub enum RuntimeCmd {
     LoadInitial,
     AttachProject { project_id: String },
+    ReloadCad { project_id: String },
     Submit { project_id: String, text: String },
     StopTurn { project_id: String },
     SwitchEngine { engine: EngineKind },
@@ -55,7 +58,13 @@ pub enum RuntimeEvent {
     },
     PlanLoaded {
         project_id: String,
+        generation: u64,
         view: PlanView,
+    },
+    CadBundleLoaded {
+        project_id: String,
+        generation: u64,
+        bundle: Option<CadDocumentBundle>,
     },
     EngineChanged {
         engine: EngineKind,
@@ -178,6 +187,9 @@ async fn handle_cmd(
         }
         RuntimeCmd::AttachProject { project_id } => {
             attach_project(project_id, state, store, ev_tx).await;
+        }
+        RuntimeCmd::ReloadCad { project_id } => {
+            spawn_cad_reload(project_id, &store, &ev_tx);
         }
         RuntimeCmd::Submit { project_id, text } => {
             submit_message(project_id, text, state, store, mcp_auth, ev_tx).await;
@@ -347,18 +359,46 @@ async fn attach_project(
         })
         .await;
 
-    // 案件の最新図面サマリをバックグラウンド読取（Phase 2 CAD ビューポートの前段確認用）
-    if let Some(case_dir) = view.and_then(|v| v.case_dir) {
-        let pid = project_id.clone();
-        let tx = ev_tx.clone();
-        tokio::task::spawn_blocking(move || {
-            let plan = plan_view::gather(&case_dir);
-            let _ = tx.send_blocking(RuntimeEvent::PlanLoaded {
-                project_id: pid,
-                view: plan,
-            });
+    // 案件の最新図面サマリ＋ CAD DisplayList をバックグラウンド読取
+    spawn_cad_reload(project_id, &store, &ev_tx);
+}
+
+static NEXT_CAD_RELOAD_GEN: AtomicU64 = AtomicU64::new(1);
+
+fn spawn_cad_reload(
+    project_id: String,
+    store: &Arc<std::sync::Mutex<ProjectStore>>,
+    ev_tx: &async_channel::Sender<RuntimeEvent>,
+) {
+    let generation = NEXT_CAD_RELOAD_GEN.fetch_add(1, Ordering::Relaxed);
+    let case_dir = store
+        .lock()
+        .ok()
+        .and_then(|s| s.view(&project_id))
+        .and_then(|v| v.case_dir);
+    let Some(case_dir) = case_dir else {
+        let _ = ev_tx.try_send(RuntimeEvent::CadBundleLoaded {
+            project_id,
+            generation,
+            bundle: None,
         });
-    }
+        return;
+    };
+    let tx = ev_tx.clone();
+    tokio::task::spawn_blocking(move || {
+        let plan = plan_view::gather(&case_dir);
+        let bundle = cad_viewport::load_case_cad_bundle(&case_dir);
+        let _ = tx.try_send(RuntimeEvent::PlanLoaded {
+            project_id: project_id.clone(),
+            generation,
+            view: plan,
+        });
+        let _ = tx.try_send(RuntimeEvent::CadBundleLoaded {
+            project_id,
+            generation,
+            bundle,
+        });
+    });
 }
 
 async fn submit_message(
@@ -579,6 +619,7 @@ async fn submit_message(
                 let generation = st.activity.replace_host(&project_id);
                 let pump_project = project_id.clone();
                 let pump_state = Arc::clone(&state);
+                let pump_store = Arc::clone(&store);
                 let pump_tx = ev_tx.clone();
                 let tap_replay = matches!(engine, EngineKind::Codex | EngineKind::Agy);
                 let log_key = view.as_ref().and_then(|v| v.conversation_key.clone());
@@ -586,25 +627,27 @@ async fn submit_message(
                     loop {
                         match rx.recv().await {
                             Ok(ev) => {
+                                let is_turn_completed =
+                                    matches!(ev, EchoesEvent::TurnCompleted { .. });
                                 if tap_replay && replay_log::should_record(&ev) {
                                     let _ = replay_log::append_conversation(
                                         &pump_project,
                                         log_key.as_deref(),
                                         &ev,
                                     );
-                                    if matches!(ev, EchoesEvent::TurnCompleted { .. }) {
+                                    if is_turn_completed {
                                         let _ = replay_log::truncate_conversation(
                                             &pump_project,
                                             log_key.as_deref(),
                                         );
                                     }
                                 }
-                                let is_terminal = matches!(
-                                    ev,
-                                    EchoesEvent::TurnCompleted { .. }
-                                        | EchoesEvent::Error { .. }
-                                        | EchoesEvent::EngineExited { .. }
-                                );
+                                let is_terminal = is_turn_completed
+                                    || matches!(
+                                        ev,
+                                        EchoesEvent::Error { .. }
+                                            | EchoesEvent::EngineExited { .. }
+                                    );
                                 if is_terminal {
                                     let mut guard = pump_state.lock().await;
                                     guard.activity.finish(&pump_project, generation);
@@ -622,6 +665,9 @@ async fn submit_message(
                                             busy: false,
                                         })
                                         .await;
+                                }
+                                if is_turn_completed {
+                                    spawn_cad_reload(pump_project.clone(), &pump_store, &pump_tx);
                                 }
                             }
                             Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
