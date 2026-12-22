@@ -7,7 +7,7 @@ pub const ENV_ROOT: &str = "GFP_APP_SUPPORT_DIR";
 pub const APP_DIR: &str = "works.gfp.app";
 
 pub fn root() -> PathBuf {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-util"))]
     if let Some(path) = TEST_ROOT.with(|root| root.borrow().clone()) {
         return path;
     }
@@ -125,13 +125,13 @@ const DEFAULT_RULES: &str = "\
 
 // CaseFileなど別crateのreaderまでprocess-global envが漏れるため、テストのrootは
 // 呼出スレッドだけに閉じる。製品のENV_ROOT読取は変更しない。
-#[cfg(test)]
+#[cfg(any(test, feature = "test-util"))]
 thread_local! {
     static TEST_ROOT: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
 }
 
-#[cfg(test)]
-pub(crate) fn with_env_root(val: &std::path::Path, f: impl FnOnce()) {
+#[cfg(any(test, feature = "test-util"))]
+pub fn with_env_root(val: &std::path::Path, f: impl FnOnce()) {
     struct Restore(Option<PathBuf>);
     impl Drop for Restore {
         fn drop(&mut self) {

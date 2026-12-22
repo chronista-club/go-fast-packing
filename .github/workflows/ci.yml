@@ -53,6 +53,11 @@ jobs:
           cargo clippy -p cad-render --all-targets -- -D warnings
           cargo test -p gfp-law
 
+      - name: Test and lint desktop core (GUI-independent)
+        run: |
+          cargo test -p gfp-desktop-core
+          cargo clippy -p gfp-desktop-core --all-targets -- -D warnings
+
       - name: Build gfp-estimate
         run: cargo build --release -p gfp-estimate
 

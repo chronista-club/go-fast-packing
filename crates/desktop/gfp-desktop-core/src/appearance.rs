@@ -44,7 +44,10 @@ struct Field {
     max: Option<f64>,
 }
 static FIELDS: LazyLock<Vec<Field>> = LazyLock::new(|| {
-    serde_json::from_str(include_str!("../../appearance-fields.json")).expect("外観の登録項目")
+    serde_json::from_str(include_str!(
+        "../../../../apps/desktop/appearance-fields.json"
+    ))
+    .expect("外観の登録項目")
 });
 
 fn valid_color(value: &str) -> bool {
@@ -168,7 +171,7 @@ fn summary(saved: &Presets) -> Value {
         .map(|(name,preset)| (name.clone(),preset.theme.clone())).collect::<BTreeMap<_,_>>()})
 }
 /// app の単一workerが受信順に実行し、保存は読取と更新を同じ排他で行う。
-pub(crate) fn execute(root: &Path, command: Command) -> Value {
+pub fn execute(root: &Path, command: Command) -> Value {
     let (theme, preset, request_id) = match &command {
         Command::List { theme, request_id } => (theme.clone(), String::new(), request_id.clone()),
         Command::Get {

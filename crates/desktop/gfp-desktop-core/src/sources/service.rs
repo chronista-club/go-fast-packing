@@ -9,9 +9,9 @@ static WRITES: Mutex<()> = Mutex::new(());
 static SCANS: LazyLock<Mutex<HashSet<(String, PathBuf)>>> =
     LazyLock::new(|| Mutex::new(HashSet::new()));
 
-pub(crate) struct ScanGuard((String, PathBuf));
+pub struct ScanGuard((String, PathBuf));
 impl ScanGuard {
-    pub(crate) fn begin(project_id: &str, root: &Path) -> Option<Self> {
+    pub fn begin(project_id: &str, root: &Path) -> Option<Self> {
         let key = (project_id.to_owned(), root.to_path_buf());
         SCANS
             .lock()
@@ -19,7 +19,7 @@ impl ScanGuard {
             .insert(key.clone())
             .then(|| Self(key))
     }
-    pub(crate) fn is_scanning(project_id: &str, root: &Path) -> bool {
+    pub fn is_scanning(project_id: &str, root: &Path) -> bool {
         SCANS
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -49,11 +49,11 @@ fn update(
     Ok(ledger)
 }
 
-pub(crate) fn record(root: &Path, snapshot: Snapshot) -> anyhow::Result<SourcesLedger> {
+pub fn record(root: &Path, snapshot: Snapshot) -> anyhow::Result<SourcesLedger> {
     update(root, |ledger| Ok(ledger.record(snapshot)))
 }
 
-pub(crate) fn patch(root: &Path, id: &str, patch: &SnapshotPatch) -> anyhow::Result<SourcesLedger> {
+pub fn patch(root: &Path, id: &str, patch: &SnapshotPatch) -> anyhow::Result<SourcesLedger> {
     update(root, |ledger| ledger.update_snapshot(id, patch))
 }
 

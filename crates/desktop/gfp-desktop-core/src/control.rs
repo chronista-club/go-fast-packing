@@ -49,7 +49,9 @@ pub async fn spawn_server(
     let server =
         ProtocolServer::with_identity("gfp-app", env!("CARGO_PKG_VERSION"), "works.gfp.app");
     server
-        .enable_discovery(include_str!("../gfp-app-control.kdl"))
+        .enable_discovery(include_str!(
+            "../../../../apps/desktop/native/gfp-app-control.kdl"
+        ))
         .await
         .map_err(|e| anyhow!("gfp-app-control.kdl の登録に失敗: {e}"))?;
 
