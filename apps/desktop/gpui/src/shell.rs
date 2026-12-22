@@ -28,9 +28,9 @@ use gpui::{
 };
 
 use crate::cad_viewport::{
-    CadDocumentBundle, CadFloorScene, CadGpuRenderer, CadRender3dRequest, CadRenderRequest,
-    CadViewMode, CanvasAppearance, PickedElement, hit_test, is_dark_rgb, mention_prompt,
-    palette_from_creo_theme,
+    CadDocumentBundle, CadFloorScene, CadGpuRenderer, CadPeekTab, CadRender3dRequest,
+    CadRenderRequest, CadViewMode, CanvasAppearance, PickedElement, hit_test, is_dark_rgb,
+    mention_prompt, palette_from_creo_theme, room_summary_rows,
 };
 use crate::chat_model::{
     AssistantBlock, ChatTurn, ComposerMode, GfpTheme, ProjectChatState, ScreenId, composer_mode_of,
@@ -87,6 +87,8 @@ pub struct GfpShell {
     cad_mode: CadViewMode,
     cad_floor: Option<String>,
     cad_label_mode: RoomLabelMode,
+    cad_rpeek_open: bool,
+    cad_rpeek_tab: CadPeekTab,
     cad_3d_max_floor: Option<String>,
     cad_3d_style: Render3dStyle,
     cad_3d_perspective: bool,
@@ -173,6 +175,8 @@ impl GfpShell {
             cad_mode: CadViewMode::Plan2d,
             cad_floor: None,
             cad_label_mode: RoomLabelMode::Hybrid,
+            cad_rpeek_open: true,
+            cad_rpeek_tab: CadPeekTab::Rooms,
             cad_3d_max_floor: None,
             cad_3d_style: Render3dStyle::PhotorealPersp,
             cad_3d_perspective: true,
@@ -1314,6 +1318,19 @@ impl GfpShell {
                                             cx.notify();
                                         }
                                     })),
+                            )
+                            .child(
+                                CreoButton::new("cad-rpeek-toggle", "一覧")
+                                    .variant(if self.cad_rpeek_open {
+                                        CreoButtonVariant::Primary
+                                    } else {
+                                        CreoButtonVariant::Ghost
+                                    })
+                                    .size(CreoButtonSize::S)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.cad_rpeek_open = !this.cad_rpeek_open;
+                                        cx.notify();
+                                    })),
                             ),
                     ),
             )
@@ -1332,16 +1349,23 @@ impl GfpShell {
                     )
                 },
             )
-            // 2-Layer Viewport: wgpu RenderImage (bottom) + GPUI canvas overlay (top)
+            // 2-Layer Viewport + CAD Right Peek (RPeek)
             .child(
                 div()
-                    .id("cad-wgpu-viewport")
-                    .relative()
+                    .flex()
                     .flex_1()
                     .min_h(px(0.0))
-                    .overflow_hidden()
-                    .bg(canvas_bg)
-                    .cursor_grab()
+                    .min_w(px(0.0))
+                    .child(
+                        div()
+                            .id("cad-wgpu-viewport")
+                            .relative()
+                            .flex_1()
+                            .min_h(px(0.0))
+                            .min_w(px(0.0))
+                            .overflow_hidden()
+                            .bg(canvas_bg)
+                            .cursor_grab()
                     .on_scroll(cx.listener(|this, ev: &ScrollEvent, _, cx| {
                         let dy = match ev.delta {
                             ScrollDelta::Lines(d) => d.y * 24.0,
@@ -1561,6 +1585,15 @@ impl GfpShell {
                         .inset_0()
                         .size_full(),
                     ),
+                    )
+                    .when(self.cad_rpeek_open, |el| {
+                        el.child(self.render_cad_rpeek(
+                            theme,
+                            active_floor.as_ref(),
+                            bundle.as_ref(),
+                            cx,
+                        ))
+                    }),
             )
             // Bottom HUD bar
             .child(
@@ -1577,8 +1610,9 @@ impl GfpShell {
                         div()
                             .text_size(logical_px(12.0))
                             .text_color(to_rgba(theme.text_secondary))
-                            .child(if is_3d {
-                                format!(
+                            .child(match &picked {
+                                Some(p) => format!("選択中: {}", p.summary_label()),
+                                None if is_3d => format!(
                                     "3D {}（{} · {} · 左ドラッグ: 回転 · Shift/右ドラッグ: 移動 · ホイール: 拡縮）",
                                     self.cad_3d_style.label(),
                                     if self.cad_3d_perspective {
@@ -1587,24 +1621,20 @@ impl GfpShell {
                                         "平行".to_string()
                                     },
                                     self.cad_3d_sun.label()
-                                )
-                            } else {
-                                match &picked {
-                                    Some(p) => format!("選択中: {}", p.summary_label()),
-                                    None => match &active_floor {
-                                        Some(fl) => format!(
-                                            "部屋 {} · 壁 {} · 開口 {} · 注意 {} 件（ドラッグ移動 / ホイール拡縮 / クリック選択）",
-                                            fl.geometry.rooms.len(),
-                                            fl.geometry.walls.len(),
-                                            fl.geometry.openings.len(),
-                                            warning_count
-                                        ),
-                                        None => "CAD ビューポート待機中".to_string(),
-                                    },
-                                }
+                                ),
+                                None => match &active_floor {
+                                    Some(fl) => format!(
+                                        "部屋 {} · 壁 {} · 開口 {} · 注意 {} 件（ドラッグ移動 / ホイール拡縮 / クリック選択）",
+                                        fl.geometry.rooms.len(),
+                                        fl.geometry.walls.len(),
+                                        fl.geometry.openings.len(),
+                                        warning_count
+                                    ),
+                                    None => "CAD ビューポート待機中".to_string(),
+                                },
                             }),
                     )
-                    .when(!is_3d && picked.is_some(), |el| {
+                    .when(picked.is_some(), |el| {
                         el.child(
                             div()
                                 .flex()
@@ -1630,6 +1660,394 @@ impl GfpShell {
                         )
                     }),
             )
+    }
+
+    fn render_cad_rpeek(
+        &self,
+        theme: &CreoTheme,
+        active_floor: Option<&CadFloorScene>,
+        bundle: Option<&CadDocumentBundle>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let warnings: Vec<String> = bundle.map(|b| b.warnings.clone()).unwrap_or_default();
+        let (room_rows, floor_total_m2) = active_floor
+            .map(|fl| room_summary_rows(&fl.geometry))
+            .unwrap_or_default();
+        let floor_label = active_floor
+            .map(|fl| fl.floor.clone())
+            .unwrap_or_else(|| "-".to_string());
+        let picked = self.cad_picked.clone();
+        let tab = self.cad_rpeek_tab;
+
+        let opening_count = active_floor.map(|f| f.geometry.openings.len()).unwrap_or(0);
+        let wall_count = active_floor.map(|f| f.geometry.walls.len()).unwrap_or(0);
+
+        div()
+            .flex()
+            .flex_col()
+            .w(logical_px(260.0))
+            .flex_shrink_0()
+            .h_full()
+            .bg(to_rgba(theme.surface_bg_subtle))
+            .border_l_1()
+            .border_color(to_rgba(theme.surface_border_subtle))
+            // Header + tabs
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .px(logical_px(10.0))
+                    .py(logical_px(8.0))
+                    .border_b_1()
+                    .border_color(to_rgba(theme.surface_border_subtle))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap(logical_px(4.0))
+                            .children(CadPeekTab::ALL.into_iter().map(|t| {
+                                let active = tab == t;
+                                let label = match t {
+                                    CadPeekTab::Rooms => {
+                                        format!("{} {}", t.label(), room_rows.len())
+                                    }
+                                    CadPeekTab::Elements => {
+                                        format!("{} {}", t.label(), opening_count + wall_count)
+                                    }
+                                    CadPeekTab::Warnings => {
+                                        format!("{} {}", t.label(), warnings.len())
+                                    }
+                                };
+                                CreoButton::new(
+                                    SharedString::from(format!("cad-rpeek-tab-{}", t.label())),
+                                    label,
+                                )
+                                .variant(if active {
+                                    CreoButtonVariant::Primary
+                                } else {
+                                    CreoButtonVariant::Ghost
+                                })
+                                .size(CreoButtonSize::S)
+                                .on_click(cx.listener(
+                                    move |this, _, _, cx| {
+                                        this.cad_rpeek_tab = t;
+                                        cx.notify();
+                                    },
+                                ))
+                            })),
+                    ),
+            )
+            // Body
+            .child(
+                div()
+                    .id("cad-rpeek-scroll")
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .overflow_y_scroll()
+                    .p(logical_px(8.0))
+                    .gap(logical_px(4.0))
+                    .when(tab == CadPeekTab::Rooms, |el| {
+                        if room_rows.is_empty() {
+                            el.child(
+                                div()
+                                    .p(logical_px(8.0))
+                                    .text_size(logical_px(12.0))
+                                    .text_color(to_rgba(theme.text_tertiary))
+                                    .child("部屋データがありません"),
+                            )
+                        } else {
+                            el.children(room_rows.iter().cloned().map(|row| {
+                                let selected = matches!(
+                                    &picked,
+                                    Some(PickedElement::Room { name, polygon })
+                                        if *name == row.name && *polygon == row.polygon
+                                );
+                                let row_name = row.name.clone();
+                                let row_poly = row.polygon.clone();
+                                div()
+                                    .id(SharedString::from(format!(
+                                        "cad-rpeek-room-{}",
+                                        row.number
+                                    )))
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap(logical_px(6.0))
+                                    .px(logical_px(8.0))
+                                    .py(logical_px(6.0))
+                                    .rounded(px(6.0))
+                                    .bg(if selected {
+                                        to_rgba(theme.brand_primary_subtle)
+                                    } else {
+                                        to_rgba(theme.surface_bg_base)
+                                    })
+                                    .border_1()
+                                    .border_color(if selected {
+                                        to_rgba(theme.brand_primary)
+                                    } else {
+                                        to_rgba(theme.surface_border_subtle)
+                                    })
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.cad_picked = Some(PickedElement::Room {
+                                            name: row_name.clone(),
+                                            polygon: row_poly.clone(),
+                                        });
+                                        cx.notify();
+                                    }))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap(logical_px(6.0))
+                                            .min_w(px(0.0))
+                                            .child(
+                                                div()
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .w(logical_px(18.0))
+                                                    .h(logical_px(18.0))
+                                                    .flex_shrink_0()
+                                                    .rounded(px(999.0))
+                                                    .bg(to_rgba(theme.surface_bg_emphasis))
+                                                    .text_size(logical_px(10.0))
+                                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                    .text_color(to_rgba(theme.text_primary))
+                                                    .child(row.number.to_string()),
+                                            )
+                                            .child(
+                                                div()
+                                                    .flex()
+                                                    .flex_col()
+                                                    .min_w(px(0.0))
+                                                    .child(
+                                                        div()
+                                                            .text_size(logical_px(12.0))
+                                                            .font_weight(if selected {
+                                                                gpui::FontWeight::SEMIBOLD
+                                                            } else {
+                                                                gpui::FontWeight::NORMAL
+                                                            })
+                                                            .text_color(to_rgba(theme.text_primary))
+                                                            .child(row.name),
+                                                    )
+                                                    .when(!row.counted, |el| {
+                                                        el.child(
+                                                            div()
+                                                                .text_size(logical_px(10.0))
+                                                                .text_color(to_rgba(
+                                                                    theme.text_tertiary,
+                                                                ))
+                                                                .child("床面積算入外"),
+                                                        )
+                                                    }),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex_shrink_0()
+                                            .text_size(logical_px(11.0))
+                                            .text_color(to_rgba(theme.text_secondary))
+                                            .child(format!("{:.2} ㎡", row.area_m2)),
+                                    )
+                            }))
+                        }
+                    })
+                    .when(tab == CadPeekTab::Elements, |el| {
+                        let Some(fl) = active_floor else {
+                            return el.child(
+                                div()
+                                    .p(logical_px(8.0))
+                                    .text_size(logical_px(12.0))
+                                    .text_color(to_rgba(theme.text_tertiary))
+                                    .child("部材データがありません"),
+                            );
+                        };
+                        let openings: Vec<_> = fl.geometry.openings.clone();
+                        let walls: Vec<_> = fl.geometry.walls.clone();
+                        if openings.is_empty() && walls.is_empty() {
+                            return el.child(
+                                div()
+                                    .p(logical_px(8.0))
+                                    .text_size(logical_px(12.0))
+                                    .text_color(to_rgba(theme.text_tertiary))
+                                    .child("部材データがありません"),
+                            );
+                        }
+                        el.when(!openings.is_empty(), |el| {
+                            el.child(
+                                div()
+                                    .px(logical_px(4.0))
+                                    .py(logical_px(2.0))
+                                    .text_size(logical_px(11.0))
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(to_rgba(theme.text_tertiary))
+                                    .child(format!("開口 ({})", openings.len())),
+                            )
+                            .children(
+                                openings.into_iter().enumerate().map(|(i, o)| {
+                                    let selected = matches!(
+                                        &picked,
+                                        Some(PickedElement::Opening { name, polygon, .. })
+                                            if *name == o.name && polygon.as_slice() == o.polygon
+                                    );
+                                    let pick_val = PickedElement::Opening {
+                                        name: o.name.clone(),
+                                        kind: o.kind.to_string(),
+                                        wall: o.wall.clone(),
+                                        width_mm: o.width_mm,
+                                        polygon: o.polygon.to_vec(),
+                                    };
+                                    div()
+                                        .id(SharedString::from(format!("cad-rpeek-op-{i}")))
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .px(logical_px(8.0))
+                                        .py(logical_px(5.0))
+                                        .rounded(px(6.0))
+                                        .bg(if selected {
+                                            to_rgba(theme.brand_primary_subtle)
+                                        } else {
+                                            to_rgba(theme.surface_bg_base)
+                                        })
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.cad_picked = Some(pick_val.clone());
+                                            cx.notify();
+                                        }))
+                                        .child(
+                                            div()
+                                                .text_size(logical_px(12.0))
+                                                .text_color(to_rgba(theme.text_primary))
+                                                .child(format!("{} ({})", o.name, o.kind)),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_size(logical_px(11.0))
+                                                .text_color(to_rgba(theme.text_secondary))
+                                                .child(format!("{:.0} mm", o.width_mm)),
+                                        )
+                                }),
+                            )
+                        })
+                        .when(!walls.is_empty(), |el| {
+                            el.child(
+                                div()
+                                    .px(logical_px(4.0))
+                                    .pt(logical_px(6.0))
+                                    .pb(logical_px(2.0))
+                                    .text_size(logical_px(11.0))
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(to_rgba(theme.text_tertiary))
+                                    .child(format!("壁 ({})", walls.len())),
+                            )
+                            .children(
+                                walls.into_iter().enumerate().map(|(i, w)| {
+                                    let selected = matches!(
+                                        &picked,
+                                        Some(PickedElement::Wall { name, polygon, .. })
+                                            if *name == w.name && polygon.as_slice() == w.polygon
+                                    );
+                                    let pick_val = PickedElement::Wall {
+                                        name: w.name.clone(),
+                                        kind: w.kind.to_string(),
+                                        thickness_mm: w.thickness_mm,
+                                        from: w.from.clone(),
+                                        to: w.to.clone(),
+                                        polygon: w.polygon.to_vec(),
+                                    };
+                                    div()
+                                        .id(SharedString::from(format!("cad-rpeek-wall-{i}")))
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .px(logical_px(8.0))
+                                        .py(logical_px(5.0))
+                                        .rounded(px(6.0))
+                                        .bg(if selected {
+                                            to_rgba(theme.brand_primary_subtle)
+                                        } else {
+                                            to_rgba(theme.surface_bg_base)
+                                        })
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.cad_picked = Some(pick_val.clone());
+                                            cx.notify();
+                                        }))
+                                        .child(
+                                            div()
+                                                .text_size(logical_px(12.0))
+                                                .text_color(to_rgba(theme.text_primary))
+                                                .child(w.name),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_size(logical_px(11.0))
+                                                .text_color(to_rgba(theme.text_secondary))
+                                                .child(format!("t={:.0}", w.thickness_mm)),
+                                        )
+                                }),
+                            )
+                        })
+                    })
+                    .when(tab == CadPeekTab::Warnings, |el| {
+                        if warnings.is_empty() {
+                            el.child(
+                                div()
+                                    .p(logical_px(8.0))
+                                    .text_size(logical_px(12.0))
+                                    .text_color(to_rgba(theme.text_tertiary))
+                                    .child("指摘事項はありません"),
+                            )
+                        } else {
+                            el.children(warnings.into_iter().enumerate().map(|(i, msg)| {
+                                div()
+                                    .id(SharedString::from(format!("cad-rpeek-warn-{i}")))
+                                    .p(logical_px(8.0))
+                                    .rounded(px(6.0))
+                                    .bg(to_rgba(theme.surface_bg_base))
+                                    .border_1()
+                                    .border_color(to_rgba(theme.surface_border_subtle))
+                                    .text_size(logical_px(11.5))
+                                    .text_color(to_rgba(theme.text_primary))
+                                    .child(msg)
+                            }))
+                        }
+                    }),
+            )
+            // Footer summary (floor area total)
+            .when(tab == CadPeekTab::Rooms && !room_rows.is_empty(), |el| {
+                el.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .px(logical_px(12.0))
+                        .py(logical_px(8.0))
+                        .border_t_1()
+                        .border_color(to_rgba(theme.surface_border_subtle))
+                        .child(
+                            div()
+                                .text_size(logical_px(11.5))
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(to_rgba(theme.text_secondary))
+                                .child(format!("{floor_label} 床面積合計")),
+                        )
+                        .child(
+                            div()
+                                .text_size(logical_px(12.5))
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(to_rgba(theme.text_primary))
+                                .child(format!("{floor_total_m2:.2} ㎡")),
+                        ),
+                )
+            })
     }
 
     fn render_chat_panel(&self, theme: &CreoTheme, cx: &mut Context<Self>) -> impl IntoElement {

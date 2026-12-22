@@ -9,6 +9,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use cad_plan::Plan;
+use cad_plan::check::counts_as_floor_area;
 use cad_plan::display_list::{DisplayList, RoomLabelMode, floor_display_list_with_mode};
 use cad_plan::geometry::FloorGeometry;
 use cad_render::adapter::{CanvasPalette, drawing_with_palette, scene3d_from_plan};
@@ -22,6 +23,71 @@ use creo_ui::CreoTheme;
 use creo_ui::tokens::Rgb;
 use gpui::RenderImage;
 use image::{Frame, RgbaImage};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CadPeekTab {
+    #[default]
+    Rooms,
+    Elements,
+    Warnings,
+}
+
+impl CadPeekTab {
+    pub const ALL: [Self; 3] = [Self::Rooms, Self::Elements, Self::Warnings];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Rooms => "室名",
+            Self::Elements => "部材",
+            Self::Warnings => "注意",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct RoomSummaryRow {
+    pub number: usize,
+    pub name: String,
+    pub area_m2: f64,
+    pub counted: bool,
+    pub polygon: Vec<[f64; 2]>,
+}
+
+/// 2D ポリゴン（mm 座標）の面積を `m²` で返す（Pure Core）。
+pub fn polygon_area_m2(poly: &[[f64; 2]]) -> f64 {
+    if poly.len() < 3 || !poly.iter().all(|p| p[0].is_finite() && p[1].is_finite()) {
+        return 0.0;
+    }
+    let mut area2 = 0.0_f64;
+    for i in 0..poly.len() {
+        let a = poly[i];
+        let b = poly[(i + 1) % poly.len()];
+        area2 += a[0] * b[1] - b[0] * a[1];
+    }
+    let area = (area2.abs() * 0.5) / 1e6;
+    if area.is_finite() { area } else { 0.0 }
+}
+
+/// 階の部屋一覧（1 始まりの番号・面積・床面積算入有無）と床面積合計を導出する（Pure Core）。
+pub fn room_summary_rows(geometry: &FloorGeometry) -> (Vec<RoomSummaryRow>, f64) {
+    let mut rows = Vec::with_capacity(geometry.rooms.len());
+    let mut total_m2 = 0.0_f64;
+    for (idx, room) in geometry.rooms.iter().enumerate() {
+        let area_m2 = polygon_area_m2(&room.polygon);
+        let counted = counts_as_floor_area(room.use_.as_deref());
+        if counted {
+            total_m2 += area_m2;
+        }
+        rows.push(RoomSummaryRow {
+            number: idx + 1,
+            name: room.name.clone(),
+            area_m2,
+            counted,
+            polygon: room.polygon.clone(),
+        });
+    }
+    (rows, total_m2)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum CadViewMode {
@@ -538,6 +604,30 @@ mod tests {
         assert!(!point_in_polygon([90.0, 10.0], &diamond));
         assert!(!point_in_polygon([90.0, 90.0], &diamond));
         assert!(!point_in_polygon([10.0, 90.0], &diamond));
+    }
+
+    #[test]
+    fn room_summary_rows_computes_numbered_areas_and_counted_total() {
+        let text = include_str!("../../../../crates/cad/cad-plan/tests/fixtures/sample-house.gfp");
+        let plan = cad_plan::parse(text).unwrap();
+        let list = floor_display_list_with_mode(&plan, "1F", None, RoomLabelMode::Hybrid).unwrap();
+        let geom = list.geometry();
+        let (rows, total) = room_summary_rows(&geom);
+        assert!(!rows.is_empty());
+        assert_eq!(rows[0].number, 1);
+        assert!(rows.iter().all(|r| r.area_m2 > 0.0));
+        let expected: f64 = rows.iter().filter(|r| r.counted).map(|r| r.area_m2).sum();
+        assert!((total - expected).abs() < 1e-9);
+
+        // 退化ポリゴン・CW/CCW・非有限座標の防御
+        assert_eq!(polygon_area_m2(&[]), 0.0);
+        assert_eq!(polygon_area_m2(&[[0.0, 0.0], [1000.0, 0.0]]), 0.0);
+        let ccw = [[0.0, 0.0], [2000.0, 0.0], [2000.0, 3000.0], [0.0, 3000.0]];
+        let cw = [[0.0, 0.0], [0.0, 3000.0], [2000.0, 3000.0], [2000.0, 0.0]];
+        assert!((polygon_area_m2(&ccw) - 6.0).abs() < 1e-9);
+        assert!((polygon_area_m2(&cw) - 6.0).abs() < 1e-9);
+        let nan_poly = [[0.0, 0.0], [f64::NAN, 0.0], [1000.0, 1000.0]];
+        assert_eq!(polygon_area_m2(&nan_poly), 0.0);
     }
 
     #[test]
