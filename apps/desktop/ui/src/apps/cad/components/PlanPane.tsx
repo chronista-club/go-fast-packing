@@ -3,6 +3,7 @@ import { CUButton } from "@chronista-club/creo-ui/controls";
 import { clientToViewBox, DRAG_LABEL_FONT_PX, dragChange, dragLabel, dragLabelPlace, dragOffset, dragTarget, hasChange, isDrag, mmPerPixel, type DragTarget } from "../drag";
 import { parseOrbitScene } from "../orbit";
 import { formatUpdated, keepSheet, planSheets, sheetAlt, sheetDocument, svgDataUrl, tabLabel, type FloorGeometry, type PlanSheet, type PlanView } from "../plan";
+import { orbitBackgroundFor, readPlanThemePalette, themeSvgForCanvas, type CanvasAppearance } from "../plan-theme";
 import { GRID_HIT_HALF_WIDTH, POINT_HIT_RADIUS, type EditChange, type SelectedElement, type Selection } from "../select";
 import { askPlanGpu, drawingOrigin, planGpuEnabled, viewerSceneKey } from "../viewer";
 import OrbitPane from "./OrbitPane";
@@ -32,6 +33,18 @@ export default function PlanPane(props: Props) {
   const sheets = createMemo(() => planSheets(props.view));
   const [wanted, setWanted] = createSignal<{ scope: string | undefined; path: string } | null>(null);
   const [zoom, setZoom] = createSignal<"fit" | "actual">("fit");
+  const [appearance, setAppearance] = createSignal<CanvasAppearance>("theme");
+  const [themeTick, setThemeTick] = createSignal(0);
+  if (typeof MutationObserver !== "undefined" && typeof document !== "undefined") {
+    const themeObserver = new MutationObserver(() => setThemeTick((n) => n + 1));
+    themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "style", "class"] });
+    onCleanup(() => themeObserver.disconnect());
+  }
+  const palette = createMemo(() => {
+    themeTick();
+    return readPlanThemePalette();
+  });
+  const styledSvg = (svg: string) => themeSvgForCanvas(svg, appearance(), palette());
   askPlanGpu();
   const [viewerOpen, setViewerOpen] = createSignal(false);
   type Shown = { scope: string | undefined; sheet: PlanSheet | null; document: string | null; seen: Map<string, number> };
@@ -163,6 +176,16 @@ export default function PlanPane(props: Props) {
         <Show when={viewerKey()}>
           <button class="drawing-nav-btn zoom" onClick={() => setViewerOpen(true)} title="広い表示域で、動かしたり拡大したりしながら見る">大きく開く</button>
         </Show>
+        <Show when={current()}>
+          <button
+            class="drawing-nav-btn zoom"
+            aria-pressed={appearance() === "paper" ? "true" : "false"}
+            onClick={() => setAppearance((a) => (a === "theme" ? "paper" : "theme"))}
+            title={appearance() === "theme" ? "印刷イメージ（白紙背景）で表示する" : "アプリのテーマに合わせた背景で表示する"}
+          >
+            {appearance() === "theme" ? "白紙" : "テーマ"}
+          </button>
+        </Show>
         <Show when={current() && current()?.floor !== "3D"}>
           <button
             class="drawing-nav-btn zoom"
@@ -210,10 +233,10 @@ export default function PlanPane(props: Props) {
             </Show>
           </div>
         )}</Show>
-        <div ref={el => (canvasEl = el)} class={["planpane-canvas", { actual: zoom() === "actual" && current()?.floor !== "3D" }]}>
+        <div ref={el => (canvasEl = el)} class={["planpane-canvas", { actual: zoom() === "actual" && current()?.floor !== "3D", paper: appearance() === "paper" }]}>
           <Show when={current()}>
             {(s) => <Show when={s().floor === "3D"} fallback={<>
-                <img ref={watch} class="planpane-img" alt={sheetAlt(s().floor)} src={svgDataUrl(s().svg)} onLoad={measure} />
+                <img ref={watch} class="planpane-img" alt={sheetAlt(s().floor)} src={svgDataUrl(styledSvg(s().svg))} onLoad={measure} />
                 {/* 当たり判定の層: native が配った幾何から作る透明な図形だけ。案件フォルダの SVG の中身は入れない（design 16 / 39）。
                     <img> を測った箱に同じ viewBox を重ねる。<img> は幅・高さ auto なので箱の比率は図とほぼ同じ（width/height 属性の丸め分だけ違う）。図の SVG と同じ xMidYMid meet で重ねる。
                     層は選べる STEP（onSelect が渡されたとき）だけ。 */}
@@ -280,6 +303,7 @@ export default function PlanPane(props: Props) {
               </>}>
               {/* 立体: 形は文書から届いたもの（無ければ保存済みの図の中の形）。面をクリックして部材を選ぶ（単位 3b）。階は面が持つ。選択はこの図の文書のものだけ示す */}
               <OrbitPane identity={`${props.scope ?? ""}\u0000${doc()?.path ?? ""}`} svg={s().svg} live={liveOrbit()} stale={!!s().stale && !!liveOrbit()} onRegenerate={askRedraw3d}
+                appearance={appearance()} canvasBackground={orbitBackgroundFor(appearance(), palette())} palette={palette()}
                 selection={props.selection && props.selection.document === (doc()?.path ?? null) ? props.selection : null}
                 onSelect={props.onSelect ? (target) => props.onSelect?.(target ? { document: doc()?.path ?? null, ...target } : null) : undefined} />
             </Show>}
