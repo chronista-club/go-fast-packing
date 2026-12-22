@@ -396,6 +396,34 @@ impl ProjectStore {
             .unwrap_or_default()
     }
 
+    /// 指定キーの会話スレッドを先頭（アクティブ会話）へ切り替える。
+    pub fn select_conversation(&mut self, project_id: &str, key: &str) -> anyhow::Result<bool> {
+        let rec = self
+            .projects
+            .get_mut(project_id)
+            .ok_or_else(|| anyhow::anyhow!("案件が見つかりません: {project_id}"))?;
+        let Some(pos) = rec
+            .echoes
+            .sessions
+            .iter()
+            .position(|s| s.key.as_deref().unwrap_or("legacy") == key)
+        else {
+            return Ok(false);
+        };
+        if pos == 0 {
+            return Ok(false);
+        }
+        let mut candidate = rec.echoes.clone();
+        let chosen = candidate.sessions.remove(pos);
+        if let Some(eng) = chosen.engine.clone() {
+            candidate.engine = Some(eng);
+        }
+        candidate.sessions.insert(0, chosen);
+        write_echoes(&workspace::echoes_kdl(project_id), &candidate)?;
+        rec.echoes = candidate;
+        Ok(true)
+    }
+
     pub fn set_pane_state(&mut self, project_id: &str, pane: PaneState) -> anyhow::Result<bool> {
         let rec = self
             .projects
@@ -916,6 +944,33 @@ mod tests {
                 view.conversation_key
             );
             assert_eq!(loaded.conversations(&id).len(), 2);
+        });
+    }
+
+    #[test]
+    fn select_conversation_moves_target_to_front_and_syncs_engine() {
+        with_tmp_root(|_| {
+            let mut store = ProjectStore::load();
+            let id = store.create("案件", Some("claude"), None);
+            store.record_session(&id, "claude-1");
+            store.new_conversation(&id, "legacy").unwrap();
+            let second_key = store.view(&id).unwrap().conversation_key.unwrap();
+            assert_eq!(store.conversations(&id).len(), 2);
+
+            // 旧会話 ("legacy") へ切り替え
+            assert!(store.select_conversation(&id, "legacy").unwrap());
+            assert_eq!(store.view(&id).unwrap().session_id, "claude-1");
+            assert_eq!(store.view(&id).unwrap().conversation_key, None);
+            // 既に先頭なら false
+            assert!(!store.select_conversation(&id, "legacy").unwrap());
+            // 再び 2 つ目の会話へ切り替え
+            assert!(store.select_conversation(&id, &second_key).unwrap());
+            assert_eq!(
+                store.view(&id).unwrap().conversation_key.as_deref(),
+                Some(second_key.as_str())
+            );
+            // 存在しないキーは false
+            assert!(!store.select_conversation(&id, "nonexistent").unwrap());
         });
     }
 

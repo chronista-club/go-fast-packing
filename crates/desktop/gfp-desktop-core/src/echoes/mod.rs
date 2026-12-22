@@ -20,6 +20,7 @@ pub mod translate;
 pub mod turn_tracking;
 pub mod workspace;
 
+pub use agent_chat_protocol::codex_settings::CodexSelection;
 pub use agy_host::{AgyAgentHost, AgyHostConfig};
 pub use codex_host::{CodexAgentHost, CodexEngine, CodexHostConfig};
 pub use engine::{ChatHost, EngineKind};
