@@ -6,7 +6,7 @@ use cad_plan::geom::{Pt, on_segment};
 use cad_plan::model::{Plan, WallKind};
 
 use crate::scene::{Drawing, Item, MAX_COORDINATE, Paint, Rgba, Shape};
-use crate::scene3d::{Render3dStyle, Scene3d};
+use crate::scene3d::{Render3dStyle, Scene3d, material_id};
 
 /// 画面表示用の配色パレット（ダークテーマ連動等）。
 /// `None` のときは `DisplayList` 既定の印刷用白紙配色をそのまま使う。
@@ -274,15 +274,18 @@ pub fn drawing_with_palette(
 struct Style3dPalette {
     exterior_wall: [f32; 4],
     interior_wall: [f32; 4],
-    wall_mat: [f32; 4],
-    slab_mat: [f32; 4],
+    exterior_wall_mat: [f32; 4],
+    interior_wall_mat: [f32; 4],
+    slab_rough: f32,
+    slab_metal: f32,
     window_frame: [f32; 4],
     window_glass: [f32; 4],
     door_frame: [f32; 4],
     door_panel: [f32; 4],
-    edge: [f32; 4],
+    edge: Option<[f32; 4]>,
     ground: [f32; 4],
-    grid: [f32; 4],
+    grid: Option<[f32; 4]>,
+    wide_horizon: bool,
 }
 
 fn style3d_palette(style: Render3dStyle, dark_bg: bool) -> Style3dPalette {
@@ -290,78 +293,100 @@ fn style3d_palette(style: Render3dStyle, dark_bg: bool) -> Style3dPalette {
         Render3dStyle::WhiteModel => Style3dPalette {
             exterior_wall: [0.95, 0.94, 0.92, 1.0],
             interior_wall: [0.90, 0.89, 0.87, 1.0],
-            wall_mat: [0.86, 0.0, 1.0, 0.0],
-            slab_mat: [0.88, 0.0, 0.96, 0.0],
+            exterior_wall_mat: [0.86, 0.0, 1.0, material_id::GENERIC],
+            interior_wall_mat: [0.86, 0.0, 1.0, material_id::GENERIC],
+            slab_rough: 0.88,
+            slab_metal: 0.0,
             window_frame: [0.74, 0.75, 0.78, 1.0],
             window_glass: [0.74, 0.86, 0.94, 0.28],
             door_frame: [0.80, 0.79, 0.77, 1.0],
             door_panel: [0.87, 0.86, 0.84, 1.0],
-            edge: if dark_bg {
+            edge: Some(if dark_bg {
                 [0.14, 0.15, 0.18, 0.68]
             } else {
                 [0.24, 0.25, 0.28, 0.56]
-            },
+            }),
             ground: if dark_bg {
                 [0.22, 0.23, 0.25, 1.0]
             } else {
                 [0.89, 0.88, 0.85, 1.0]
             },
-            grid: if dark_bg {
+            grid: Some(if dark_bg {
                 [0.42, 0.44, 0.48, 0.24]
             } else {
                 [0.58, 0.58, 0.56, 0.28]
-            },
+            }),
+            wide_horizon: false,
         },
         Render3dStyle::ArchitecturalPbr => Style3dPalette {
             exterior_wall: [0.90, 0.87, 0.82, 1.0],
             interior_wall: [0.94, 0.93, 0.90, 1.0],
-            wall_mat: [0.80, 0.0, 1.0, 0.0],
-            slab_mat: [0.68, 0.04, 0.96, 0.0],
+            exterior_wall_mat: [0.80, 0.0, 1.0, material_id::EXTERIOR_STUCCO],
+            interior_wall_mat: [0.82, 0.0, 1.0, material_id::INTERIOR_WALL],
+            slab_rough: 0.68,
+            slab_metal: 0.04,
             window_frame: [0.18, 0.20, 0.24, 1.0],
             window_glass: [0.42, 0.66, 0.78, 0.34],
             door_frame: [0.30, 0.24, 0.19, 1.0],
             door_panel: [0.58, 0.43, 0.30, 1.0],
-            edge: if dark_bg {
+            edge: Some(if dark_bg {
                 [0.10, 0.10, 0.12, 0.42]
             } else {
                 [0.18, 0.17, 0.16, 0.32]
-            },
+            }),
             ground: if dark_bg {
                 [0.20, 0.21, 0.20, 1.0]
             } else {
                 [0.84, 0.83, 0.79, 1.0]
             },
-            grid: if dark_bg {
+            grid: Some(if dark_bg {
                 [0.40, 0.42, 0.44, 0.22]
             } else {
                 [0.54, 0.54, 0.50, 0.26]
-            },
+            }),
+            wide_horizon: false,
+        },
+        Render3dStyle::PhotorealPersp => Style3dPalette {
+            exterior_wall: [0.91, 0.88, 0.83, 1.0],
+            interior_wall: [0.95, 0.94, 0.91, 1.0],
+            exterior_wall_mat: [0.78, 0.0, 1.0, material_id::EXTERIOR_STUCCO],
+            interior_wall_mat: [0.84, 0.0, 1.0, material_id::INTERIOR_WALL],
+            slab_rough: 0.44,
+            slab_metal: 0.04,
+            window_frame: [0.15, 0.17, 0.20, 1.0],
+            window_glass: [0.36, 0.60, 0.74, 0.32],
+            door_frame: [0.26, 0.20, 0.15, 1.0],
+            door_panel: [0.54, 0.38, 0.25, 1.0],
+            edge: None,
+            ground: [0.72, 0.71, 0.66, 1.0],
+            grid: None,
+            wide_horizon: true,
         },
     }
 }
 
-fn slab_color_for_room(style: Render3dStyle, use_: Option<&str>) -> [f32; 4] {
+fn slab_style_for_room(style: Render3dStyle, use_: Option<&str>) -> ([f32; 4], f32) {
     match style {
         Render3dStyle::WhiteModel => {
             if !counts_as_floor_area(use_) {
-                [0.86, 0.86, 0.85, 1.0]
+                ([0.86, 0.86, 0.85, 1.0], material_id::GENERIC)
             } else {
-                [0.92, 0.91, 0.89, 1.0]
+                ([0.92, 0.91, 0.89, 1.0], material_id::GENERIC)
             }
         }
-        Render3dStyle::ArchitecturalPbr => {
+        Render3dStyle::ArchitecturalPbr | Render3dStyle::PhotorealPersp => {
             let u = use_.unwrap_or("").to_ascii_lowercase();
             if !counts_as_floor_area(use_) {
-                [0.72, 0.72, 0.70, 1.0] // バルコニー・ポーチ・石調
+                ([0.72, 0.72, 0.70, 1.0], material_id::STONE) // バルコニー・ポーチ・石調
             } else if ["bath", "wash", "toilet", "lavatory", "wc", "浴", "洗", "便"]
                 .iter()
                 .any(|k| u.contains(k))
             {
-                [0.78, 0.84, 0.86, 1.0] // 水回りタイル
+                ([0.78, 0.84, 0.86, 1.0], material_id::TILE) // 水回りタイル
             } else if ["tatami", "和室", "畳"].iter().any(|k| u.contains(k)) {
-                [0.73, 0.77, 0.55, 1.0] // 畳
+                ([0.73, 0.77, 0.55, 1.0], material_id::TATAMI) // 畳
             } else {
-                [0.78, 0.67, 0.52, 1.0] // オークフローリング
+                ([0.76, 0.64, 0.48, 1.0], material_id::OAK_FLOOR) // オークフローリング
             }
         }
     }
@@ -440,8 +465,15 @@ pub fn scene3d_from_plan(
             if poly.len() < 3 {
                 continue;
             }
-            let color = slab_color_for_room(style, room.use_.as_deref());
-            scene.push_polygon_slab(&poly, slab_z0, slab_z1, color, pal.slab_mat, Some(pal.edge));
+            let (color, mat_id) = slab_style_for_room(style, room.use_.as_deref());
+            scene.push_polygon_slab(
+                &poly,
+                slab_z0,
+                slab_z1,
+                color,
+                [pal.slab_rough, pal.slab_metal, 0.96, mat_id],
+                pal.edge,
+            );
         }
 
         // 2) 壁・開口（窓サッシ＋ガラス / ドア枠＋扉）
@@ -537,10 +569,10 @@ pub fn scene3d_from_plan(
                 .collect();
             holes.sort_by(|p, q| p.start.total_cmp(&q.start));
 
-            let wall_color = if w.kind == WallKind::Exterior {
-                pal.exterior_wall
+            let (wall_color, wall_mat) = if w.kind == WallKind::Exterior {
+                (pal.exterior_wall, pal.exterior_wall_mat)
             } else {
-                pal.interior_wall
+                (pal.interior_wall, pal.interior_wall_mat)
             };
             let make_foot = |from_s: f64, to_s: f64| {
                 let pt = |s: f64, k: f64| {
@@ -561,9 +593,9 @@ pub fn scene3d_from_plan(
                         level,
                         top as f32,
                         wall_color,
-                        pal.wall_mat,
+                        wall_mat,
                         false,
-                        Some(pal.edge),
+                        pal.edge,
                     );
                 }
                 let lo = o0.max(cur);
@@ -580,9 +612,9 @@ pub fn scene3d_from_plan(
                         level,
                         z_bot as f32,
                         wall_color,
-                        pal.wall_mat,
+                        wall_mat,
                         false,
-                        Some(pal.edge),
+                        pal.edge,
                     );
                 }
                 // 垂れ壁（まぐさ）
@@ -592,9 +624,9 @@ pub fn scene3d_from_plan(
                         z_head as f32,
                         top as f32,
                         wall_color,
-                        pal.wall_mat,
+                        wall_mat,
                         false,
-                        Some(pal.edge),
+                        pal.edge,
                     );
                 }
                 // 建具ディテール（サッシ＋ガラス / ドア枠＋扉）
@@ -613,7 +645,7 @@ pub fn scene3d_from_plan(
                         z_head as f32,
                         pal.window_frame,
                         pal.window_glass,
-                        Some(pal.edge),
+                        pal.edge,
                     );
                 } else {
                     scene.push_door_assembly(
@@ -626,7 +658,7 @@ pub fn scene3d_from_plan(
                         z_head as f32,
                         pal.door_frame,
                         pal.door_panel,
-                        Some(pal.edge),
+                        pal.edge,
                     );
                 }
                 cur = cur.max(hi);
@@ -637,9 +669,9 @@ pub fn scene3d_from_plan(
                     level,
                     top as f32,
                     wall_color,
-                    pal.wall_mat,
+                    wall_mat,
                     false,
-                    Some(pal.edge),
+                    pal.edge,
                 );
             }
         }
@@ -647,7 +679,7 @@ pub fn scene3d_from_plan(
 
     if !scene.is_empty() {
         let (bmin, bmax) = scene.safe_bounds();
-        scene.push_ground_and_grid(bmin, bmax, pal.ground, pal.grid);
+        scene.push_ground_and_grid(bmin, bmax, pal.ground, pal.grid, pal.wide_horizon);
     }
 
     Ok(scene)

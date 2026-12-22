@@ -11,7 +11,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use cad_render::camera::Camera;
-use cad_render::scene3d::{Camera3d, Render3dStyle, SunPreset};
+use cad_render::scene3d::{Camera3d, CameraPreset, LensMm, Render3dStyle, SunPreset};
 use creo_ui_gpui::{
     CreoAppThemeExt, CreoButton, CreoButtonSize, CreoButtonVariant, CreoTextarea, CreoTheme,
     TextareaSubmitMode, logical_px, to_hsla, to_rgba,
@@ -64,7 +64,7 @@ enum CadFrameKey {
         width: u32,
         height: u32,
         perspective: bool,
-        cam_bits: [u32; 6],
+        cam_bits: [u32; 7],
     },
 }
 
@@ -87,6 +87,8 @@ pub struct GfpShell {
     cad_3d_max_floor: Option<String>,
     cad_3d_style: Render3dStyle,
     cad_3d_perspective: bool,
+    cad_3d_preset: CameraPreset,
+    cad_3d_lens: LensMm,
     cad_3d_sun: SunPreset,
     cad_appearance: CanvasAppearance,
     cad_camera: Option<Camera>,
@@ -168,8 +170,10 @@ impl GfpShell {
             cad_mode: CadViewMode::Plan2d,
             cad_floor: None,
             cad_3d_max_floor: None,
-            cad_3d_style: Render3dStyle::ArchitecturalPbr,
+            cad_3d_style: Render3dStyle::PhotorealPersp,
             cad_3d_perspective: true,
+            cad_3d_preset: CameraPreset::Birdseye,
+            cad_3d_lens: LensMm::Standard35,
             cad_3d_sun: SunPreset::Noon,
             cad_appearance: CanvasAppearance::Theme,
             cad_camera: None,
@@ -441,7 +445,13 @@ impl GfpShell {
                     dark_bg,
                 ) {
                     Ok((bmin, bmax)) => {
-                        let fitted = Camera3d::fit_bounds(bmin, bmax, self.cad_3d_perspective);
+                        let fitted = Camera3d::fit_with_preset(
+                            bmin,
+                            bmax,
+                            self.cad_3d_perspective,
+                            self.cad_3d_preset,
+                            self.cad_3d_lens,
+                        );
                         self.cad_3d_camera = Some(fitted);
                         fitted
                     }
@@ -452,6 +462,7 @@ impl GfpShell {
                 },
             };
             cam3d.perspective = self.cad_3d_perspective;
+            cam3d.fov_y_rad = self.cad_3d_lens.fov_y_rad();
             let cam_bits = [
                 cam3d.target[0].to_bits(),
                 cam3d.target[1].to_bits(),
@@ -459,6 +470,7 @@ impl GfpShell {
                 cam3d.yaw.to_bits(),
                 cam3d.pitch.to_bits(),
                 cam3d.distance.to_bits(),
+                cam3d.fov_y_rad.to_bits(),
             ];
             let key = CadFrameKey::Orbit3d {
                 revision: bundle.revision,
@@ -1077,29 +1089,29 @@ impl GfpShell {
                             .items_center()
                             .gap(logical_px(4.0))
                             .when(is_3d, |el| {
-                                el.child(
+                                el.children(Render3dStyle::ALL.into_iter().map(|style| {
+                                    let active = self.cad_3d_style == style;
                                     CreoButton::new(
-                                        "cad-3d-style",
-                                        match self.cad_3d_style {
-                                            Render3dStyle::ArchitecturalPbr => "PBR",
-                                            Render3dStyle::WhiteModel => "白模型",
-                                        },
+                                        SharedString::from(format!("cad-3d-style-{}", style.label())),
+                                        style.label(),
                                     )
-                                    .variant(CreoButtonVariant::Ghost)
+                                    .variant(if active {
+                                        CreoButtonVariant::Primary
+                                    } else {
+                                        CreoButtonVariant::Ghost
+                                    })
                                     .size(CreoButtonSize::S)
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.cad_3d_style = match this.cad_3d_style {
-                                            Render3dStyle::ArchitecturalPbr => {
-                                                Render3dStyle::WhiteModel
-                                            }
-                                            Render3dStyle::WhiteModel => {
-                                                Render3dStyle::ArchitecturalPbr
-                                            }
-                                        };
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.cad_3d_style = style;
+                                        let persp = style.default_perspective();
+                                        this.cad_3d_perspective = persp;
+                                        if let Some(cam) = this.cad_3d_camera.as_mut() {
+                                            cam.perspective = persp;
+                                        }
                                         this.cad_frame_key = None;
                                         cx.notify();
-                                    })),
-                                )
+                                    }))
+                                }))
                                 .child(
                                     CreoButton::new(
                                         "cad-3d-proj",
@@ -1120,6 +1132,47 @@ impl GfpShell {
                                         cx.notify();
                                     })),
                                 )
+                                .children(CameraPreset::ALL.into_iter().map(|preset| {
+                                    let active = self.cad_3d_preset == preset;
+                                    CreoButton::new(
+                                        SharedString::from(format!(
+                                            "cad-3d-preset-{}",
+                                            preset.label()
+                                        )),
+                                        preset.label(),
+                                    )
+                                    .variant(if active {
+                                        CreoButtonVariant::Primary
+                                    } else {
+                                        CreoButtonVariant::Ghost
+                                    })
+                                    .size(CreoButtonSize::S)
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.cad_3d_preset = preset;
+                                        if preset == CameraPreset::EyeLevel {
+                                            this.cad_3d_perspective = true;
+                                        }
+                                        this.cad_3d_camera = None;
+                                        this.cad_frame_key = None;
+                                        cx.notify();
+                                    }))
+                                }))
+                                .when(self.cad_3d_perspective, |el| {
+                                    el.child(
+                                        CreoButton::new("cad-3d-lens", self.cad_3d_lens.label())
+                                            .variant(CreoButtonVariant::Ghost)
+                                            .size(CreoButtonSize::S)
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                let next = this.cad_3d_lens.next();
+                                                this.cad_3d_lens = next;
+                                                if let Some(cam) = this.cad_3d_camera.as_mut() {
+                                                    *cam = cam.with_lens(next);
+                                                }
+                                                this.cad_frame_key = None;
+                                                cx.notify();
+                                            })),
+                                    )
+                                })
                                 .children(SunPreset::ALL.into_iter().map(|sun| {
                                     let active = self.cad_3d_sun == sun;
                                     CreoButton::new(
@@ -1139,25 +1192,27 @@ impl GfpShell {
                                     }))
                                 }))
                             })
-                            .child(
-                                CreoButton::new(
-                                    "cad-appearance",
-                                    match self.cad_appearance {
-                                        CanvasAppearance::Theme => "白紙",
-                                        CanvasAppearance::Paper => "テーマ",
-                                    },
+                            .when(!is_3d || self.cad_3d_style != Render3dStyle::PhotorealPersp, |el| {
+                                el.child(
+                                    CreoButton::new(
+                                        "cad-appearance",
+                                        match self.cad_appearance {
+                                            CanvasAppearance::Theme => "白紙",
+                                            CanvasAppearance::Paper => "テーマ",
+                                        },
+                                    )
+                                    .variant(CreoButtonVariant::Ghost)
+                                    .size(CreoButtonSize::S)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.cad_appearance = match this.cad_appearance {
+                                            CanvasAppearance::Theme => CanvasAppearance::Paper,
+                                            CanvasAppearance::Paper => CanvasAppearance::Theme,
+                                        };
+                                        this.cad_frame_key = None;
+                                        cx.notify();
+                                    })),
                                 )
-                                .variant(CreoButtonVariant::Ghost)
-                                .size(CreoButtonSize::S)
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.cad_appearance = match this.cad_appearance {
-                                        CanvasAppearance::Theme => CanvasAppearance::Paper,
-                                        CanvasAppearance::Paper => CanvasAppearance::Theme,
-                                    };
-                                    this.cad_frame_key = None;
-                                    cx.notify();
-                                })),
-                            )
+                            })
                             .child(
                                 CreoButton::new("cad-zoom-out", "−")
                                     .variant(CreoButtonVariant::Ghost)
@@ -1498,7 +1553,16 @@ impl GfpShell {
                             .text_size(logical_px(12.0))
                             .text_color(to_rgba(theme.text_secondary))
                             .child(if is_3d {
-                                "3D 建築ビュー（左ドラッグ: 回転 · Shift+ドラッグ / 右ドラッグ: 移動 · ホイール: 拡縮 · Shadow Map + 4x MSAA PBR）".to_string()
+                                format!(
+                                    "3D {}（{} · {} · 左ドラッグ: 回転 · Shift/右ドラッグ: 移動 · ホイール: 拡縮）",
+                                    self.cad_3d_style.label(),
+                                    if self.cad_3d_perspective {
+                                        format!("透視 {}", self.cad_3d_lens.label())
+                                    } else {
+                                        "平行".to_string()
+                                    },
+                                    self.cad_3d_sun.label()
+                                )
                             } else {
                                 match &picked {
                                     Some(p) => format!("選択中: {}", p.summary_label()),
