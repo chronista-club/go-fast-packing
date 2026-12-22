@@ -1685,61 +1685,51 @@ impl GfpShell {
         div()
             .flex()
             .flex_col()
-            .w(logical_px(260.0))
+            .w(logical_px(228.0))
             .flex_shrink_0()
             .h_full()
             .bg(to_rgba(theme.surface_bg_subtle))
             .border_l_1()
             .border_color(to_rgba(theme.surface_border_subtle))
-            // Header + tabs
+            // Header + flat text tabs
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .justify_between()
-                    .px(logical_px(10.0))
-                    .py(logical_px(8.0))
+                    .gap(logical_px(10.0))
+                    .px(logical_px(12.0))
+                    .py(logical_px(7.0))
                     .border_b_1()
                     .border_color(to_rgba(theme.surface_border_subtle))
-                    .child(
+                    .children(CadPeekTab::ALL.into_iter().map(|t| {
+                        let active = tab == t;
+                        let count = match t {
+                            CadPeekTab::Rooms => room_rows.len(),
+                            CadPeekTab::Elements => opening_count + wall_count,
+                            CadPeekTab::Warnings => warnings.len(),
+                        };
                         div()
-                            .flex()
-                            .flex_wrap()
-                            .items_center()
-                            .gap(logical_px(4.0))
-                            .children(CadPeekTab::ALL.into_iter().map(|t| {
-                                let active = tab == t;
-                                let label = match t {
-                                    CadPeekTab::Rooms => {
-                                        format!("{} {}", t.label(), room_rows.len())
-                                    }
-                                    CadPeekTab::Elements => {
-                                        format!("{} {}", t.label(), opening_count + wall_count)
-                                    }
-                                    CadPeekTab::Warnings => {
-                                        format!("{} {}", t.label(), warnings.len())
-                                    }
-                                };
-                                CreoButton::new(
-                                    SharedString::from(format!("cad-rpeek-tab-{}", t.label())),
-                                    label,
-                                )
-                                .variant(if active {
-                                    CreoButtonVariant::Primary
-                                } else {
-                                    CreoButtonVariant::Ghost
-                                })
-                                .size(CreoButtonSize::S)
-                                .on_click(cx.listener(
-                                    move |this, _, _, cx| {
-                                        this.cad_rpeek_tab = t;
-                                        cx.notify();
-                                    },
-                                ))
-                            })),
-                    ),
+                            .id(SharedString::from(format!("cad-rpeek-tab-{}", t.label())))
+                            .cursor_pointer()
+                            .text_size(logical_px(11.5))
+                            .font_weight(if active {
+                                gpui::FontWeight::SEMIBOLD
+                            } else {
+                                gpui::FontWeight::NORMAL
+                            })
+                            .text_color(if active {
+                                to_rgba(theme.text_primary)
+                            } else {
+                                to_rgba(theme.text_tertiary)
+                            })
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.cad_rpeek_tab = t;
+                                cx.notify();
+                            }))
+                            .child(format!("{} {count}", t.label()))
+                    })),
             )
-            // Body
+            // Body (card-free flat list)
             .child(
                 div()
                     .id("cad-rpeek-scroll")
@@ -1748,13 +1738,13 @@ impl GfpShell {
                     .flex_1()
                     .min_h(px(0.0))
                     .overflow_y_scroll()
-                    .p(logical_px(8.0))
-                    .gap(logical_px(4.0))
+                    .py(logical_px(4.0))
                     .when(tab == CadPeekTab::Rooms, |el| {
                         if room_rows.is_empty() {
                             el.child(
                                 div()
-                                    .p(logical_px(8.0))
+                                    .px(logical_px(12.0))
+                                    .py(logical_px(8.0))
                                     .text_size(logical_px(12.0))
                                     .text_color(to_rgba(theme.text_tertiary))
                                     .child("部屋データがありません"),
@@ -1777,20 +1767,9 @@ impl GfpShell {
                                     .items_center()
                                     .justify_between()
                                     .gap(logical_px(6.0))
-                                    .px(logical_px(8.0))
-                                    .py(logical_px(6.0))
-                                    .rounded(px(6.0))
-                                    .bg(if selected {
-                                        to_rgba(theme.brand_primary_subtle)
-                                    } else {
-                                        to_rgba(theme.surface_bg_base)
-                                    })
-                                    .border_1()
-                                    .border_color(if selected {
-                                        to_rgba(theme.brand_primary)
-                                    } else {
-                                        to_rgba(theme.surface_border_subtle)
-                                    })
+                                    .px(logical_px(12.0))
+                                    .py(logical_px(5.0))
+                                    .when(selected, |el| el.bg(to_rgba(theme.brand_primary_subtle)))
                                     .cursor_pointer()
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.cad_picked = Some(PickedElement::Room {
@@ -1807,45 +1786,26 @@ impl GfpShell {
                                             .min_w(px(0.0))
                                             .child(
                                                 div()
-                                                    .flex()
-                                                    .items_center()
-                                                    .justify_center()
-                                                    .w(logical_px(18.0))
-                                                    .h(logical_px(18.0))
+                                                    .w(logical_px(14.0))
                                                     .flex_shrink_0()
-                                                    .rounded(px(999.0))
-                                                    .bg(to_rgba(theme.surface_bg_emphasis))
-                                                    .text_size(logical_px(10.0))
-                                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                                    .text_color(to_rgba(theme.text_primary))
+                                                    .text_size(logical_px(10.5))
+                                                    .text_color(to_rgba(theme.text_tertiary))
                                                     .child(row.number.to_string()),
                                             )
                                             .child(
                                                 div()
-                                                    .flex()
-                                                    .flex_col()
-                                                    .min_w(px(0.0))
-                                                    .child(
-                                                        div()
-                                                            .text_size(logical_px(12.0))
-                                                            .font_weight(if selected {
-                                                                gpui::FontWeight::SEMIBOLD
-                                                            } else {
-                                                                gpui::FontWeight::NORMAL
-                                                            })
-                                                            .text_color(to_rgba(theme.text_primary))
-                                                            .child(row.name),
-                                                    )
-                                                    .when(!row.counted, |el| {
-                                                        el.child(
-                                                            div()
-                                                                .text_size(logical_px(10.0))
-                                                                .text_color(to_rgba(
-                                                                    theme.text_tertiary,
-                                                                ))
-                                                                .child("床面積算入外"),
-                                                        )
-                                                    }),
+                                                    .text_size(logical_px(12.0))
+                                                    .font_weight(if selected {
+                                                        gpui::FontWeight::SEMIBOLD
+                                                    } else {
+                                                        gpui::FontWeight::NORMAL
+                                                    })
+                                                    .text_color(if row.counted {
+                                                        to_rgba(theme.text_primary)
+                                                    } else {
+                                                        to_rgba(theme.text_secondary)
+                                                    })
+                                                    .child(row.name),
                                             ),
                                     )
                                     .child(
@@ -1862,7 +1822,8 @@ impl GfpShell {
                         let Some(fl) = active_floor else {
                             return el.child(
                                 div()
-                                    .p(logical_px(8.0))
+                                    .px(logical_px(12.0))
+                                    .py(logical_px(8.0))
                                     .text_size(logical_px(12.0))
                                     .text_color(to_rgba(theme.text_tertiary))
                                     .child("部材データがありません"),
@@ -1873,7 +1834,8 @@ impl GfpShell {
                         if openings.is_empty() && walls.is_empty() {
                             return el.child(
                                 div()
-                                    .p(logical_px(8.0))
+                                    .px(logical_px(12.0))
+                                    .py(logical_px(8.0))
                                     .text_size(logical_px(12.0))
                                     .text_color(to_rgba(theme.text_tertiary))
                                     .child("部材データがありません"),
@@ -1882,9 +1844,10 @@ impl GfpShell {
                         el.when(!openings.is_empty(), |el| {
                             el.child(
                                 div()
-                                    .px(logical_px(4.0))
-                                    .py(logical_px(2.0))
-                                    .text_size(logical_px(11.0))
+                                    .px(logical_px(12.0))
+                                    .pt(logical_px(4.0))
+                                    .pb(logical_px(2.0))
+                                    .text_size(logical_px(10.5))
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_color(to_rgba(theme.text_tertiary))
                                     .child(format!("開口 ({})", openings.len())),
@@ -1908,13 +1871,10 @@ impl GfpShell {
                                         .flex()
                                         .items_center()
                                         .justify_between()
-                                        .px(logical_px(8.0))
-                                        .py(logical_px(5.0))
-                                        .rounded(px(6.0))
-                                        .bg(if selected {
-                                            to_rgba(theme.brand_primary_subtle)
-                                        } else {
-                                            to_rgba(theme.surface_bg_base)
+                                        .px(logical_px(12.0))
+                                        .py(logical_px(4.0))
+                                        .when(selected, |el| {
+                                            el.bg(to_rgba(theme.brand_primary_subtle))
                                         })
                                         .cursor_pointer()
                                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -1939,10 +1899,10 @@ impl GfpShell {
                         .when(!walls.is_empty(), |el| {
                             el.child(
                                 div()
-                                    .px(logical_px(4.0))
-                                    .pt(logical_px(6.0))
+                                    .px(logical_px(12.0))
+                                    .pt(logical_px(8.0))
                                     .pb(logical_px(2.0))
-                                    .text_size(logical_px(11.0))
+                                    .text_size(logical_px(10.5))
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_color(to_rgba(theme.text_tertiary))
                                     .child(format!("壁 ({})", walls.len())),
@@ -1967,13 +1927,10 @@ impl GfpShell {
                                         .flex()
                                         .items_center()
                                         .justify_between()
-                                        .px(logical_px(8.0))
-                                        .py(logical_px(5.0))
-                                        .rounded(px(6.0))
-                                        .bg(if selected {
-                                            to_rgba(theme.brand_primary_subtle)
-                                        } else {
-                                            to_rgba(theme.surface_bg_base)
+                                        .px(logical_px(12.0))
+                                        .py(logical_px(4.0))
+                                        .when(selected, |el| {
+                                            el.bg(to_rgba(theme.brand_primary_subtle))
                                         })
                                         .cursor_pointer()
                                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -2000,7 +1957,8 @@ impl GfpShell {
                         if warnings.is_empty() {
                             el.child(
                                 div()
-                                    .p(logical_px(8.0))
+                                    .px(logical_px(12.0))
+                                    .py(logical_px(8.0))
                                     .text_size(logical_px(12.0))
                                     .text_color(to_rgba(theme.text_tertiary))
                                     .child("指摘事項はありません"),
@@ -2009,10 +1967,9 @@ impl GfpShell {
                             el.children(warnings.into_iter().enumerate().map(|(i, msg)| {
                                 div()
                                     .id(SharedString::from(format!("cad-rpeek-warn-{i}")))
-                                    .p(logical_px(8.0))
-                                    .rounded(px(6.0))
-                                    .bg(to_rgba(theme.surface_bg_base))
-                                    .border_1()
+                                    .px(logical_px(12.0))
+                                    .py(logical_px(5.0))
+                                    .border_b_1()
                                     .border_color(to_rgba(theme.surface_border_subtle))
                                     .text_size(logical_px(11.5))
                                     .text_color(to_rgba(theme.text_primary))
