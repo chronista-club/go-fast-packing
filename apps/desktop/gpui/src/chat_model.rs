@@ -281,6 +281,157 @@ pub enum AssistantBlock {
     Error(String),
 }
 
+/// チャットの折りたたみアクションツリー内の 1 ステップ（Pure Core）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ActionStep {
+    Thinking(String),
+    Tool {
+        name: String,
+        done: bool,
+        is_error: bool,
+    },
+}
+
+/// 連続する思考・ツール呼び出しを 1 つのツリーへ畳んだ表示ブロック（Pure Core）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GroupedBlock {
+    ActionTree {
+        steps: Vec<ActionStep>,
+        running: bool,
+        has_error: bool,
+        summary: String,
+    },
+    Text(String),
+    Notice(String),
+    Error(String),
+}
+
+fn truncate_single_line(raw: &str, max_chars: usize) -> String {
+    let compact: String = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut chars = compact.chars();
+    let head: String = chars.by_ref().take(max_chars).collect();
+    if chars.next().is_some() {
+        format!("{head}…")
+    } else {
+        head
+    }
+}
+
+fn finish_action_tree(steps: Vec<ActionStep>) -> GroupedBlock {
+    let mut thinking_count = 0usize;
+    let mut tool_count = 0usize;
+    let mut done_tool_count = 0usize;
+    let mut error_count = 0usize;
+    let mut active_tool: Option<&str> = None;
+
+    for step in &steps {
+        match step {
+            ActionStep::Thinking(_) => thinking_count += 1,
+            ActionStep::Tool {
+                name,
+                done,
+                is_error,
+            } => {
+                tool_count += 1;
+                if *done {
+                    done_tool_count += 1;
+                } else {
+                    active_tool = Some(name.as_str());
+                }
+                if *is_error {
+                    error_count += 1;
+                }
+            }
+        }
+    }
+
+    let running = active_tool.is_some();
+    let has_error = error_count > 0;
+    let summary = if let Some(name) = active_tool {
+        format!(
+            "{} ({done_tool_count}/{tool_count})",
+            truncate_single_line(name, 36)
+        )
+    } else {
+        let mut parts = Vec::new();
+        if thinking_count > 0 {
+            if thinking_count == 1 && tool_count == 0 {
+                parts.push("思考".to_string());
+            } else {
+                parts.push(format!("思考 {thinking_count}"));
+            }
+        }
+        if tool_count > 0 {
+            if thinking_count == 0 {
+                parts.push(format!("ツール {tool_count} 件"));
+            } else {
+                parts.push(format!("ツール {tool_count}"));
+            }
+        }
+        if error_count > 0 {
+            parts.push(format!("失敗 {error_count}"));
+        }
+        parts.join(" · ")
+    };
+
+    GroupedBlock::ActionTree {
+        steps,
+        running,
+        has_error,
+        summary,
+    }
+}
+
+/// 連続する `Thinking` / `Tool` ブロックを 1 つの折りたたみツリーへ集約する（純関数）。
+pub fn group_assistant_blocks(blocks: &[AssistantBlock]) -> Vec<GroupedBlock> {
+    let mut out = Vec::new();
+    let mut pending: Vec<ActionStep> = Vec::new();
+
+    for block in blocks {
+        match block {
+            AssistantBlock::Thinking(text) => {
+                if !text.trim().is_empty() {
+                    pending.push(ActionStep::Thinking(text.clone()));
+                }
+            }
+            AssistantBlock::Tool {
+                name,
+                done,
+                is_error,
+                ..
+            } => {
+                pending.push(ActionStep::Tool {
+                    name: name.clone(),
+                    done: *done,
+                    is_error: *is_error,
+                });
+            }
+            AssistantBlock::Text(text) => {
+                if !pending.is_empty() {
+                    out.push(finish_action_tree(std::mem::take(&mut pending)));
+                }
+                out.push(GroupedBlock::Text(text.clone()));
+            }
+            AssistantBlock::Notice(msg) => {
+                if !pending.is_empty() {
+                    out.push(finish_action_tree(std::mem::take(&mut pending)));
+                }
+                out.push(GroupedBlock::Notice(msg.clone()));
+            }
+            AssistantBlock::Error(msg) => {
+                if !pending.is_empty() {
+                    out.push(finish_action_tree(std::mem::take(&mut pending)));
+                }
+                out.push(GroupedBlock::Error(msg.clone()));
+            }
+        }
+    }
+    if !pending.is_empty() {
+        out.push(finish_action_tree(pending));
+    }
+    out
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ChatTurn {
     User(String),
@@ -606,5 +757,64 @@ mod tests {
             ),
             codex.mode
         );
+    }
+
+    #[test]
+    fn group_assistant_blocks_collapses_consecutive_actions_into_single_tree() {
+        let blocks = vec![
+            AssistantBlock::Thinking("   \n\t ".into()),
+            AssistantBlock::Thinking("計画を立てる".into()),
+            AssistantBlock::Tool {
+                id: "t1".into(),
+                name: "ls -la".into(),
+                done: true,
+                is_error: false,
+            },
+            AssistantBlock::Tool {
+                id: "t2".into(),
+                name: "File project.kdl".into(),
+                done: true,
+                is_error: true,
+            },
+            AssistantBlock::Thinking("次を確認".into()),
+            AssistantBlock::Text("完了しました。".into()),
+            AssistantBlock::Tool {
+                id: "t3".into(),
+                name: "plan_write".into(),
+                done: false,
+                is_error: false,
+            },
+        ];
+        let grouped = group_assistant_blocks(&blocks);
+        assert_eq!(grouped.len(), 3);
+        match &grouped[0] {
+            GroupedBlock::ActionTree {
+                steps,
+                running,
+                has_error,
+                summary,
+            } => {
+                assert_eq!(steps.len(), 4);
+                assert!(!running);
+                assert!(has_error);
+                assert_eq!(summary, "思考 2 · ツール 2 · 失敗 1");
+            }
+            other => panic!("expected ActionTree, got {other:?}"),
+        }
+        assert_eq!(grouped[1], GroupedBlock::Text("完了しました。".into()));
+        match &grouped[2] {
+            GroupedBlock::ActionTree {
+                steps,
+                running,
+                has_error,
+                summary,
+            } => {
+                assert_eq!(steps.len(), 1);
+                assert!(running);
+                assert!(!has_error);
+                assert_eq!(summary, "plan_write (0/1)");
+            }
+            other => panic!("expected running ActionTree, got {other:?}"),
+        }
     }
 }

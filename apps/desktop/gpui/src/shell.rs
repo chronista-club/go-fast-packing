@@ -33,8 +33,9 @@ use crate::cad_viewport::{
     mention_prompt, palette_from_creo_theme, room_summary_rows,
 };
 use crate::chat_model::{
-    AssistantBlock, ChatTurn, ComposerMode, ConversationSummary, EngineConfigState, GfpTheme,
-    ProjectChatState, ScreenId, composer_mode_of, engine_label, parse_engine_str,
+    ActionStep, ChatTurn, ComposerMode, ConversationSummary, EngineConfigState, GfpTheme,
+    GroupedBlock, ProjectChatState, ScreenId, composer_mode_of, engine_label,
+    group_assistant_blocks, parse_engine_str,
 };
 use crate::runtime::{RuntimeCmd, RuntimeEvent, RuntimeHandle};
 
@@ -85,6 +86,7 @@ pub struct GfpShell {
     projects: Vec<ProjectRow>,
     conversations: HashMap<String, Vec<ConversationSummary>>,
     expanded_projects: HashSet<String>,
+    expanded_action_trees: HashSet<String>,
     active_project_id: Option<String>,
     active_screen: ScreenId,
     engine: EngineKind,
@@ -188,6 +190,7 @@ impl GfpShell {
             projects: Vec::new(),
             conversations: HashMap::new(),
             expanded_projects: HashSet::new(),
+            expanded_action_trees: HashSet::new(),
             active_project_id: None,
             active_screen: ScreenId::Cad,
             engine: EngineKind::Claude,
@@ -274,6 +277,15 @@ impl GfpShell {
                 }
             }
             RuntimeEvent::ChatEvent { project_id, event } => {
+                if matches!(
+                    event,
+                    gfp_desktop_core::echoes::EchoesEvent::ReplayStart
+                        | gfp_desktop_core::echoes::EchoesEvent::CodexHistory { .. }
+                ) {
+                    let prefix = format!("{project_id}:");
+                    self.expanded_action_trees
+                        .retain(|k| !k.starts_with(&prefix));
+                }
                 let next_followup = {
                     let chat = self.chats.entry(project_id.clone()).or_default();
                     chat.fold_event(&event)
@@ -395,6 +407,7 @@ impl GfpShell {
             cx.notify();
             return;
         }
+        self.expanded_action_trees.clear();
         self.reset_cad_for_project(&project_id);
         self.active_project_id = Some(project_id.clone());
         self.runtime.send(RuntimeCmd::AttachProject { project_id });
@@ -2528,6 +2541,11 @@ impl GfpShell {
                     .p(logical_px(12.0))
                     .gap(logical_px(10.0))
                     .children(turns.into_iter().enumerate().map(|(idx, turn)| {
+                        let tree_scope = self
+                            .active_project_id
+                            .as_deref()
+                            .unwrap_or("default")
+                            .to_string();
                         match turn {
                             ChatTurn::User(text) => div()
                                 .id(SharedString::from(format!("turn-u-{idx}")))
@@ -2540,66 +2558,212 @@ impl GfpShell {
                                 .text_size(logical_px(13.0))
                                 .text_color(to_rgba(theme.text_primary))
                                 .child(text),
-                            ChatTurn::Assistant { blocks } => div()
-                                .id(SharedString::from(format!("turn-a-{idx}")))
-                                .flex()
-                                .flex_col()
-                                .gap(logical_px(6.0))
-                                .children(blocks.into_iter().map(|block| {
-                                    match block {
-                                        AssistantBlock::Text(text) => div()
-                                            .text_size(logical_px(13.0))
-                                            .text_color(to_rgba(theme.text_primary))
-                                            .child(text),
-                                        AssistantBlock::Thinking(text) => div()
-                                            .px(logical_px(10.0))
-                                            .py(logical_px(6.0))
-                                            .rounded(px(6.0))
-                                            .bg(to_rgba(theme.surface_bg_base))
-                                            .text_size(logical_px(11.0))
-                                            .text_color(to_rgba(theme.text_tertiary))
-                                            .child(format!("思考: {}", truncate_chars(&text, 240))),
-                                        AssistantBlock::Tool {
-                                            name,
-                                            done,
-                                            is_error,
-                                            ..
-                                        } => div()
-                                            .px(logical_px(10.0))
-                                            .py(logical_px(4.0))
-                                            .rounded(px(6.0))
-                                            .bg(to_rgba(theme.surface_bg_base))
-                                            .text_size(logical_px(11.0))
-                                            .text_color(to_rgba(theme.text_secondary))
-                                            .child(format!(
-                                                "{} {}",
-                                                if is_error {
-                                                    "✗"
-                                                } else if done {
-                                                    "✓"
-                                                } else {
+                            ChatTurn::Assistant { blocks } => {
+                                let grouped = group_assistant_blocks(&blocks);
+                                div()
+                                    .id(SharedString::from(format!("turn-a-{idx}")))
+                                    .flex()
+                                    .flex_col()
+                                    .gap(logical_px(6.0))
+                                    .children(grouped.into_iter().enumerate().map(
+                                        |(gidx, item)| match item {
+                                            GroupedBlock::ActionTree {
+                                                steps,
+                                                running,
+                                                has_error,
+                                                summary,
+                                            } => {
+                                                let key = format!("{tree_scope}:{idx}:{gidx}");
+                                                let expanded =
+                                                    self.expanded_action_trees.contains(&key);
+                                                let toggle_key = key.clone();
+                                                let hover_fg = to_rgba(theme.text_primary);
+                                                let glyph = if running {
                                                     "…"
-                                                },
-                                                name
-                                            )),
-                                        AssistantBlock::Notice(msg) => div()
-                                            .px(logical_px(10.0))
-                                            .py(logical_px(6.0))
-                                            .rounded(px(6.0))
-                                            .bg(to_rgba(theme.surface_bg_emphasis))
-                                            .text_size(logical_px(12.0))
-                                            .text_color(to_rgba(theme.text_secondary))
-                                            .child(msg),
-                                        AssistantBlock::Error(msg) => div()
-                                            .px(logical_px(10.0))
-                                            .py(logical_px(6.0))
-                                            .rounded(px(6.0))
-                                            .bg(to_rgba(theme.semantic_error_subtle))
-                                            .text_size(logical_px(12.0))
-                                            .text_color(to_rgba(theme.semantic_error_text))
-                                            .child(msg),
-                                    }
-                                })),
+                                                } else if has_error {
+                                                    "✗"
+                                                } else {
+                                                    "✓"
+                                                };
+                                                let glyph_color = if running {
+                                                    to_rgba(theme.brand_primary)
+                                                } else if has_error {
+                                                    to_rgba(theme.semantic_error_text)
+                                                } else {
+                                                    to_rgba(theme.text_tertiary)
+                                                };
+
+                                                div()
+                                                    .flex()
+                                                    .flex_col()
+                                                    .gap(logical_px(2.0))
+                                                    .child(
+                                                        div()
+                                                            .id(SharedString::from(format!(
+                                                                "act-tree-{idx}-{gidx}"
+                                                            )))
+                                                            .flex()
+                                                            .items_center()
+                                                            .gap(logical_px(5.0))
+                                                            .py(logical_px(2.0))
+                                                            .cursor_pointer()
+                                                            .text_size(logical_px(11.5))
+                                                            .text_color(if running || expanded {
+                                                                to_rgba(theme.text_secondary)
+                                                            } else {
+                                                                to_rgba(theme.text_tertiary)
+                                                            })
+                                                            .hover(move |s| s.text_color(hover_fg))
+                                                            .on_click(cx.listener(
+                                                                move |this, _, _, cx| {
+                                                                    if !this
+                                                                        .expanded_action_trees
+                                                                        .remove(&toggle_key)
+                                                                    {
+                                                                        this.expanded_action_trees
+                                                                            .insert(
+                                                                                toggle_key.clone(),
+                                                                            );
+                                                                    }
+                                                                    cx.notify();
+                                                                },
+                                                            ))
+                                                            .child(
+                                                                div()
+                                                                    .w(logical_px(10.0))
+                                                                    .flex_shrink_0()
+                                                                    .text_size(logical_px(10.0))
+                                                                    .text_color(to_rgba(
+                                                                        theme.text_tertiary,
+                                                                    ))
+                                                                    .child(if expanded {
+                                                                        "▾"
+                                                                    } else {
+                                                                        "▸"
+                                                                    }),
+                                                            )
+                                                            .child(
+                                                                div()
+                                                                    .flex_shrink_0()
+                                                                    .text_color(glyph_color)
+                                                                    .child(glyph),
+                                                            )
+                                                            .child(
+                                                                div()
+                                                                    .flex_1()
+                                                                    .min_w(px(0.0))
+                                                                    .child(summary),
+                                                            ),
+                                                    )
+                                                    .when(expanded, |el| {
+                                                        el.child(
+                                                            div()
+                                                                .flex()
+                                                                .flex_col()
+                                                                .ml(logical_px(5.0))
+                                                                .pl(logical_px(10.0))
+                                                                .py(logical_px(2.0))
+                                                                .gap(logical_px(3.0))
+                                                                .border_l_1()
+                                                                .border_color(to_rgba(
+                                                                    theme.surface_border_subtle,
+                                                                ))
+                                                                .children(steps.into_iter().map(
+                                                                    |step| match step {
+                                                                        ActionStep::Thinking(
+                                                                            text,
+                                                                        ) => div()
+                                                                            .flex()
+                                                                            .items_start()
+                                                                            .gap(logical_px(5.0))
+                                                                            .text_size(logical_px(
+                                                                                11.0,
+                                                                            ))
+                                                                            .text_color(to_rgba(
+                                                                                theme.text_tertiary,
+                                                                            ))
+                                                                            .child("◦")
+                                                                            .child(
+                                                                                div()
+                                                                                    .flex_1()
+                                                                                    .min_w(px(0.0))
+                                                                                    .child(
+                                                                                        truncate_chars(
+                                                                                            &compact_line(&text),
+                                                                                            140,
+                                                                                        ),
+                                                                                    ),
+                                                                            ),
+                                                                        ActionStep::Tool {
+                                                                            name,
+                                                                            done,
+                                                                            is_error,
+                                                                        } => div()
+                                                                            .flex()
+                                                                            .items_start()
+                                                                            .gap(logical_px(5.0))
+                                                                            .text_size(logical_px(
+                                                                                11.0,
+                                                                            ))
+                                                                            .text_color(
+                                                                                if is_error {
+                                                                                    to_rgba(
+                                                                                        theme
+                                                                                            .semantic_error_text,
+                                                                                    )
+                                                                                } else {
+                                                                                    to_rgba(
+                                                                                        theme
+                                                                                            .text_secondary,
+                                                                                    )
+                                                                                },
+                                                                            )
+                                                                            .child(if is_error {
+                                                                                "✗"
+                                                                            } else if done {
+                                                                                "✓"
+                                                                            } else {
+                                                                                "…"
+                                                                            })
+                                                                            .child(
+                                                                                div()
+                                                                                    .flex_1()
+                                                                                    .min_w(px(0.0))
+                                                                                    .child(
+                                                                                        truncate_chars(
+                                                                                            &compact_line(&name),
+                                                                                            96,
+                                                                                        ),
+                                                                                    ),
+                                                                            ),
+                                                                    },
+                                                                )),
+                                                        )
+                                                    })
+                                            }
+                                            GroupedBlock::Text(text) => div()
+                                                .text_size(logical_px(13.0))
+                                                .text_color(to_rgba(theme.text_primary))
+                                                .child(text),
+                                            GroupedBlock::Notice(msg) => div()
+                                                .px(logical_px(10.0))
+                                                .py(logical_px(6.0))
+                                                .rounded(px(6.0))
+                                                .bg(to_rgba(theme.surface_bg_emphasis))
+                                                .text_size(logical_px(12.0))
+                                                .text_color(to_rgba(theme.text_secondary))
+                                                .child(msg),
+                                            GroupedBlock::Error(msg) => div()
+                                                .px(logical_px(10.0))
+                                                .py(logical_px(6.0))
+                                                .rounded(px(6.0))
+                                                .bg(to_rgba(theme.semantic_error_subtle))
+                                                .text_size(logical_px(12.0))
+                                                .text_color(to_rgba(theme.semantic_error_text))
+                                                .child(msg),
+                                        },
+                                    ))
+                            }
                         }
                     })),
             )
@@ -2842,6 +3006,10 @@ fn composer_config_chip(
                 .text_color(to_rgba(theme.text_tertiary))
                 .child("▾"),
         )
+}
+
+fn compact_line(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 fn truncate_chars(s: &str, max_chars: usize) -> String {
