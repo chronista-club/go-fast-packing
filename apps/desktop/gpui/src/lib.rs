@@ -2,6 +2,7 @@
 
 pub mod cad_viewport;
 pub mod chat_model;
+pub mod midi;
 pub mod runtime;
 pub mod shell;
 

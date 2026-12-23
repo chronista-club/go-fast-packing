@@ -7,6 +7,7 @@ pub mod elev;
 pub mod geom;
 pub mod geometry;
 mod layout;
+pub mod materials;
 pub mod mcp;
 pub mod model;
 pub mod pdf;
@@ -22,6 +23,10 @@ pub mod unfold;
 mod wall_join;
 
 pub use check::{FloorReport, Issue, Report, RoomReport, check};
+pub use materials::{
+    MaterialPalette, MaterialParams, MaterialSlot, SurfaceFinish, format_materials_kdl,
+    parse_materials,
+};
 pub use model::*;
 pub use site::{SiteBoundary, SiteContext, SiteFile, SiteNeighbor, SitePt, SiteRoad, parse_site};
 pub use text::{

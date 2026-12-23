@@ -7,7 +7,27 @@ use cad_plan::model::{Plan, WallKind};
 use cad_plan::site::SiteContext;
 
 use crate::scene::{Drawing, Item, MAX_COORDINATE, Paint, Rgba, Shape};
-use crate::scene3d::{Render3dStyle, Scene3d, material_id};
+use crate::scene3d::{
+    MaterialSlotUniform, Materials3dUniform, Render3dStyle, Scene3d, material_id,
+};
+
+/// `cad_plan::MaterialPalette` を `gpu3d` 用の `Materials3dUniform` へ変換する（adapter 境界）。
+pub fn materials3d_from_palette(palette: &cad_plan::MaterialPalette) -> Materials3dUniform {
+    let pack = |p: cad_plan::MaterialParams| {
+        let p = p.clamped();
+        let rgb = p.to_srgb();
+        MaterialSlotUniform {
+            color_finish: [rgb[0], rgb[1], rgb[2], p.finish.shader_id()],
+            params: [p.roughness, p.grain, p.scale, p.metallic],
+        }
+    };
+    Materials3dUniform {
+        exterior: pack(palette.exterior),
+        interior: pack(palette.interior),
+        floor: pack(palette.floor),
+        frame: pack(palette.frame),
+    }
+}
 
 /// 画面表示用の配色パレット（ダークテーマ連動等）。
 /// `None` のときは `DisplayList` 既定の印刷用白紙配色をそのまま使う。
