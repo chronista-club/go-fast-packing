@@ -51,8 +51,7 @@ pub(super) fn prepare(
     let mut added = Vec::new();
     for point in points {
         let (x, y) = (point.x, point.y);
-        let current =
-            KdlDocument::parse_v2(&next).map_err(|e| EditError::Document(e.to_string()))?;
+        let current = super::parse_v2_lossless(&next)?;
         let nodes = floor_nodes(&current, floor)?;
         if let Some(name) = existing(&current, nodes, Pt::new(x, y))? {
             for (i, reference) in endpoints.iter().enumerate() {

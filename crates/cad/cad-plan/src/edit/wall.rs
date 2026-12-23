@@ -86,8 +86,7 @@ pub(super) fn remove_wall(
     let mut next = text.to_owned();
     // 行内で隣接するノードは区切りを共有するため、コメントや改行を失わないよう後ろから毎回再解析して消す。
     for index in indices.into_iter().rev() {
-        let current =
-            KdlDocument::parse_v2(&next).map_err(|e| EditError::Document(e.to_string()))?;
+        let current = super::parse_v2_lossless(&next)?;
         next = remove_node(&next, floor_nodes(&current, floor)?, index);
     }
     let mut summary = format!("階 {floor} の wall {name:?} を消す");
