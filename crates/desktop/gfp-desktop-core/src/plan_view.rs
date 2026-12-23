@@ -221,6 +221,7 @@ pub(crate) fn gather_with(case_dir: &Path, with_scenes: bool) -> PlanView {
 
     let stems: Vec<&str> = files
         .iter()
+        .filter(|(n, _)| n != "site.gfp")
         .filter_map(|(n, _)| n.strip_suffix(".gfp"))
         .collect();
     let sheet_of = |sname: &str, stem: &str| {
@@ -234,7 +235,10 @@ pub(crate) fn gather_with(case_dir: &Path, with_scenes: bool) -> PlanView {
 
     let mut error = None;
     let mut documents = Vec::new();
-    for (name, md) in files.iter().filter(|(n, _)| n.ends_with(".gfp")) {
+    for (name, md) in files
+        .iter()
+        .filter(|(n, _)| n.ends_with(".gfp") && n != "site.gfp")
+    {
         let stem = &name[..name.len() - ".gfp".len()];
         let prefix = format!("{stem}-");
         let (plan, report, parse_error, version) = if md.len() > MAX_SVG_BYTES {

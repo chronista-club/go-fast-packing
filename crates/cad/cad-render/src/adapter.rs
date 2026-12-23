@@ -4,6 +4,7 @@ use cad_plan::display_list::{
 };
 use cad_plan::geom::{Pt, on_segment};
 use cad_plan::model::{Plan, WallKind};
+use cad_plan::site::SiteContext;
 
 use crate::scene::{Drawing, Item, MAX_COORDINATE, Paint, Rgba, Shape};
 use crate::scene3d::{Render3dStyle, Scene3d, material_id};
@@ -484,6 +485,18 @@ pub fn scene3d_from_plan(
     style: Render3dStyle,
     dark_bg: bool,
 ) -> Result<Scene3d, Unsupported> {
+    scene3d_from_plan_with_site(plan, None, max_floor, style, dark_bg)
+}
+
+/// `Plan` にオプションの周辺環境レイヤー（`GFP/site.gfp`：敷地境界・前面道路・オフホワイト隣棟ボリューム）を
+/// 合成した 3D シーンを構築する。カメラの fit 境界は建物本体基準を保つ。
+pub fn scene3d_from_plan_with_site(
+    plan: &Plan,
+    site: Option<&SiteContext>,
+    max_floor: Option<&str>,
+    style: Render3dStyle,
+    dark_bg: bool,
+) -> Result<Scene3d, Unsupported> {
     let mut all_floors: Vec<_> = plan.building.floors.iter().collect();
     all_floors.sort_by(|a, b| a.level.0.total_cmp(&b.level.0));
 
@@ -762,10 +775,202 @@ pub fn scene3d_from_plan(
 
     if !scene.is_empty() {
         let (bmin, bmax) = scene.safe_bounds();
-        scene.push_ground_and_grid(bmin, bmax, pal.ground, pal.grid, pal.wide_horizon);
+        let wide_horizon = pal.wide_horizon || site.is_some();
+        scene.push_ground_and_grid(bmin, bmax, pal.ground, pal.grid, wide_horizon);
+        if let Some(site_ctx) = site {
+            push_site_context(&mut scene, site_ctx, style, dark_bg);
+            // カメラ fit 境界・シャドウ密度は建物本体基準を保つ
+            scene.bounds_min = bmin;
+            scene.bounds_max = bmax;
+        }
     }
 
     Ok(scene)
+}
+
+/// `SiteContext`（敷地境界・前面道路・歩道・オフホワイト隣棟ボリューム）を 3D シーンへ合成する。
+fn push_site_context(scene: &mut Scene3d, site: &SiteContext, style: Render3dStyle, dark_bg: bool) {
+    let max_c = MAX_COORDINATE as f64;
+    let valid_xy =
+        |x: f64, y: f64| x.is_finite() && y.is_finite() && x.abs() <= max_c && y.abs() <= max_c;
+
+    let (site_fill, site_edge, road_asphalt, sidewalk_fill, road_line, mass_fill, mass_edge) =
+        match style {
+            Render3dStyle::WhiteModel => {
+                if dark_bg {
+                    (
+                        [0.24, 0.25, 0.27, 1.0],
+                        [0.52, 0.54, 0.58, 0.70],
+                        [0.16, 0.17, 0.19, 1.0],
+                        [0.29, 0.30, 0.32, 1.0],
+                        [0.44, 0.46, 0.50, 0.65],
+                        [0.78, 0.78, 0.77, 1.0],
+                        [0.45, 0.46, 0.49, 0.55],
+                    )
+                } else {
+                    (
+                        [0.91, 0.91, 0.90, 1.0],
+                        [0.55, 0.56, 0.58, 0.70],
+                        [0.76, 0.77, 0.79, 1.0],
+                        [0.86, 0.86, 0.85, 1.0],
+                        [0.95, 0.95, 0.96, 0.85],
+                        [0.93, 0.93, 0.92, 1.0],
+                        [0.62, 0.63, 0.66, 0.55],
+                    )
+                }
+            }
+            Render3dStyle::ArchitecturalPbr | Render3dStyle::PhotorealPersp => (
+                [0.89, 0.88, 0.85, 1.0],
+                [0.64, 0.58, 0.46, 0.85],
+                [0.28, 0.30, 0.33, 1.0],
+                [0.74, 0.72, 0.68, 1.0],
+                [0.88, 0.88, 0.86, 0.75],
+                [0.91, 0.90, 0.88, 1.0],
+                [0.55, 0.56, 0.59, 0.48],
+            ),
+        };
+
+    // 1) 敷地ポリゴンと境界線
+    if let Some(boundary) = &site.boundary {
+        let poly: Vec<[f32; 2]> = boundary
+            .pts
+            .iter()
+            .filter(|p| valid_xy(p.x.0, p.y.0))
+            .map(|p| [p.x.0 as f32, p.y.0 as f32])
+            .collect();
+        if poly.len() >= 3 {
+            scene.push_polygon_slab(
+                &poly,
+                -1.5,
+                2.0,
+                site_fill,
+                [0.92, 0.0, 0.98, material_id::GROUND],
+                Some(site_edge),
+            );
+        }
+    }
+
+    // 2) 前面道路（アスファルト＋両側歩道＋路肩・中央線）
+    for (road_idx, road) in site.roads.iter().enumerate() {
+        if !valid_xy(road.from.x.0, road.from.y.0)
+            || !valid_xy(road.to.x.0, road.to.y.0)
+            || !road.width.0.is_finite()
+            || road.width.0 <= 100.0
+            || road.width.0 > max_c
+        {
+            continue;
+        }
+        let dx = road.to.x.0 - road.from.x.0;
+        let dy = road.to.y.0 - road.from.y.0;
+        let len = dx.hypot(dy);
+        if len <= 100.0 || len > 2_000_000.0 {
+            continue;
+        }
+        // 交差する複数道路での共面 Z-fighting を防ぐ微小オフセット
+        let z_off = (road_idx as f32) * 0.25;
+        let ux = (dx / len) as f32;
+        let uy = (dy / len) as f32;
+        let nx = -uy;
+        let ny = ux;
+        let fx = road.from.x.0 as f32;
+        let fy = road.from.y.0 as f32;
+        let tx = road.to.x.0 as f32;
+        let ty = road.to.y.0 as f32;
+        let hw = (road.width.0 * 0.5) as f32;
+
+        let strip = |off0: f32, off1: f32| {
+            [
+                [fx + nx * off0, fy + ny * off0],
+                [tx + nx * off0, ty + ny * off0],
+                [tx + nx * off1, ty + ny * off1],
+                [fx + nx * off1, fy + ny * off1],
+            ]
+        };
+
+        // 車道アスファルト
+        scene.push_prism_box(
+            strip(-hw, hw),
+            -1.5,
+            3.0 + z_off,
+            road_asphalt,
+            [0.94, 0.0, 0.96, material_id::GROUND],
+            false,
+            None,
+        );
+
+        // 路肩線
+        let edge_off = (hw - 180.0).max(hw * 0.85);
+        for sgn in [-1.0_f32, 1.0_f32] {
+            let off = sgn * edge_off;
+            scene.push_edge(
+                [fx + nx * off, fy + ny * off, 6.0 + z_off],
+                [tx + nx * off, ty + ny * off, 6.0 + z_off],
+                road_line,
+            );
+        }
+        // 破線センターライン（幅員 5.5m 以上）
+        if road.width.0 >= 5500.0 {
+            let dash = 2400.0_f32;
+            let gap = 2400.0_f32;
+            let mut s = 600.0_f32;
+            let total = len as f32;
+            while s < total - 600.0 {
+                let s1 = (s + dash).min(total - 600.0);
+                scene.push_edge(
+                    [fx + ux * s, fy + uy * s, 6.0 + z_off],
+                    [fx + ux * s1, fy + uy * s1, 6.0 + z_off],
+                    road_line,
+                );
+                s += dash + gap;
+            }
+        }
+
+        // 両側歩道（わずかな縁石段差）
+        if let Some(sw) = road.sidewalk
+            && sw.0.is_finite()
+            && sw.0 >= 300.0
+            && sw.0 <= 10_000.0
+        {
+            let sw_f = sw.0 as f32;
+            for (o0, o1) in [(-hw - sw_f, -hw), (hw, hw + sw_f)] {
+                scene.push_prism_box(
+                    strip(o0, o1),
+                    0.0,
+                    110.0 + z_off,
+                    sidewalk_fill,
+                    [0.90, 0.0, 0.98, material_id::STONE],
+                    false,
+                    Some(site_edge),
+                );
+            }
+        }
+    }
+
+    // 3) 隣棟ボリューム（マットなオフホワイト白模型＋薄い稜線・Shadow Map 投影）
+    for nb in &site.neighbors {
+        let base = nb.base.map(|m| m.0).unwrap_or(0.0);
+        let h = nb.height.0;
+        if !base.is_finite() || !h.is_finite() || h <= 100.0 || h > max_c || base.abs() > max_c {
+            continue;
+        }
+        let poly: Vec<[f32; 2]> = nb
+            .pts
+            .iter()
+            .filter(|p| valid_xy(p.x.0, p.y.0))
+            .map(|p| [p.x.0 as f32, p.y.0 as f32])
+            .collect();
+        if poly.len() < 3 {
+            continue;
+        }
+        scene.push_polygon_slab(
+            &poly,
+            base as f32,
+            (base + h) as f32,
+            mass_fill,
+            [0.92, 0.0, 0.96, material_id::GENERIC],
+            Some(mass_edge),
+        );
+    }
 }
 
 #[cfg(test)]
@@ -789,6 +994,53 @@ mod tests {
         if full.floor_names.len() > 1 {
             assert!(f1_only.opaque_indices.len() < full.opaque_indices.len());
         }
+    }
+
+    #[test]
+    fn scene3d_with_site_adds_context_geometry_while_keeping_building_bounds() {
+        let plan = cad_plan::parse(include_str!(
+            "../../cad-plan/tests/fixtures/sample-house.gfp"
+        ))
+        .unwrap();
+        let site = cad_plan::parse_site(
+            r#"
+gfp version=1
+site {
+    boundary {
+        pt x=-2000 y=-2000
+        pt x=12000 y=-2000
+        pt x=12000 y=12000
+        pt x=-2000 y=12000
+    }
+    road "茶沢通り" width=10000 sidewalk=1800 {
+        from x=-20000 y=-7000
+        to x=30000 y=-7000
+    }
+    neighbor "西側建物" height=10500 {
+        pt x=-12000 y=0
+        pt x=-3000 y=0
+        pt x=-3000 y=11000
+        pt x=-12000 y=11000
+    }
+}
+"#,
+        )
+        .unwrap();
+
+        let without = scene3d_from_plan(&plan, None, Render3dStyle::PhotorealPersp, false).unwrap();
+        let with = scene3d_from_plan_with_site(
+            &plan,
+            Some(&site.site),
+            None,
+            Render3dStyle::PhotorealPersp,
+            false,
+        )
+        .unwrap();
+        assert!(with.opaque_indices.len() > without.opaque_indices.len());
+        assert!(with.edge_vertices.len() > without.edge_vertices.len());
+        // カメラ fit 境界は建物本体基準のまま
+        assert_eq!(with.bounds_min, without.bounds_min);
+        assert_eq!(with.bounds_max, without.bounds_max);
     }
 
     #[test]

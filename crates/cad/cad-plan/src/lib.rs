@@ -13,6 +13,7 @@ pub mod pdf;
 mod png;
 pub mod qty;
 pub mod render_types;
+pub mod site;
 pub mod store;
 pub mod svg;
 pub mod text;
@@ -22,6 +23,7 @@ mod wall_join;
 
 pub use check::{FloorReport, Issue, Report, RoomReport, check};
 pub use model::*;
+pub use site::{SiteBoundary, SiteContext, SiteFile, SiteNeighbor, SitePt, SiteRoad, parse_site};
 pub use text::{
     Edit, ElevationTextError, PatchError, TraceTextError, insert_elevation, insert_trace, patch,
 };
