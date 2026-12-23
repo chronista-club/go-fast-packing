@@ -37,6 +37,10 @@ pub enum RuntimeCmd {
     ReloadCad {
         project_id: String,
     },
+    SaveMaterials {
+        project_id: String,
+        palette: cad_plan::MaterialPalette,
+    },
     Submit {
         project_id: String,
         text: String,
@@ -387,6 +391,28 @@ async fn handle_cmd(
         }
         RuntimeCmd::ReloadCad { project_id } => {
             spawn_cad_reload(project_id, &store, &ev_tx);
+        }
+        RuntimeCmd::SaveMaterials {
+            project_id,
+            palette,
+        } => {
+            let case_dir = store
+                .lock()
+                .ok()
+                .and_then(|s| s.view(&project_id))
+                .and_then(|v| v.case_dir);
+            if let Some(dir) = case_dir {
+                let gfp_dir = dir.join("GFP");
+                let target = gfp_dir.join("materials.gfp");
+                let tmp = gfp_dir.join(".materials.gfp.tmp");
+                let kdl = cad_plan::format_materials_kdl(&palette);
+                if let Err(e) = std::fs::create_dir_all(&gfp_dir)
+                    .and_then(|_| std::fs::write(&tmp, kdl))
+                    .and_then(|_| std::fs::rename(&tmp, &target))
+                {
+                    tracing::warn!("GFP/materials.gfp 保存失敗: {e}");
+                }
+            }
         }
         RuntimeCmd::Submit { project_id, text } => {
             submit_message(project_id, text, state, store, mcp_auth, ev_tx).await;

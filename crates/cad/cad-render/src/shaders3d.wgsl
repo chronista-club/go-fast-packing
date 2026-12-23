@@ -22,6 +22,15 @@ struct Frame3dUniform {
     ambient_params: vec4<f32>,
     // xyz = building bounds center (mm), w = building radius (mm)
     scene_center: vec4<f32>,
+    // ライブマテリアル（部位別: rgb = sRGB color, w = finish_id / x=rough, y=grain, z=scale, w=metallic）
+    ext_color: vec4<f32>,
+    ext_params: vec4<f32>,
+    int_color: vec4<f32>,
+    int_params: vec4<f32>,
+    floor_color: vec4<f32>,
+    floor_params: vec4<f32>,
+    frame_color: vec4<f32>,
+    frame_params: vec4<f32>,
 };
 
 @group(0) @binding(0)
@@ -280,30 +289,108 @@ fn eval_photoreal_material(
     let uv_mm = triplanar_uv(world_pos, n_in);
 
     if mat_id == 1 {
-        // 外壁スタッコ / 左官仕上げ：面の接線平面に沿った微細バンプ法線＋穏やかな陰影ムラ
-        let coarse = fbm2(uv_mm * 0.0012);
-        let fine = value_noise_2d(uv_mm * 0.055);
-        let fine2 = value_noise_2d(uv_mm * 0.055 + vec2<f32>(1.7, 0.0));
-        let fine3 = value_noise_2d(uv_mm * 0.055 + vec2<f32>(0.0, 1.7));
-        let tint = mix(0.93, 1.05, coarse) * mix(0.97, 1.03, fine);
-        m.albedo = base_albedo * tint;
-        m.roughness = clamp(0.76 + (fine - 0.5) * 0.16, 0.58, 0.94);
+        // 外壁（ライブ調整対応：左官スタッコ / RC打放し / 縦ガルバ / 横目地・タイル）
+        let ext_base = srgb_to_linear(u.ext_color.rgb);
+        let finish_id = i32(round(u.ext_color.w));
+        let rough_in = clamp(u.ext_params.x, 0.10, 0.98);
+        let grain_in = clamp(u.ext_params.y, 0.0, 1.0);
+        let scale_in = clamp(u.ext_params.z, 0.25, 3.0);
+        let metal_in = clamp(u.ext_params.w, 0.0, 0.95);
+
         let up_ref = select(vec3<f32>(0.0, 0.0, 1.0), vec3<f32>(1.0, 0.0, 0.0), abs(n_in.z) > 0.9);
         let tangent = normalize(cross(up_ref, n_in));
         let bitangent = normalize(cross(n_in, tangent));
-        let bump = tangent * ((fine - fine2) * 0.18) + bitangent * ((fine - fine3) * 0.18);
-        m.normal = normalize(n_in + bump);
+        let suv = uv_mm * scale_in;
+
+        if finish_id == 1 {
+            // RC 打放しコンクリート（900×1800mm 型枠目地 + Pコン穴 + 骨材ムラ）
+            let panel_x = fract(suv.x / 1800.0);
+            let panel_y = fract(suv.y / 900.0);
+            let seam_x = smoothstep(0.0, 0.008, panel_x) * smoothstep(0.0, 0.008, 1.0 - panel_x);
+            let seam_y = smoothstep(0.0, 0.014, panel_y) * smoothstep(0.0, 0.014, 1.0 - panel_y);
+            let seam = seam_x * seam_y;
+            // パネル内 3×2 の Pコン穴
+            let px = fract(panel_x * 3.0) - 0.5;
+            let py = fract(panel_y * 2.0) - 0.5;
+            let pcon_d = length(vec2<f32>(px * 600.0, py * 450.0));
+            let pcon = smoothstep(18.0, 28.0, pcon_d);
+            let blotch = fbm2(suv * 0.0018);
+            let micro = value_noise_2d(suv * 0.045);
+            let tone = mix(1.0 - 0.14 * grain_in, 1.0 + 0.10 * grain_in, blotch)
+                * mix(1.0 - 0.05 * grain_in, 1.0 + 0.05 * grain_in, micro);
+            let joint_dark = mix(1.0 - 0.36 * grain_in, 1.0, seam * mix(0.62, 1.0, pcon));
+            m.albedo = ext_base * tone * joint_dark;
+            m.roughness = clamp(rough_in + (1.0 - seam) * 0.12 + (micro - 0.5) * 0.10, 0.12, 0.98);
+            m.metallic = metal_in;
+            m.ao = base_ao * mix(0.74, 1.0, seam * mix(0.75, 1.0, pcon));
+            let fine2 = value_noise_2d(suv * 0.045 + vec2<f32>(1.7, 0.0));
+            let fine3 = value_noise_2d(suv * 0.045 + vec2<f32>(0.0, 1.7));
+            let bump = tangent * ((micro - fine2) * 0.22 * grain_in)
+                + bitangent * ((micro - fine3) * 0.22 * grain_in);
+            m.normal = normalize(n_in + bump);
+        } else if finish_id == 2 {
+            // 縦ガルバリウム鋼板（120mm 縦リブ＋金属光沢）
+            let rib_phase = fract(suv.x / 120.0);
+            let rib = smoothstep(0.0, 0.12, rib_phase) * smoothstep(0.0, 0.12, 1.0 - rib_phase);
+            let slope = sin(rib_phase * 2.0 * PI) * 0.32 * grain_in;
+            let micro = value_noise_2d(vec2<f32>(suv.x * 0.04, suv.y * 0.005));
+            m.albedo = ext_base * mix(1.0 - 0.24 * grain_in, 1.0 + 0.06 * grain_in, rib) * mix(0.96, 1.04, micro);
+            m.roughness = clamp(rough_in + (1.0 - rib) * 0.15, 0.10, 0.96);
+            m.metallic = metal_in;
+            m.ao = base_ao * mix(1.0 - 0.28 * grain_in, 1.0, rib);
+            m.normal = normalize(n_in + tangent * slope);
+        } else if finish_id == 3 {
+            // 横サイディング / レンガ・タイル目地（220mm 段＋千鳥目地）
+            let row = floor(suv.y / 220.0);
+            let stagger = (row - floor(row * 0.5) * 2.0) * 0.5;
+            let lx = fract(suv.x / 660.0 + stagger);
+            let ly = fract(suv.y / 220.0);
+            let seam_y = smoothstep(0.0, 0.045, ly) * smoothstep(0.0, 0.045, 1.0 - ly);
+            let seam_x = smoothstep(0.0, 0.018, lx) * smoothstep(0.0, 0.018, 1.0 - lx);
+            let seam = seam_x * seam_y;
+            let tile_id = hash21(vec2<f32>(floor(suv.x / 660.0 + stagger), row));
+            let tone = mix(1.0 - 0.10 * grain_in, 1.0 + 0.10 * grain_in, tile_id);
+            let groove = mix(1.0 - 0.42 * grain_in, 1.0, seam);
+            m.albedo = ext_base * tone * groove;
+            m.roughness = clamp(rough_in + (1.0 - seam) * 0.22, 0.12, 0.98);
+            m.metallic = metal_in;
+            m.ao = base_ao * mix(1.0 - 0.30 * grain_in, 1.0, seam);
+            let step_n = (smoothstep(0.0, 0.08, ly) - smoothstep(0.92, 1.0, ly)) * 0.26 * grain_in;
+            m.normal = normalize(n_in + bitangent * step_n);
+        } else {
+            // 左官スタッコ / ジョリパット仕上げ
+            let coarse = fbm2(suv * 0.0014);
+            let fine = value_noise_2d(suv * 0.055);
+            let fine2 = value_noise_2d(suv * 0.055 + vec2<f32>(1.7, 0.0));
+            let fine3 = value_noise_2d(suv * 0.055 + vec2<f32>(0.0, 1.7));
+            let tint = mix(1.0 - 0.14 * grain_in, 1.0 + 0.10 * grain_in, coarse)
+                * mix(1.0 - 0.07 * grain_in, 1.0 + 0.07 * grain_in, fine);
+            m.albedo = ext_base * tint;
+            m.roughness = clamp(rough_in + (fine - 0.5) * 0.20 * grain_in, 0.12, 0.98);
+            m.metallic = metal_in;
+            let bump_amp = 0.36 * grain_in;
+            let bump = tangent * ((fine - fine2) * bump_amp) + bitangent * ((fine - fine3) * bump_amp);
+            m.normal = normalize(n_in + bump);
+        }
     } else if mat_id == 2 {
-        // 内壁クロス：繊細な織目＋夕景時のほのかな室内暖色バウンス
-        let weave = value_noise_2d(uv_mm * 0.08) * 0.04;
-        m.albedo = base_albedo * (0.98 + weave);
-        m.roughness = 0.84;
+        // 内壁（ライブ調整対応）
+        let int_base = srgb_to_linear(u.int_color.rgb);
+        let grain_in = clamp(u.int_params.y, 0.0, 1.0);
+        let scale_in = clamp(u.int_params.z, 0.25, 3.0);
+        let weave = value_noise_2d(uv_mm * 0.08 * scale_in) * 0.08 * grain_in;
+        m.albedo = int_base * (1.0 - 0.04 * grain_in + weave);
+        m.roughness = clamp(u.int_params.x, 0.12, 0.98);
+        m.metallic = clamp(u.int_params.w, 0.0, 0.95);
         let eve = u.ambient_params.w;
         m.emissive = vec3<f32>(1.0, 0.72, 0.42) * eve * 0.14;
     } else if mat_id == 3 {
-        // オーク乱張りフローリング（150mm × 900mm プランク）
-        let plank_w = 150.0;
-        let plank_l = 900.0;
+        // フローリング（ライブ調整対応：150mm × 900mm プランク）
+        let fl_base = srgb_to_linear(u.floor_color.rgb);
+        let rough_in = clamp(u.floor_params.x, 0.12, 0.98);
+        let grain_in = clamp(u.floor_params.y, 0.0, 1.0);
+        let scale_in = clamp(u.floor_params.z, 0.25, 3.0);
+        let plank_w = 150.0 / scale_in;
+        let plank_l = 900.0 / scale_in;
         let row_idx = floor(world_pos.y / plank_w);
         let stagger = hash21(vec2<f32>(row_idx, 13.7)) * plank_l;
         let px = world_pos.x + stagger;
@@ -311,18 +398,18 @@ fn eval_photoreal_material(
         let local_x = fract(px / plank_l);
         let local_y = fract(world_pos.y / plank_w);
 
-        // 目地溝（幅・長さの端）
         let seam_y = smoothstep(0.0, 0.032, local_y) * smoothstep(0.0, 0.032, 1.0 - local_y);
         let seam_x = smoothstep(0.0, 0.008, local_x) * smoothstep(0.0, 0.008, 1.0 - local_x);
         let seam = seam_x * seam_y;
 
-        // 板ごとの微妙な色差＋木目グレイン
         let plank_seed = hash21(vec2<f32>(col_idx * 7.1, row_idx * 19.3));
-        let grain_coord = vec2<f32>(px * 0.0045, world_pos.y * 0.055 + plank_seed * 11.0);
+        let grain_coord = vec2<f32>(px * 0.0045 * scale_in, world_pos.y * 0.055 * scale_in + plank_seed * 11.0);
         let grain = sin(grain_coord.y * 6.0 + fbm2(grain_coord) * 5.0) * 0.5 + 0.5;
-        let tone = mix(0.84, 1.14, plank_seed) * mix(0.90, 1.08, grain);
-        m.albedo = base_albedo * tone * mix(0.42, 1.0, seam);
-        m.roughness = clamp(mix(0.32, 0.52, plank_seed) + (1.0 - seam) * 0.4, 0.22, 0.92);
+        let tone = mix(1.0 - 0.26 * grain_in, 1.0 + 0.22 * grain_in, plank_seed)
+            * mix(1.0 - 0.16 * grain_in, 1.0 + 0.14 * grain_in, grain);
+        m.albedo = fl_base * tone * mix(1.0 - 0.52 * grain_in, 1.0, seam);
+        m.roughness = clamp(rough_in + (plank_seed - 0.5) * 0.16 + (1.0 - seam) * 0.35, 0.12, 0.96);
+        m.metallic = clamp(u.floor_params.w, 0.0, 0.95);
         m.ao = base_ao * mix(0.65, 1.0, seam);
         let eve = u.ambient_params.w;
         m.emissive = vec3<f32>(1.0, 0.68, 0.36) * eve * 0.08;
@@ -366,11 +453,13 @@ fn eval_photoreal_material(
         m.albedo = base_albedo * mix(0.84, 1.12, g);
         m.roughness = mix(0.36, 0.48, g);
     } else if mat_id == 8 {
-        // ブラッシュド・アルマイトサッシ
+        // ブラッシュド・アルマイトサッシ（ライブ調整対応）
+        let fr_base = srgb_to_linear(u.frame_color.rgb);
+        let grain_in = clamp(u.frame_params.y, 0.0, 1.0);
         let brush = value_noise_2d(vec2<f32>(uv_mm.x * 0.02, uv_mm.y * 0.25));
-        m.albedo = base_albedo * mix(0.92, 1.08, brush);
-        m.roughness = 0.24;
-        m.metallic = 0.85;
+        m.albedo = fr_base * mix(1.0 - 0.12 * grain_in, 1.0 + 0.12 * grain_in, brush);
+        m.roughness = clamp(u.frame_params.x, 0.10, 0.96);
+        m.metallic = clamp(u.frame_params.w, 0.0, 0.95);
     } else if mat_id == 9 {
         // 外構敷地地盤（コンクリート / 砕石粒状＋遠景フェード）
         let macro_n = fbm2(world_pos.xy * 0.0005);
@@ -414,6 +503,26 @@ fn mesh_fs(in: MeshOut) -> @location(0) vec4<f32> {
         mat.metallic = base_metal;
         mat.ao = base_ao;
         mat.emissive = vec3<f32>(0.0);
+        // スタディモード（1.0）でもライブ調整した部位カラー・粗さ・メタリックを即反映
+        if u.camera_pos.w >= 0.5 {
+            if mat_id == 1 {
+                mat.albedo = srgb_to_linear(u.ext_color.rgb);
+                mat.roughness = clamp(u.ext_params.x, 0.10, 0.98);
+                mat.metallic = clamp(u.ext_params.w, 0.0, 0.95);
+            } else if mat_id == 2 {
+                mat.albedo = srgb_to_linear(u.int_color.rgb);
+                mat.roughness = clamp(u.int_params.x, 0.10, 0.98);
+                mat.metallic = clamp(u.int_params.w, 0.0, 0.95);
+            } else if mat_id == 3 {
+                mat.albedo = srgb_to_linear(u.floor_color.rgb);
+                mat.roughness = clamp(u.floor_params.x, 0.10, 0.98);
+                mat.metallic = clamp(u.floor_params.w, 0.0, 0.95);
+            } else if mat_id == 8 {
+                mat.albedo = srgb_to_linear(u.frame_color.rgb);
+                mat.roughness = clamp(u.frame_params.x, 0.10, 0.98);
+                mat.metallic = clamp(u.frame_params.w, 0.0, 0.95);
+            }
+        }
     }
 
     let n = mat.normal;

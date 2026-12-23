@@ -11,6 +11,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use cad_plan::display_list::RoomLabelMode;
+use cad_plan::{MaterialPalette, MaterialParams, MaterialSlot, SurfaceFinish};
 use cad_render::camera::Camera;
 use cad_render::scene3d::{Camera3d, CameraPreset, LensMm, Render3dStyle, SunPreset};
 use creo_ui_gpui::{
@@ -37,6 +38,7 @@ use crate::chat_model::{
     GroupedBlock, ProjectChatState, ScreenId, composer_mode_of, engine_label,
     group_assistant_blocks, parse_engine_str,
 };
+use crate::midi::{Lpd8Event, MidiSignal, spawn_lpd8_listener};
 use crate::runtime::{RuntimeCmd, RuntimeEvent, RuntimeHandle};
 
 const DRAG_SLOP_PX: f32 = 4.0;
@@ -71,6 +73,7 @@ enum CadFrameKey {
         style: Render3dStyle,
         sun: SunPreset,
         show_site: bool,
+        materials_bits: [[u32; 8]; 4],
         appearance: CanvasAppearance,
         theme: GfpTheme,
         theme_dark: bool,
@@ -113,6 +116,12 @@ pub struct GfpShell {
     cad_3d_lens: LensMm,
     cad_3d_sun: SunPreset,
     cad_3d_show_site: bool,
+    cad_materials: MaterialPalette,
+    cad_material_slot: MaterialSlot,
+    cad_material_preset_idx: usize,
+    cad_materials_dirty: bool,
+    lpd8_device: Option<String>,
+    lpd8_last_status: Option<String>,
     cad_appearance: CanvasAppearance,
     cad_camera: Option<Camera>,
     cad_3d_camera: Option<Camera3d>,
@@ -179,6 +188,25 @@ impl GfpShell {
         })
         .detach();
 
+        // Akai LPD8 MIDI コントローラ（ホットプラグ監視）を GPUI スレッドへ接続
+        let midi_rx = spawn_lpd8_listener();
+        let weak_midi = cx.weak_entity();
+        cx.spawn_in(window, async move |_, cx| {
+            while let Ok(sig) = midi_rx.recv().await {
+                let ok = cx.update(|_window, cx| {
+                    weak_midi
+                        .update(cx, |shell, cx| {
+                            shell.apply_midi_signal(sig, cx);
+                        })
+                        .is_ok()
+                });
+                if !ok.unwrap_or(false) {
+                    break;
+                }
+            }
+        })
+        .detach();
+
         runtime.send(RuntimeCmd::LoadInitial);
 
         let mut engine_configs = HashMap::new();
@@ -218,6 +246,12 @@ impl GfpShell {
             cad_3d_lens: LensMm::Standard35,
             cad_3d_sun: SunPreset::Noon,
             cad_3d_show_site: true,
+            cad_materials: MaterialPalette::default(),
+            cad_material_slot: MaterialSlot::Exterior,
+            cad_material_preset_idx: 0,
+            cad_materials_dirty: false,
+            lpd8_device: None,
+            lpd8_last_status: None,
             cad_appearance: CanvasAppearance::Theme,
             cad_camera: None,
             cad_3d_camera: None,
@@ -343,6 +377,9 @@ impl GfpShell {
                             if !max_exists {
                                 self.cad_3d_max_floor = None;
                             }
+                            if !self.cad_materials_dirty {
+                                self.cad_materials = b.materials;
+                            }
                             self.cad_frame_key = None;
                         }
                         self.cad_bundles.insert(project_id, b);
@@ -434,6 +471,12 @@ impl GfpShell {
             .cad_bundles
             .get(project_id)
             .and_then(|b| b.floors.first().map(|f| f.floor.clone()));
+        self.cad_materials = self
+            .cad_bundles
+            .get(project_id)
+            .map(|b| b.materials)
+            .unwrap_or_default();
+        self.cad_materials_dirty = false;
         self.cad_3d_max_floor = None;
         self.cad_camera = None;
         self.cad_3d_camera = None;
@@ -442,6 +485,85 @@ impl GfpShell {
         self.cad_picked = None;
         self.cad_frame_key = None;
         self.cad_render_error = None;
+    }
+
+    fn save_materials(&mut self, cx: &mut Context<Self>) {
+        if let Some(project_id) = self.active_project_id.clone() {
+            let palette = self.cad_materials;
+            if let Some(bundle) = self.cad_bundles.get_mut(&project_id) {
+                bundle.materials = palette;
+            }
+            self.cad_materials_dirty = false;
+            self.lpd8_last_status = Some("GFP/materials.gfp に保存".to_string());
+            self.runtime.send(RuntimeCmd::SaveMaterials {
+                project_id,
+                palette,
+            });
+            cx.notify();
+        }
+    }
+
+    fn apply_midi_signal(&mut self, sig: MidiSignal, cx: &mut Context<Self>) {
+        match sig {
+            MidiSignal::Connected(name) => {
+                self.lpd8_device = Some(name);
+            }
+            MidiSignal::Disconnected => {
+                self.lpd8_device = None;
+            }
+            MidiSignal::Event(Lpd8Event::Knob { index, norm }) => {
+                let slot = self.cad_material_slot;
+                let target = self.cad_materials.get_mut(slot);
+                target.apply_knob(index, norm);
+                let p = *target;
+                self.cad_materials_dirty = true;
+                self.cad_frame_key = None;
+                self.lpd8_last_status = Some(format!(
+                    "{} · {} · L{:.0}% R{:.2}",
+                    slot.label(),
+                    p.finish.label(),
+                    p.lightness * 100.0,
+                    p.roughness
+                ));
+            }
+            MidiSignal::Event(Lpd8Event::Pad { index }) => match index {
+                0..=3 => {
+                    let slot = MaterialSlot::ALL[index as usize];
+                    self.cad_material_slot = slot;
+                    self.lpd8_last_status = Some(format!("対象: {}", slot.label()));
+                }
+                4 | 5 => {
+                    let presets = MaterialParams::exterior_presets();
+                    let len = presets.len();
+                    if len > 0 {
+                        self.cad_material_preset_idx = if index == 4 {
+                            (self.cad_material_preset_idx + 1) % len
+                        } else {
+                            (self.cad_material_preset_idx + len - 1) % len
+                        };
+                        let (name, preset) = presets[self.cad_material_preset_idx];
+                        *self.cad_materials.get_mut(self.cad_material_slot) = preset;
+                        self.cad_materials_dirty = true;
+                        self.cad_frame_key = None;
+                        self.lpd8_last_status =
+                            Some(format!("{} → {name}", self.cad_material_slot.label()));
+                    }
+                }
+                6 => {
+                    let slot = self.cad_material_slot;
+                    *self.cad_materials.get_mut(slot) = MaterialParams::default_for(slot);
+                    self.cad_materials_dirty = true;
+                    self.cad_frame_key = None;
+                    self.lpd8_last_status = Some(format!("{} をリセット", slot.label()));
+                }
+                7 => {
+                    self.save_materials(cx);
+                    return;
+                }
+                _ => {}
+            },
+        }
+        cx.notify();
     }
 
     fn active_cad_bundle(&self) -> Option<&CadDocumentBundle> {
@@ -573,6 +695,7 @@ impl GfpShell {
                 style: self.cad_3d_style,
                 sun: self.cad_3d_sun,
                 show_site: site_ctx.is_some(),
+                materials_bits: self.cad_materials.bits(),
                 appearance: self.cad_appearance,
                 theme: self.theme,
                 theme_dark: self.theme_dark,
@@ -589,6 +712,7 @@ impl GfpShell {
                 doc_path: &bundle.path,
                 plan: &plan,
                 site: site_ctx,
+                materials: self.cad_materials,
                 max_floor: self.cad_3d_max_floor.as_deref(),
                 style: self.cad_3d_style,
                 sun: self.cad_3d_sun.sun(),
@@ -923,6 +1047,8 @@ impl GfpShell {
             .unwrap_or_else(|| "案件未選択".to_string());
         let left_status = format!("{project_name} · {}", self.active_screen.label());
         let mode_glyph = if self.theme_dark { "◐" } else { "◑" };
+        let lpd8_connected = self.lpd8_device.is_some();
+        let lpd8_hint = self.lpd8_last_status.clone();
 
         div()
             .flex()
@@ -936,9 +1062,41 @@ impl GfpShell {
             .border_color(to_rgba(theme.surface_border_subtle))
             .child(
                 div()
-                    .text_size(logical_px(11.0))
-                    .text_color(to_rgba(theme.text_tertiary))
-                    .child(left_status),
+                    .flex()
+                    .items_center()
+                    .gap(logical_px(10.0))
+                    .child(
+                        div()
+                            .text_size(logical_px(11.0))
+                            .text_color(to_rgba(theme.text_tertiary))
+                            .child(left_status),
+                    )
+                    .when(lpd8_connected, |el| {
+                        el.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(logical_px(4.0))
+                                .text_size(logical_px(11.0))
+                                .text_color(to_rgba(theme.text_secondary))
+                                .child(
+                                    div()
+                                        .w(logical_px(6.0))
+                                        .h(logical_px(6.0))
+                                        .rounded(px(99.0))
+                                        .bg(to_rgba(theme.brand_primary)),
+                                )
+                                .child("LPD8"),
+                        )
+                    })
+                    .when_some(lpd8_hint, |el, msg| {
+                        el.child(
+                            div()
+                                .text_size(logical_px(11.0))
+                                .text_color(to_rgba(theme.text_tertiary))
+                                .child(msg),
+                        )
+                    }),
             )
             .child(
                 div()
@@ -2094,10 +2252,19 @@ impl GfpShell {
                     .border_color(to_rgba(theme.surface_border_subtle))
                     .children(CadPeekTab::ALL.into_iter().map(|t| {
                         let active = tab == t;
-                        let count = match t {
-                            CadPeekTab::Rooms => room_rows.len(),
-                            CadPeekTab::Elements => opening_count + wall_count,
-                            CadPeekTab::Warnings => warnings.len(),
+                        let label = match t {
+                            CadPeekTab::Rooms => format!("{} {}", t.label(), room_rows.len()),
+                            CadPeekTab::Elements => {
+                                format!("{} {}", t.label(), opening_count + wall_count)
+                            }
+                            CadPeekTab::Materials => {
+                                if self.cad_materials_dirty {
+                                    format!("{}*", t.label())
+                                } else {
+                                    t.label().to_string()
+                                }
+                            }
+                            CadPeekTab::Warnings => format!("{} {}", t.label(), warnings.len()),
                         };
                         div()
                             .id(SharedString::from(format!("cad-rpeek-tab-{}", t.label())))
@@ -2117,7 +2284,7 @@ impl GfpShell {
                                 this.cad_rpeek_tab = t;
                                 cx.notify();
                             }))
-                            .child(format!("{} {count}", t.label()))
+                            .child(label)
                     })),
             )
             // Body (card-free flat list)
@@ -2343,6 +2510,283 @@ impl GfpShell {
                                 }),
                             )
                         })
+                    })
+                    .when(tab == CadPeekTab::Materials, |el| {
+                        let slot = self.cad_material_slot;
+                        let cur = self.cad_materials.get(slot);
+                        let swatch_rgb = cur.to_srgb();
+                        let swatch_rgba = gpui::Rgba {
+                            r: swatch_rgb[0],
+                            g: swatch_rgb[1],
+                            b: swatch_rgb[2],
+                            a: 1.0,
+                        };
+                        let rows: [(&str, u8, f32, String); 7] = [
+                            ("K1 色相", 0, cur.hue / 360.0, format!("{:.0}°", cur.hue)),
+                            (
+                                "K2 彩度",
+                                1,
+                                (cur.saturation / 0.72).clamp(0.0, 1.0),
+                                format!("{:.0}%", cur.saturation * 100.0),
+                            ),
+                            (
+                                "K3 明度",
+                                2,
+                                ((cur.lightness - 0.12) / 0.84).clamp(0.0, 1.0),
+                                format!("{:.0}%", cur.lightness * 100.0),
+                            ),
+                            (
+                                "K4 粗さ",
+                                3,
+                                ((cur.roughness - 0.14) / 0.82).clamp(0.0, 1.0),
+                                format!("{:.2}", cur.roughness),
+                            ),
+                            (
+                                "K5 凹凸",
+                                4,
+                                cur.grain,
+                                format!("{:.0}%", cur.grain * 100.0),
+                            ),
+                            (
+                                "K6 粒度",
+                                5,
+                                ((cur.scale - 0.35) / 2.15).clamp(0.0, 1.0),
+                                format!("{:.2}x", cur.scale),
+                            ),
+                            (
+                                "K7 金属",
+                                6,
+                                (cur.metallic / 0.88).clamp(0.0, 1.0),
+                                format!("{:.0}%", cur.metallic * 100.0),
+                            ),
+                        ];
+
+                        el.child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(logical_px(8.0))
+                                .px(logical_px(10.0))
+                                .py(logical_px(6.0))
+                                // 部位切替（P1–P4）
+                                .child(div().flex().items_center().gap(logical_px(4.0)).children(
+                                    MaterialSlot::ALL.into_iter().map(|s| {
+                                        cad_tool_chip(
+                                            SharedString::from(format!("mat-slot-{}", s.id())),
+                                            s.label(),
+                                            slot == s,
+                                            theme,
+                                        )
+                                        .on_click(
+                                            cx.listener(move |this, _, _, cx| {
+                                                this.cad_material_slot = s;
+                                                cx.notify();
+                                            }),
+                                        )
+                                    }),
+                                ))
+                                // プレビュー色＋仕上げ切替（K8）
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(logical_px(6.0))
+                                        .child(
+                                            div()
+                                                .w(logical_px(18.0))
+                                                .h(logical_px(18.0))
+                                                .flex_shrink_0()
+                                                .rounded(px(4.0))
+                                                .bg(swatch_rgba)
+                                                .border_1()
+                                                .border_color(to_rgba(theme.surface_border_subtle)),
+                                        )
+                                        .child(
+                                            div().flex().flex_wrap().gap(logical_px(3.0)).children(
+                                                SurfaceFinish::ALL.into_iter().map(|f| {
+                                                    let short = match f {
+                                                        SurfaceFinish::Stucco => "左官",
+                                                        SurfaceFinish::Concrete => "RC",
+                                                        SurfaceFinish::GalvaRib => "ガルバ",
+                                                        SurfaceFinish::SidingTile => "目地",
+                                                    };
+                                                    cad_tool_chip(
+                                                        SharedString::from(format!(
+                                                            "mat-fin-{}",
+                                                            f.id()
+                                                        )),
+                                                        short,
+                                                        cur.finish == f,
+                                                        theme,
+                                                    )
+                                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                                        this.cad_materials
+                                                            .get_mut(this.cad_material_slot)
+                                                            .finish = f;
+                                                        this.cad_materials_dirty = true;
+                                                        this.cad_frame_key = None;
+                                                        cx.notify();
+                                                    }))
+                                                }),
+                                            ),
+                                        ),
+                                )
+                                // K1–K7 パラメータ（LPD8 連動バー＋クリック微調整）
+                                .children(rows.into_iter().map(|(label, idx, norm, val)| {
+                                    let down = (norm - 0.08).clamp(0.0, 1.0);
+                                    let up = (norm + 0.08).clamp(0.0, 1.0);
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .gap(logical_px(6.0))
+                                        .child(
+                                            div()
+                                                .w(logical_px(50.0))
+                                                .flex_shrink_0()
+                                                .text_size(logical_px(11.0))
+                                                .text_color(to_rgba(theme.text_secondary))
+                                                .child(label),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap(logical_px(4.0))
+                                                .flex_1()
+                                                .min_w(px(0.0))
+                                                .child(
+                                                    cad_tool_chip(
+                                                        SharedString::from(format!(
+                                                            "mat-dec-{idx}"
+                                                        )),
+                                                        "−",
+                                                        false,
+                                                        theme,
+                                                    )
+                                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                                        this.cad_materials
+                                                            .get_mut(this.cad_material_slot)
+                                                            .apply_knob(idx, down);
+                                                        this.cad_materials_dirty = true;
+                                                        this.cad_frame_key = None;
+                                                        cx.notify();
+                                                    })),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .flex_1()
+                                                        .h(logical_px(4.0))
+                                                        .rounded(px(2.0))
+                                                        .bg(to_rgba(theme.surface_bg_base))
+                                                        .child(
+                                                            div()
+                                                                .h_full()
+                                                                .w(gpui::relative(norm))
+                                                                .rounded(px(2.0))
+                                                                .bg(to_rgba(theme.brand_primary)),
+                                                        ),
+                                                )
+                                                .child(
+                                                    cad_tool_chip(
+                                                        SharedString::from(format!(
+                                                            "mat-inc-{idx}"
+                                                        )),
+                                                        "+",
+                                                        false,
+                                                        theme,
+                                                    )
+                                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                                        this.cad_materials
+                                                            .get_mut(this.cad_material_slot)
+                                                            .apply_knob(idx, up);
+                                                        this.cad_materials_dirty = true;
+                                                        this.cad_frame_key = None;
+                                                        cx.notify();
+                                                    })),
+                                                ),
+                                        )
+                                        .child(
+                                            div()
+                                                .w(logical_px(34.0))
+                                                .flex_shrink_0()
+                                                .text_size(logical_px(10.5))
+                                                .text_color(to_rgba(theme.text_tertiary))
+                                                .child(val),
+                                        )
+                                }))
+                                // プリセット（P5/P6 相当）
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_wrap()
+                                        .gap(logical_px(4.0))
+                                        .pt(logical_px(4.0))
+                                        .border_t_1()
+                                        .border_color(to_rgba(theme.surface_border_subtle))
+                                        .children(
+                                            MaterialParams::exterior_presets()
+                                                .iter()
+                                                .enumerate()
+                                                .map(|(pi, (name, preset))| {
+                                                    let p = *preset;
+                                                    cad_tool_chip(
+                                                        SharedString::from(format!(
+                                                            "mat-preset-{pi}"
+                                                        )),
+                                                        *name,
+                                                        false,
+                                                        theme,
+                                                    )
+                                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                                        *this
+                                                            .cad_materials
+                                                            .get_mut(this.cad_material_slot) = p;
+                                                        this.cad_material_preset_idx = pi;
+                                                        this.cad_materials_dirty = true;
+                                                        this.cad_frame_key = None;
+                                                        cx.notify();
+                                                    }))
+                                                }),
+                                        ),
+                                )
+                                // リセット・保存（P7/P8 相当）
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .pt(logical_px(4.0))
+                                        .child(
+                                            cad_tool_chip("mat-reset", "リセット", false, theme)
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    let s = this.cad_material_slot;
+                                                    *this.cad_materials.get_mut(s) =
+                                                        MaterialParams::default_for(s);
+                                                    this.cad_materials_dirty = true;
+                                                    this.cad_frame_key = None;
+                                                    cx.notify();
+                                                })),
+                                        )
+                                        .child(
+                                            cad_tool_chip(
+                                                "mat-save",
+                                                if self.cad_materials_dirty {
+                                                    "保存*"
+                                                } else {
+                                                    "保存"
+                                                },
+                                                self.cad_materials_dirty,
+                                                theme,
+                                            )
+                                            .on_click(
+                                                cx.listener(|this, _, _, cx| {
+                                                    this.save_materials(cx);
+                                                }),
+                                            ),
+                                        ),
+                                ),
+                        )
                     })
                     .when(tab == CadPeekTab::Warnings, |el| {
                         if warnings.is_empty() {

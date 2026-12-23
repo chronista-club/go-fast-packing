@@ -11,8 +11,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use cad_plan::check::counts_as_floor_area;
 use cad_plan::display_list::{DisplayList, RoomLabelMode, floor_display_list_with_mode};
 use cad_plan::geometry::FloorGeometry;
-use cad_plan::{Plan, SiteContext};
-use cad_render::adapter::{CanvasPalette, drawing_with_palette, scene3d_from_plan_with_site};
+use cad_plan::{MaterialPalette, Plan, SiteContext};
+use cad_render::adapter::{
+    CanvasPalette, drawing_with_palette, materials3d_from_palette, scene3d_from_plan_with_site,
+};
 use cad_render::camera::Camera;
 use cad_render::gpu::{OFFSCREEN_FORMAT, Renderer, Uploaded, headless, render_to_rgba};
 use cad_render::gpu3d::{Render3dParams, Renderer3d, Uploaded3d};
@@ -29,16 +31,18 @@ pub enum CadPeekTab {
     #[default]
     Rooms,
     Elements,
+    Materials,
     Warnings,
 }
 
 impl CadPeekTab {
-    pub const ALL: [Self; 3] = [Self::Rooms, Self::Elements, Self::Warnings];
+    pub const ALL: [Self; 4] = [Self::Rooms, Self::Elements, Self::Materials, Self::Warnings];
 
     pub fn label(self) -> &'static str {
         match self {
             Self::Rooms => "室名",
             Self::Elements => "部材",
+            Self::Materials => "素材",
             Self::Warnings => "注意",
         }
     }
@@ -128,6 +132,7 @@ pub struct CadDocumentBundle {
     pub path: String,
     pub plan: Option<Arc<Plan>>,
     pub site: Option<Arc<SiteContext>>,
+    pub materials: MaterialPalette,
     pub floors: Vec<CadFloorScene>,
     pub warnings: Vec<String>,
     pub parse_error: Option<String>,
@@ -148,7 +153,8 @@ pub fn load_case_cad_bundle(case_dir: &Path) -> Option<CadDocumentBundle> {
                 .map(|e| e.path())
                 .filter(|p| {
                     p.extension().is_some_and(|ext| ext == "gfp")
-                        && p.file_name().is_some_and(|n| n != "site.gfp")
+                        && p.file_name()
+                            .is_some_and(|n| n != "site.gfp" && n != "materials.gfp")
                         && p.is_file()
                 })
                 .collect();
@@ -169,6 +175,7 @@ pub fn load_case_cad_bundle(case_dir: &Path) -> Option<CadDocumentBundle> {
                 path: rel,
                 plan: None,
                 site: None,
+                materials: MaterialPalette::default(),
                 floors: Vec::new(),
                 warnings: Vec::new(),
                 parse_error: Some(format!("図面文書を読めませんでした: {e}")),
@@ -183,6 +190,7 @@ pub fn load_case_cad_bundle(case_dir: &Path) -> Option<CadDocumentBundle> {
                 path: rel,
                 plan: None,
                 site: None,
+                materials: MaterialPalette::default(),
                 floors: Vec::new(),
                 warnings: Vec::new(),
                 parse_error: Some(e.to_string()),
@@ -210,6 +218,22 @@ pub fn load_case_cad_bundle(case_dir: &Path) -> Option<CadDocumentBundle> {
     } else {
         None
     };
+    let mat_path = gfp_dir.join("materials.gfp");
+    let materials = if mat_path.is_file() {
+        match std::fs::read_to_string(&mat_path).and_then(|s| {
+            cad_plan::parse_materials(&s).map_err(|e| std::io::Error::other(e.to_string()))
+        }) {
+            Ok(pal) => pal,
+            Err(e) => {
+                warnings.push(format!(
+                    "素材レイヤー (GFP/materials.gfp) の読込に失敗: {e}"
+                ));
+                MaterialPalette::default()
+            }
+        }
+    } else {
+        MaterialPalette::default()
+    };
     let floors = plan
         .building
         .floors
@@ -233,6 +257,7 @@ pub fn load_case_cad_bundle(case_dir: &Path) -> Option<CadDocumentBundle> {
         path: rel,
         plan: Some(Arc::new(plan)),
         site,
+        materials,
         floors,
         warnings,
         parse_error: None,
@@ -457,6 +482,7 @@ pub struct CadRender3dRequest<'a> {
     pub doc_path: &'a str,
     pub plan: &'a Plan,
     pub site: Option<&'a SiteContext>,
+    pub materials: MaterialPalette,
     pub max_floor: Option<&'a str>,
     pub style: Render3dStyle,
     pub sun: SunLight,
@@ -534,6 +560,7 @@ impl CadGpuRenderer {
                 camera: req.camera,
                 sun: req.sun,
                 style: req.style,
+                materials: materials3d_from_palette(&req.materials),
                 dark_bg: req.dark_bg,
                 clear: req.clear,
                 width,

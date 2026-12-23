@@ -47,6 +47,47 @@ impl Render3dStyle {
     }
 }
 
+/// WGSL ライブマテリアル 1 部位分（`cad_plan` 非依存の Pure Core 転送型）。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MaterialSlotUniform {
+    /// `[srgb.r, srgb.g, srgb.b, finish_id]`
+    pub color_finish: [f32; 4],
+    /// `[roughness, grain, scale, metallic]`
+    pub params: [f32; 4],
+}
+
+/// 4 部位（外壁 / 内壁 / 床 / サッシ）のライブマテリアル Uniform 束。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Materials3dUniform {
+    pub exterior: MaterialSlotUniform,
+    pub interior: MaterialSlotUniform,
+    pub floor: MaterialSlotUniform,
+    pub frame: MaterialSlotUniform,
+}
+
+impl Default for Materials3dUniform {
+    fn default() -> Self {
+        Self {
+            exterior: MaterialSlotUniform {
+                color_finish: [0.892, 0.884, 0.868, 0.0],
+                params: [0.76, 0.45, 1.0, 0.0],
+            },
+            interior: MaterialSlotUniform {
+                color_finish: [0.944, 0.941, 0.936, 0.0],
+                params: [0.84, 0.25, 1.0, 0.0],
+            },
+            floor: MaterialSlotUniform {
+                color_finish: [0.776, 0.686, 0.584, 3.0],
+                params: [0.42, 0.50, 1.0, 0.0],
+            },
+            frame: MaterialSlotUniform {
+                color_finish: [0.184, 0.197, 0.216, 2.0],
+                params: [0.30, 0.20, 1.0, 0.78],
+            },
+        }
+    }
+}
+
 /// WGSL プロシージャル素材 ID（`MeshVertex::material[3]` に格納）。
 pub mod material_id {
     pub const GENERIC: f32 = 0.0;

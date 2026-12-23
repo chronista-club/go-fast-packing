@@ -6,7 +6,9 @@ use bytemuck::{Pod, Zeroable};
 use wgpu::util::DeviceExt;
 
 use crate::gpu::SAMPLE_COUNT;
-use crate::scene3d::{Camera3d, EdgeVertex, MeshVertex, Render3dStyle, Scene3d, SunLight};
+use crate::scene3d::{
+    Camera3d, EdgeVertex, Materials3dUniform, MeshVertex, Render3dStyle, Scene3d, SunLight,
+};
 
 pub const SHADOW_MAP_SIZE: u32 = 2048;
 
@@ -23,6 +25,15 @@ struct Frame3dUniform {
     ground_color: [f32; 4],
     ambient_params: [f32; 4],
     scene_center: [f32; 4],
+    // ライブマテリアル（部位別: [srgb.r, srgb.g, srgb.b, finish_id] / [roughness, grain, scale, metallic]）
+    ext_color: [f32; 4],
+    ext_params: [f32; 4],
+    int_color: [f32; 4],
+    int_params: [f32; 4],
+    floor_color: [f32; 4],
+    floor_params: [f32; 4],
+    frame_color: [f32; 4],
+    frame_params: [f32; 4],
 }
 
 pub struct Uploaded3d {
@@ -42,6 +53,7 @@ pub struct Render3dParams {
     pub camera: Camera3d,
     pub sun: SunLight,
     pub style: Render3dStyle,
+    pub materials: Materials3dUniform,
     pub dark_bg: bool,
     pub clear: [f64; 4],
     pub width: u32,
@@ -638,6 +650,14 @@ impl Renderer3d {
             ],
             ambient_params: [ambient_strength, shadow_strength, exposure, evening_warmth],
             scene_center: [cx, cy, cz, radius],
+            ext_color: params.materials.exterior.color_finish,
+            ext_params: params.materials.exterior.params,
+            int_color: params.materials.interior.color_finish,
+            int_params: params.materials.interior.params,
+            floor_color: params.materials.floor.color_finish,
+            floor_params: params.materials.floor.params,
+            frame_color: params.materials.frame.color_finish,
+            frame_params: params.materials.frame.params,
         };
         self.queue
             .write_buffer(&self.uniform, 0, bytemuck::bytes_of(&frame_uniform));
@@ -837,6 +857,7 @@ mod tests {
                 camera: cam,
                 sun: SunPreset::Noon.sun(),
                 style: Render3dStyle::ArchitecturalPbr,
+                materials: Materials3dUniform::default(),
                 dark_bg: false,
                 clear: [0.95, 0.96, 0.98, 1.0],
                 width: 256,
@@ -859,6 +880,7 @@ mod tests {
                 camera: cam.orbit(0.4, 0.1),
                 sun: SunPreset::Evening.sun(),
                 style: Render3dStyle::WhiteModel,
+                materials: Materials3dUniform::default(),
                 dark_bg: true,
                 clear: [0.1, 0.1, 0.12, 1.0],
                 width: 256,
@@ -875,6 +897,7 @@ mod tests {
                 camera: cam,
                 sun: SunPreset::Evening.sun(),
                 style: Render3dStyle::PhotorealPersp,
+                materials: Materials3dUniform::default(),
                 dark_bg: false,
                 clear: [0.0, 0.0, 0.0, 1.0],
                 width: 256,
