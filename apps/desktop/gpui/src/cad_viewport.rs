@@ -8,11 +8,11 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use cad_plan::Plan;
 use cad_plan::check::counts_as_floor_area;
 use cad_plan::display_list::{DisplayList, RoomLabelMode, floor_display_list_with_mode};
 use cad_plan::geometry::FloorGeometry;
-use cad_render::adapter::{CanvasPalette, drawing_with_palette, scene3d_from_plan};
+use cad_plan::{Plan, SiteContext};
+use cad_render::adapter::{CanvasPalette, drawing_with_palette, scene3d_from_plan_with_site};
 use cad_render::camera::Camera;
 use cad_render::gpu::{OFFSCREEN_FORMAT, Renderer, Uploaded, headless, render_to_rgba};
 use cad_render::gpu3d::{Render3dParams, Renderer3d, Uploaded3d};
@@ -127,6 +127,7 @@ pub struct CadDocumentBundle {
     pub revision: u64,
     pub path: String,
     pub plan: Option<Arc<Plan>>,
+    pub site: Option<Arc<SiteContext>>,
     pub floors: Vec<CadFloorScene>,
     pub warnings: Vec<String>,
     pub parse_error: Option<String>,
@@ -145,7 +146,11 @@ pub fn load_case_cad_bundle(case_dir: &Path) -> Option<CadDocumentBundle> {
                 .ok()?
                 .filter_map(|e| e.ok())
                 .map(|e| e.path())
-                .filter(|p| p.extension().is_some_and(|ext| ext == "gfp") && p.is_file())
+                .filter(|p| {
+                    p.extension().is_some_and(|ext| ext == "gfp")
+                        && p.file_name().is_some_and(|n| n != "site.gfp")
+                        && p.is_file()
+                })
                 .collect();
             candidates.sort();
             candidates.into_iter().next()?
@@ -163,6 +168,7 @@ pub fn load_case_cad_bundle(case_dir: &Path) -> Option<CadDocumentBundle> {
                 revision,
                 path: rel,
                 plan: None,
+                site: None,
                 floors: Vec::new(),
                 warnings: Vec::new(),
                 parse_error: Some(format!("図面文書を読めませんでした: {e}")),
@@ -176,6 +182,7 @@ pub fn load_case_cad_bundle(case_dir: &Path) -> Option<CadDocumentBundle> {
                 revision,
                 path: rel,
                 plan: None,
+                site: None,
                 floors: Vec::new(),
                 warnings: Vec::new(),
                 parse_error: Some(e.to_string()),
@@ -183,12 +190,26 @@ pub fn load_case_cad_bundle(case_dir: &Path) -> Option<CadDocumentBundle> {
         }
     };
     let report = cad_plan::check(&plan);
-    let warnings = report
+    let mut warnings: Vec<String> = report
         .errors
         .iter()
         .map(|v| v.message.clone())
         .chain(report.warnings.iter().map(|w| w.message.clone()))
         .collect();
+    let site_path = gfp_dir.join("site.gfp");
+    let site = if site_path.is_file() {
+        match std::fs::read_to_string(&site_path).and_then(|s| {
+            cad_plan::parse_site(&s).map_err(|e| std::io::Error::other(e.to_string()))
+        }) {
+            Ok(sf) => Some(Arc::new(sf.site)),
+            Err(e) => {
+                warnings.push(format!("周辺レイヤー (GFP/site.gfp) の読込に失敗: {e}"));
+                None
+            }
+        }
+    } else {
+        None
+    };
     let floors = plan
         .building
         .floors
@@ -211,6 +232,7 @@ pub fn load_case_cad_bundle(case_dir: &Path) -> Option<CadDocumentBundle> {
         revision,
         path: rel,
         plan: Some(Arc::new(plan)),
+        site,
         floors,
         warnings,
         parse_error: None,
@@ -405,6 +427,7 @@ struct Upload3dKey {
     max_floor: Option<String>,
     style: Render3dStyle,
     dark_bg: bool,
+    show_site: bool,
 }
 
 /// `cad-render`（`wgpu`）をオフスクリーン保持し、2D パン・ズームおよび 3D オービット時は
@@ -433,6 +456,7 @@ pub struct CadRender3dRequest<'a> {
     pub revision: u64,
     pub doc_path: &'a str,
     pub plan: &'a Plan,
+    pub site: Option<&'a SiteContext>,
     pub max_floor: Option<&'a str>,
     pub style: Render3dStyle,
     pub sun: SunLight,
@@ -459,11 +483,13 @@ impl CadGpuRenderer {
         })
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn ensure_3d_bounds(
         &mut self,
         revision: u64,
         doc_path: &str,
         plan: &Plan,
+        site: Option<&SiteContext>,
         max_floor: Option<&str>,
         style: Render3dStyle,
         dark_bg: bool,
@@ -474,10 +500,11 @@ impl CadGpuRenderer {
             max_floor: max_floor.map(ToString::to_string),
             style,
             dark_bg,
+            show_site: site.is_some(),
         };
         let needs_upload = self.cached_3d.as_ref().is_none_or(|(k, _)| *k != key);
         if needs_upload {
-            let scene = scene3d_from_plan(plan, max_floor, style, dark_bg)?;
+            let scene = scene3d_from_plan_with_site(plan, site, max_floor, style, dark_bg)?;
             let uploaded = self.renderer_3d.upload(&scene);
             self.cached_3d = Some((key, uploaded));
         }
@@ -495,6 +522,7 @@ impl CadGpuRenderer {
             req.revision,
             req.doc_path,
             req.plan,
+            req.site,
             req.max_floor,
             req.style,
             req.dark_bg,

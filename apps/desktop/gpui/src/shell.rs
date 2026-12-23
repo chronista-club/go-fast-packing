@@ -70,6 +70,7 @@ enum CadFrameKey {
         max_floor: Option<String>,
         style: Render3dStyle,
         sun: SunPreset,
+        show_site: bool,
         appearance: CanvasAppearance,
         theme: GfpTheme,
         theme_dark: bool,
@@ -111,6 +112,7 @@ pub struct GfpShell {
     cad_3d_preset: CameraPreset,
     cad_3d_lens: LensMm,
     cad_3d_sun: SunPreset,
+    cad_3d_show_site: bool,
     cad_appearance: CanvasAppearance,
     cad_camera: Option<Camera>,
     cad_3d_camera: Option<Camera3d>,
@@ -215,6 +217,7 @@ impl GfpShell {
             cad_3d_preset: CameraPreset::Birdseye,
             cad_3d_lens: LensMm::Standard35,
             cad_3d_sun: SunPreset::Noon,
+            cad_3d_show_site: true,
             cad_appearance: CanvasAppearance::Theme,
             cad_camera: None,
             cad_3d_camera: None,
@@ -519,12 +522,18 @@ impl GfpShell {
                     Some("wgpu ヘッドレスデバイスを初期化できませんでした".into());
                 return;
             };
+            let site_ctx = if self.cad_3d_show_site {
+                bundle.site.as_deref()
+            } else {
+                None
+            };
             let mut cam3d = match self.cad_3d_camera {
                 Some(c) => c,
                 None => match gpu.ensure_3d_bounds(
                     bundle.revision,
                     &bundle.path,
                     &plan,
+                    site_ctx,
                     self.cad_3d_max_floor.as_deref(),
                     self.cad_3d_style,
                     dark_bg,
@@ -563,6 +572,7 @@ impl GfpShell {
                 max_floor: self.cad_3d_max_floor.clone(),
                 style: self.cad_3d_style,
                 sun: self.cad_3d_sun,
+                show_site: site_ctx.is_some(),
                 appearance: self.cad_appearance,
                 theme: self.theme,
                 theme_dark: self.theme_dark,
@@ -578,6 +588,7 @@ impl GfpShell {
                 revision: bundle.revision,
                 doc_path: &bundle.path,
                 plan: &plan,
+                site: site_ctx,
                 max_floor: self.cad_3d_max_floor.as_deref(),
                 style: self.cad_3d_style,
                 sun: self.cad_3d_sun.sun(),
@@ -1598,6 +1609,21 @@ impl GfpShell {
                                         }),
                                     ),
                                 )
+                                .when(bundle.as_ref().is_some_and(|b| b.site.is_some()), |el| {
+                                    el.child(
+                                        cad_tool_chip(
+                                            "cad-3d-site",
+                                            "⌂",
+                                            self.cad_3d_show_site,
+                                            theme,
+                                        )
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.cad_3d_show_site = !this.cad_3d_show_site;
+                                            this.cad_frame_key = None;
+                                            cx.notify();
+                                        })),
+                                    )
+                                })
                             })
                             .when(
                                 !is_3d || self.cad_3d_style != Render3dStyle::PhotorealPersp,
