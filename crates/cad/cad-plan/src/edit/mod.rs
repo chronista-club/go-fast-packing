@@ -263,9 +263,48 @@ impl AppliedEdit {
     }
 }
 
+/// `kdl 6.6+`（#151）の `base_node` は子ブロック直後に `node_space0` を消費して破棄し、
+/// `node.span()` はその破棄された水平空白の直後で終わる（`terminator` は `peek` のみ）。
+/// そのため子ブロックを持つノードの `node.span()` 末尾の水平空白を `before_terminator` へ復元する。
+fn restore_before_terminator(doc: &mut KdlDocument, text: &str) {
+    for node in doc.nodes_mut() {
+        let has_children = if let Some(children) = node.children_mut() {
+            restore_before_terminator(children, text);
+            true
+        } else {
+            false
+        };
+        if !has_children {
+            continue;
+        }
+        let node_end = node.span().offset() + node.span().len();
+        if node_end == 0 || node_end > text.len() {
+            continue;
+        }
+        let prefix = &text[..node_end];
+        let ws_len = prefix
+            .bytes()
+            .rev()
+            .take_while(|b| *b == b' ' || *b == b'\t')
+            .count();
+        if ws_len > 0
+            && let Some(fmt) = node.format_mut()
+            && fmt.before_terminator.is_empty()
+        {
+            fmt.before_terminator = prefix[node_end - ws_len..node_end].to_string();
+        }
+    }
+}
+
+pub(super) fn parse_v2_lossless(text: &str) -> Result<KdlDocument, EditError> {
+    let mut doc = KdlDocument::parse_v2(text).map_err(|e| EditError::Document(e.to_string()))?;
+    restore_before_terminator(&mut doc, text);
+    Ok(doc)
+}
+
 pub fn apply_with_summary(text: &str, command: &Command) -> Result<AppliedEdit, EditError> {
     let updates = updates(command)?;
-    let mut doc = KdlDocument::parse_v2(text).map_err(|e| EditError::Document(e.to_string()))?;
+    let mut doc = parse_v2_lossless(text)?;
     if doc.to_string() != text {
         return Err(EditError::Document("原文の表記を保持できない".into()));
     }

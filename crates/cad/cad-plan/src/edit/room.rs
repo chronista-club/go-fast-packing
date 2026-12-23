@@ -227,7 +227,7 @@ fn new_room(name: &str, source: &KdlNode, vertices: &[Vertex<'_>]) -> Result<Kdl
 }
 
 fn parse_doc(text: &str) -> Result<KdlDocument, EditError> {
-    KdlDocument::parse_v2(text).map_err(|e| EditError::Document(e.to_string()))
+    super::parse_v2_lossless(text)
 }
 fn invalid(field: &str) -> EditError {
     EditError::InvalidValue {

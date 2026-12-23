@@ -5,7 +5,7 @@
 //! - Center Stage: 選択案件の概要・図面サマリ（Phase 2 で `cad-render` wgpu ビューポートを直結）
 //! - Right Panel: チャットパネル（Claude / Gemini / Codex 切替・`CreoTextarea`・`今すぐ送信` / `応答後に送信`・停止）
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -15,8 +15,8 @@ use cad_plan::{MaterialPalette, MaterialParams, MaterialSlot, SurfaceFinish};
 use cad_render::camera::Camera;
 use cad_render::scene3d::{Camera3d, CameraPreset, LensMm, Render3dStyle, SunPreset};
 use creo_ui_gpui::{
-    CreoAppThemeExt, CreoButton, CreoButtonSize, CreoButtonVariant, CreoTextarea, CreoTheme,
-    TextareaSubmitMode, logical_px, to_hsla, to_rgba,
+    CreoAppEditorExt, CreoAppThemeExt, CreoButton, CreoButtonSize, CreoButtonVariant,
+    CreoEditorHost, CreoTextarea, CreoTheme, TextareaSubmitMode, logical_px, to_hsla, to_rgba,
 };
 use gfp_desktop_core::echoes::{EngineKind, ProjectRow};
 use gfp_desktop_core::plan_view::PlanView;
@@ -25,8 +25,10 @@ use gpui::{
     AppContext, Bounds, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, ParentElement,
     PathBuilder, Pixels, Point, Render, RenderImage, ScrollDelta, ScrollEvent, SharedString,
-    StatefulInteractiveElement, Styled, StyledImage, Window, canvas, div, img, point, px,
+    StatefulInteractiveElement, Styled, StyledImage, Subscription, Window, canvas, div, img, point,
+    px,
 };
+use serde_json::Value;
 
 use crate::cad_viewport::{
     CadDocumentBundle, CadFloorScene, CadGpuRenderer, CadPeekTab, CadRender3dRequest,
@@ -38,7 +40,11 @@ use crate::chat_model::{
     GroupedBlock, ProjectChatState, ScreenId, composer_mode_of, engine_label,
     group_assistant_blocks, parse_engine_str,
 };
-use crate::midi::{Lpd8Event, MidiSignal, spawn_lpd8_listener};
+use crate::editor_link::{
+    GFP_DECK_KDL, GFP_LINK_PORT, apply_editor_field_update, gfp_editor_fields,
+    gfp_editor_link_config, snapshot_field_values,
+};
+use crate::rack_host::{GfpRackHost, SharedGearShutdownSlot};
 use crate::runtime::{RuntimeCmd, RuntimeEvent, RuntimeHandle};
 
 const DRAG_SLOP_PX: f32 = 4.0;
@@ -120,7 +126,13 @@ pub struct GfpShell {
     cad_material_slot: MaterialSlot,
     cad_material_preset_idx: usize,
     cad_materials_dirty: bool,
-    lpd8_device: Option<String>,
+    rack_open: bool,
+    rack_host: Entity<GfpRackHost>,
+    _rack_host_obs: Subscription,
+    editor_host: Entity<CreoEditorHost>,
+    pending_host_changes: Rc<RefCell<Vec<(String, Value)>>>,
+    suppress_host_inbound: Rc<Cell<bool>>,
+    _editor_host_obs: Subscription,
     lpd8_last_status: Option<String>,
     cad_appearance: CanvasAppearance,
     cad_camera: Option<Camera>,
@@ -151,6 +163,7 @@ impl GfpShell {
     pub fn new(
         runtime: RuntimeHandle,
         event_rx: async_channel::Receiver<RuntimeEvent>,
+        gear_shutdown_slot: SharedGearShutdownSlot,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -188,24 +201,37 @@ impl GfpShell {
         })
         .detach();
 
-        // Akai LPD8 MIDI コントローラ（ホットプラグ監視）を GPUI スレッドへ接続
-        let midi_rx = spawn_lpd8_listener();
-        let weak_midi = cx.weak_entity();
-        cx.spawn_in(window, async move |_, cx| {
-            while let Ok(sig) = midi_rx.recv().await {
-                let ok = cx.update(|_window, cx| {
-                    weak_midi
-                        .update(cx, |shell, cx| {
-                            shell.apply_midi_signal(sig, cx);
-                        })
-                        .is_ok()
-                });
-                if !ok.unwrap_or(false) {
-                    break;
+        // LNX + creo-ui-inspector 埋込み LPD8 Rack ホストを起動（物理リースは起動時 OFF）
+        let rack_host = cx.new(|_cx| GfpRackHost::new(gear_shutdown_slot));
+        let rack_host_obs = cx.observe(&rack_host, |_, _, cx| cx.notify());
+
+        let initial_materials = MaterialPalette::default();
+        let initial_slot = MaterialSlot::Exterior;
+        let pending_host_changes: Rc<RefCell<Vec<(String, Value)>>> =
+            Rc::new(RefCell::new(Vec::new()));
+        let suppress_host_inbound = Rc::new(Cell::new(false));
+        let queue_for_cb = pending_host_changes.clone();
+        let suppress_for_cb = suppress_host_inbound.clone();
+
+        let fields = gfp_editor_fields(&initial_materials, initial_slot);
+        let config = gfp_editor_link_config(GFP_LINK_PORT);
+        let editor_host = cx.new(|cx| {
+            let mut host = CreoEditorHost::new(config, fields, cx);
+            host.set_deck(GFP_DECK_KDL, None, cx);
+            host.add_on_value_change(move |id, val| {
+                if !suppress_for_cb.get() {
+                    queue_for_cb
+                        .borrow_mut()
+                        .push((id.to_string(), val.clone()));
                 }
-            }
-        })
-        .detach();
+            });
+            host
+        });
+        cx.set_creo_editor_host(editor_host.clone());
+
+        let editor_host_obs = cx.observe(&editor_host, |this, _, cx| {
+            this.drain_editor_host_changes(cx);
+        });
 
         runtime.send(RuntimeCmd::LoadInitial);
 
@@ -246,11 +272,17 @@ impl GfpShell {
             cad_3d_lens: LensMm::Standard35,
             cad_3d_sun: SunPreset::Noon,
             cad_3d_show_site: true,
-            cad_materials: MaterialPalette::default(),
-            cad_material_slot: MaterialSlot::Exterior,
+            cad_materials: initial_materials,
+            cad_material_slot: initial_slot,
             cad_material_preset_idx: 0,
             cad_materials_dirty: false,
-            lpd8_device: None,
+            rack_open: false,
+            rack_host,
+            _rack_host_obs: rack_host_obs,
+            editor_host,
+            pending_host_changes,
+            suppress_host_inbound,
+            _editor_host_obs: editor_host_obs,
             lpd8_last_status: None,
             cad_appearance: CanvasAppearance::Theme,
             cad_camera: None,
@@ -379,6 +411,7 @@ impl GfpShell {
                             }
                             if !self.cad_materials_dirty {
                                 self.cad_materials = b.materials;
+                                self.sync_editor_host(cx);
                             }
                             self.cad_frame_key = None;
                         }
@@ -448,7 +481,7 @@ impl GfpShell {
             return;
         }
         self.expanded_action_trees.clear();
-        self.reset_cad_for_project(&project_id);
+        self.reset_cad_for_project(&project_id, cx);
         self.active_project_id = Some(project_id.clone());
         self.runtime.send(RuntimeCmd::AttachProject { project_id });
         cx.notify();
@@ -457,7 +490,7 @@ impl GfpShell {
     fn select_conversation(&mut self, project_id: String, key: String, cx: &mut Context<Self>) {
         self.expanded_projects.insert(project_id.clone());
         if self.active_project_id.as_deref() != Some(project_id.as_str()) {
-            self.reset_cad_for_project(&project_id);
+            self.reset_cad_for_project(&project_id, cx);
             self.active_project_id = Some(project_id.clone());
         }
         self.chat_panel_open = true;
@@ -466,7 +499,7 @@ impl GfpShell {
         cx.notify();
     }
 
-    fn reset_cad_for_project(&mut self, project_id: &str) {
+    fn reset_cad_for_project(&mut self, project_id: &str, cx: &mut Context<Self>) {
         self.cad_floor = self
             .cad_bundles
             .get(project_id)
@@ -477,6 +510,7 @@ impl GfpShell {
             .map(|b| b.materials)
             .unwrap_or_default();
         self.cad_materials_dirty = false;
+        self.sync_editor_host(cx);
         self.cad_3d_max_floor = None;
         self.cad_camera = None;
         self.cad_3d_camera = None;
@@ -503,67 +537,62 @@ impl GfpShell {
         }
     }
 
-    fn apply_midi_signal(&mut self, sig: MidiSignal, cx: &mut Context<Self>) {
-        match sig {
-            MidiSignal::Connected(name) => {
-                self.lpd8_device = Some(name);
+    fn sync_editor_host(&self, cx: &mut Context<Self>) {
+        let snapshot = snapshot_field_values(&self.cad_materials, self.cad_material_slot);
+        self.suppress_host_inbound.set(true);
+        self.editor_host.update(cx, |host, cx| {
+            for (id, val) in snapshot {
+                if host.core().get_value(&id) != Some(&val) {
+                    let _ = host.set_value(&id, val, cx);
+                }
             }
-            MidiSignal::Disconnected => {
-                self.lpd8_device = None;
-            }
-            MidiSignal::Event(Lpd8Event::Knob { index, norm }) => {
-                let slot = self.cad_material_slot;
-                let target = self.cad_materials.get_mut(slot);
-                target.apply_knob(index, norm);
-                let p = *target;
+        });
+        self.suppress_host_inbound.set(false);
+    }
+
+    fn drain_editor_host_changes(&mut self, cx: &mut Context<Self>) {
+        let updates: Vec<(String, Value)> =
+            self.pending_host_changes.borrow_mut().drain(..).collect();
+        if updates.is_empty() {
+            return;
+        }
+        let mut needs_redraw = false;
+        let mut needs_resync = false;
+        let mut wants_save = false;
+        for (id, val) in updates {
+            let res = apply_editor_field_update(
+                &mut self.cad_materials,
+                &mut self.cad_material_slot,
+                &mut self.cad_material_preset_idx,
+                &id,
+                &val,
+            );
+            if res.dirty {
                 self.cad_materials_dirty = true;
                 self.cad_frame_key = None;
-                self.lpd8_last_status = Some(format!(
-                    "{} · {} · L{:.0}% R{:.2}",
-                    slot.label(),
-                    p.finish.label(),
-                    p.lightness * 100.0,
-                    p.roughness
-                ));
+                needs_redraw = true;
             }
-            MidiSignal::Event(Lpd8Event::Pad { index }) => match index {
-                0..=3 => {
-                    let slot = MaterialSlot::ALL[index as usize];
-                    self.cad_material_slot = slot;
-                    self.lpd8_last_status = Some(format!("対象: {}", slot.label()));
-                }
-                4 | 5 => {
-                    let presets = MaterialParams::exterior_presets();
-                    let len = presets.len();
-                    if len > 0 {
-                        self.cad_material_preset_idx = if index == 4 {
-                            (self.cad_material_preset_idx + 1) % len
-                        } else {
-                            (self.cad_material_preset_idx + len - 1) % len
-                        };
-                        let (name, preset) = presets[self.cad_material_preset_idx];
-                        *self.cad_materials.get_mut(self.cad_material_slot) = preset;
-                        self.cad_materials_dirty = true;
-                        self.cad_frame_key = None;
-                        self.lpd8_last_status =
-                            Some(format!("{} → {name}", self.cad_material_slot.label()));
-                    }
-                }
-                6 => {
-                    let slot = self.cad_material_slot;
-                    *self.cad_materials.get_mut(slot) = MaterialParams::default_for(slot);
-                    self.cad_materials_dirty = true;
-                    self.cad_frame_key = None;
-                    self.lpd8_last_status = Some(format!("{} をリセット", slot.label()));
-                }
-                7 => {
-                    self.save_materials(cx);
-                    return;
-                }
-                _ => {}
-            },
+            if res.resync_host {
+                needs_resync = true;
+                needs_redraw = true;
+            }
+            if res.request_save {
+                wants_save = true;
+            }
+            if let Some(msg) = res.status {
+                self.lpd8_last_status = Some(msg);
+                needs_redraw = true;
+            }
         }
-        cx.notify();
+        if wants_save {
+            self.save_materials(cx);
+        }
+        if needs_resync {
+            self.sync_editor_host(cx);
+        }
+        if needs_redraw {
+            cx.notify();
+        }
     }
 
     fn active_cad_bundle(&self) -> Option<&CadDocumentBundle> {
@@ -1024,19 +1053,36 @@ impl GfpShell {
                     ),
             )
             .child(
-                div().flex().items_center().gap(logical_px(4.0)).child(
-                    CreoButton::new("chat-panel-toggle", "チャット")
-                        .variant(if self.chat_panel_open {
-                            CreoButtonVariant::Primary
-                        } else {
-                            CreoButtonVariant::Ghost
-                        })
-                        .size(CreoButtonSize::S)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.chat_panel_open = !this.chat_panel_open;
-                            cx.notify();
-                        })),
-                ),
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(logical_px(6.0))
+                    .child(
+                        CreoButton::new("lpd8-rack-toggle", "LPD8 Rack")
+                            .variant(if self.rack_open {
+                                CreoButtonVariant::Primary
+                            } else {
+                                CreoButtonVariant::Ghost
+                            })
+                            .size(CreoButtonSize::S)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.rack_open = !this.rack_open;
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        CreoButton::new("chat-panel-toggle", "チャット")
+                            .variant(if self.chat_panel_open {
+                                CreoButtonVariant::Primary
+                            } else {
+                                CreoButtonVariant::Ghost
+                            })
+                            .size(CreoButtonSize::S)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.chat_panel_open = !this.chat_panel_open;
+                                cx.notify();
+                            })),
+                    ),
             )
     }
 
@@ -1047,7 +1093,7 @@ impl GfpShell {
             .unwrap_or_else(|| "案件未選択".to_string());
         let left_status = format!("{project_name} · {}", self.active_screen.label());
         let mode_glyph = if self.theme_dark { "◐" } else { "◑" };
-        let lpd8_connected = self.lpd8_device.is_some();
+        let lpd8_connected = self.rack_host.read(cx).hardware_enabled();
         let lpd8_hint = self.lpd8_last_status.clone();
 
         div()
@@ -1304,7 +1350,7 @@ impl GfpShell {
                                                 if this.active_project_id.as_deref()
                                                     != Some(pid_new.as_str())
                                                 {
-                                                    this.reset_cad_for_project(&pid_new);
+                                                    this.reset_cad_for_project(&pid_new, cx);
                                                     this.active_project_id = Some(pid_new.clone());
                                                     this.runtime.send(RuntimeCmd::AttachProject {
                                                         project_id: pid_new.clone(),
@@ -2146,6 +2192,18 @@ impl GfpShell {
                         ))
                     }),
             )
+            // Embedded LNX / LPD8 Rack dock（トグルで開閉）
+            .when(self.rack_open, |el| {
+                el.child(
+                    div()
+                        .h(logical_px(210.0))
+                        .flex_shrink_0()
+                        .border_t_1()
+                        .border_color(to_rgba(theme.surface_border_subtle))
+                        .bg(to_rgba(theme.surface_bg_subtle))
+                        .child(self.rack_host.clone()),
+                )
+            })
             // Bottom HUD bar
             .child(
                 div()
@@ -2580,6 +2638,7 @@ impl GfpShell {
                                         .on_click(
                                             cx.listener(move |this, _, _, cx| {
                                                 this.cad_material_slot = s;
+                                                this.sync_editor_host(cx);
                                                 cx.notify();
                                             }),
                                         )
@@ -2625,6 +2684,7 @@ impl GfpShell {
                                                             .finish = f;
                                                         this.cad_materials_dirty = true;
                                                         this.cad_frame_key = None;
+                                                        this.sync_editor_host(cx);
                                                         cx.notify();
                                                     }))
                                                 }),
@@ -2670,6 +2730,7 @@ impl GfpShell {
                                                             .apply_knob(idx, down);
                                                         this.cad_materials_dirty = true;
                                                         this.cad_frame_key = None;
+                                                        this.sync_editor_host(cx);
                                                         cx.notify();
                                                     })),
                                                 )
@@ -2702,6 +2763,7 @@ impl GfpShell {
                                                             .apply_knob(idx, up);
                                                         this.cad_materials_dirty = true;
                                                         this.cad_frame_key = None;
+                                                        this.sync_editor_host(cx);
                                                         cx.notify();
                                                     })),
                                                 ),
@@ -2745,6 +2807,7 @@ impl GfpShell {
                                                         this.cad_material_preset_idx = pi;
                                                         this.cad_materials_dirty = true;
                                                         this.cad_frame_key = None;
+                                                        this.sync_editor_host(cx);
                                                         cx.notify();
                                                     }))
                                                 }),
@@ -2765,6 +2828,7 @@ impl GfpShell {
                                                         MaterialParams::default_for(s);
                                                     this.cad_materials_dirty = true;
                                                     this.cad_frame_key = None;
+                                                    this.sync_editor_host(cx);
                                                     cx.notify();
                                                 })),
                                         )

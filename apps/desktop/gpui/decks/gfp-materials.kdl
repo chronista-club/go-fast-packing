@@ -1,0 +1,35 @@
+// Creo Inspector Bundled Deck — Go Fast Packing (gfp-gpui#0)
+// AKAI LPD8 mk2 / LNX 経由向け 3 Pages × 8 Slots（外壁・内壁・床・サッシの色と質感ライブ調整）。
+// `~/.config/creo/decks/gfp-materials.kdl` に書き出すと、再ビルドなしで即時ホットリロード上書きされます。
+deck "gfp-materials" title="GFP Materials" {
+    page "material" label="Material · 色と質感" {
+        knob "mat.hue" bind="mat.hue" lcd="HUE" accent="cyan"
+        knob "mat.saturation" bind="mat.saturation" lcd="SAT" accent="cyan"
+        knob "mat.lightness" bind="mat.lightness" lcd="LIGHT" accent="amber"
+        knob "mat.roughness" bind="mat.roughness" lcd="ROUGH" accent="mint"
+        knob "mat.grain" bind="mat.grain" lcd="GRAIN" accent="mint"
+        knob "mat.scale" bind="mat.scale" lcd="SCALE" accent="violet"
+        knob "mat.metallic" bind="mat.metallic" lcd="METAL" accent="blue"
+        knob "mat.finish" bind="mat.finish" lcd="FINISH" accent="rose"
+    }
+    page "slots" label="Pads · 部位 & 操作" {
+        trigger "action.slot_exterior" bind="action.slot_exterior" lcd="外壁" accent="cyan"
+        trigger "action.slot_interior" bind="action.slot_interior" lcd="内壁" accent="cyan"
+        trigger "action.slot_floor" bind="action.slot_floor" lcd="床" accent="amber"
+        trigger "action.slot_frame" bind="action.slot_frame" lcd="サッシ" accent="blue"
+        trigger "action.prev_preset" bind="action.prev_preset" lcd="PRESET -" accent="violet"
+        trigger "action.next_preset" bind="action.next_preset" lcd="PRESET +" accent="violet"
+        trigger "action.reset_slot" bind="action.reset_slot" lcd="RESET" accent="rose"
+        trigger "action.save_materials" bind="action.save_materials" lcd="SAVE" accent="emerald"
+    }
+    page "presets" label="Presets · 外壁プリセット" {
+        trigger "preset.0" bind="preset.0" lcd="白左官" accent="amber"
+        trigger "preset.1" bind="preset.1" lcd="RC打放" accent="cyan"
+        trigger "preset.2" bind="preset.2" lcd="黒ガルバ" accent="blue"
+        trigger "preset.3" bind="preset.3" lcd="ベージュ" accent="amber"
+        trigger "preset.4" bind="preset.4" lcd="チャコール" accent="violet"
+        trigger "preset.5" bind="preset.5" lcd="テラコッタ" accent="rose"
+        trigger "preset.6" bind="preset.6" lcd="ブルーG" accent="cyan"
+        trigger "action.save_materials" bind="action.save_materials" lcd="SAVE" accent="emerald"
+    }
+}

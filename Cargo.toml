@@ -54,10 +54,8 @@ reqwest = { version = "0.12", features = ["json", "rustls-tls"], default-feature
 # GFP の Blueprint / 案件正本は club-kdl 0.17。compose / edit は利用箇所で必要になった時に有効化する。
 unison = { version = "2.5.0", package = "club-unison" }
 club-kdl = "0.17"
-# kdl 6.6.0 (#151) 以降は v2_parser::base_node が子ブロック直後の空白（`} }` の間の空白等）を
-# before_terminator に保持せず破棄するため、cad-plan::edit の原文無損失往復（doc.to_string() == text）が壊れる。
-# 上流で修正されるまで 6.5.0 に固定する。
-kdl = "=6.5.0"
+# kdl 6.7.1 で #151 が修正され cad-plan::edit の原文無損失往復と creo-ui-inspector が両立する。
+kdl = "6.7"
 rmcp = { version = "3.5", features = ["server", "macros", "transport-io"] }
 
 # 平面図の png (cad-plan: resvg / tiny-skia)。下図 (頁の画像) を埋めた図は debug だと描画に 20〜40 秒

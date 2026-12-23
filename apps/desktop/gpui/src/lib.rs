@@ -2,7 +2,8 @@
 
 pub mod cad_viewport;
 pub mod chat_model;
-pub mod midi;
+pub mod editor_link;
+pub mod rack_host;
 pub mod runtime;
 pub mod shell;
 
@@ -16,6 +17,9 @@ const MIN_WIDTH: f32 = 960.0;
 const MIN_HEIGHT: f32 = 640.0;
 
 pub fn run() -> anyhow::Result<()> {
+    // QUIC (`lnx-client`) 接続のため aws-lc-rs CryptoProvider を起動時に 1 回登録する
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
@@ -23,10 +27,20 @@ pub fn run() -> anyhow::Result<()> {
         .init();
 
     let (handle, event_rx) = runtime::spawn_runtime()?;
+    let gear_shutdown_slot = rack_host::new_gear_shutdown_slot();
+    let quit_slot = gear_shutdown_slot.clone();
 
     application().run(move |cx| {
         cx.init_creo_ui();
         cx.set_creo_theme_id(chat_model::GfpTheme::OldSchool.creo_theme_id());
+
+        cx.on_app_quit(move |_cx| {
+            let slot = quit_slot.clone();
+            async move {
+                rack_host::shutdown_gear_slot_blocking(&slot);
+            }
+        })
+        .detach();
 
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
@@ -48,8 +62,9 @@ pub fn run() -> anyhow::Result<()> {
             ..Default::default()
         };
 
+        let slot_for_window = gear_shutdown_slot.clone();
         let open_task = cx.open_window(options, move |window, cx| {
-            cx.new(|cx| shell::GfpShell::new(handle, event_rx, window, cx))
+            cx.new(|cx| shell::GfpShell::new(handle, event_rx, slot_for_window, window, cx))
         });
         cx.spawn(async move |cx| {
             if let Err(err) = open_task.await {

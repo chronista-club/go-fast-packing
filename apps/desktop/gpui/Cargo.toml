@@ -24,6 +24,8 @@ gpui = { version = "0.3.0", default-features = false }
 gpui_platform = { version = "0.3.0", default-features = false, features = ["font-kit", "runtime_shaders"] }
 creo-ui = { git = "https://github.com/chronista-club/creo-ui.git", rev = "8e61d784ea4f0b0e983664c226b9843a86916b70" }
 creo-ui-gpui = { git = "https://github.com/chronista-club/creo-ui.git", rev = "8e61d784ea4f0b0e983664c226b9843a86916b70" }
+creo-ui-inspector = { git = "https://github.com/chronista-club/creo-ui.git", rev = "8e61d784ea4f0b0e983664c226b9843a86916b70", default-features = false, features = ["midi-io"] }
+rustls = { version = "0.23", features = ["aws-lc-rs"] }
 
 tokio = { workspace = true, features = ["rt-multi-thread", "sync", "time", "macros"] }
 async-channel = "2"
@@ -32,4 +34,7 @@ tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-midir = "0.10"
+
+# macOS CoreMIDI main-thread anchor before spawning GearBridge (same pattern as vp-app / mf-studio)
+[target.'cfg(target_os = "macos")'.dependencies]
+midir = "0.11"
