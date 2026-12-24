@@ -2200,8 +2200,9 @@ impl GfpShell {
             .when(self.rack_open, |el| {
                 el.child(
                     div()
-                        .h(logical_px(210.0))
+                        .h(logical_px(276.0))
                         .flex_shrink_0()
+                        .overflow_hidden()
                         .border_t_1()
                         .border_color(to_rgba(theme.surface_border_subtle))
                         .bg(to_rgba(theme.surface_bg_subtle))
