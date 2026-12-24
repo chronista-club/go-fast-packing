@@ -23,6 +23,7 @@ use creo_ui_gpui::{
     CreoEditorHost, CreoTextarea, CreoTheme, TextareaSubmitMode, logical_px, to_hsla, to_rgba,
 };
 use gfp_desktop_core::echoes::{EngineKind, ProjectRow};
+use gfp_desktop_core::estimate::SessionView;
 use gfp_desktop_core::phases::PhaseFacts;
 use gfp_desktop_core::plan_view::PlanView;
 use gfp_desktop_core::sources::{FileStatus, SourcesLedger};
@@ -54,6 +55,10 @@ use crate::docs_model::{
 use crate::editor_link::{
     GFP_DECK_KDL, GFP_LINK_PORT, apply_editor_field_update, gfp_editor_fields,
     gfp_editor_link_config, snapshot_field_values,
+};
+use crate::estimate_model::{
+    EstimateSessionRow, EstimateTab, confidence_badge, estimate_new_chat_prompt,
+    estimate_step_chat_prompt, format_jpy, format_qty, summarize_session,
 };
 use crate::rack_host::{GfpRackHost, SharedGearShutdownSlot};
 use crate::runtime::{RuntimeCmd, RuntimeEvent, RuntimeHandle};
@@ -135,6 +140,11 @@ pub struct GfpShell {
     docs_scanning: HashSet<String>,
     docs_errors: HashMap<String, String>,
     selected_source_path: Option<String>,
+    estimate_sessions: HashMap<String, Vec<EstimateSessionRow>>,
+    estimate_active: HashMap<String, SessionView>,
+    estimate_gens: HashMap<String, u64>,
+    estimate_errors: HashMap<String, String>,
+    estimate_tab: EstimateTab,
     cad_mode: CadViewMode,
     cad_floor: Option<String>,
     cad_label_mode: RoomLabelMode,
@@ -293,6 +303,11 @@ impl GfpShell {
             docs_scanning: HashSet::new(),
             docs_errors: HashMap::new(),
             selected_source_path: None,
+            estimate_sessions: HashMap::new(),
+            estimate_active: HashMap::new(),
+            estimate_gens: HashMap::new(),
+            estimate_errors: HashMap::new(),
+            estimate_tab: EstimateTab::Items,
             cad_mode: CadViewMode::Plan2d,
             cad_floor: None,
             cad_label_mode: RoomLabelMode::Hybrid,
@@ -457,6 +472,29 @@ impl GfpShell {
                     self.docs_errors.insert(project_id, err);
                 } else {
                     self.docs_errors.remove(&project_id);
+                }
+            }
+            RuntimeEvent::EstimateLoaded {
+                project_id,
+                generation,
+                sessions,
+                session,
+                error,
+            } => {
+                if self.estimate_gens.get(&project_id).copied().unwrap_or(0) > generation {
+                    return;
+                }
+                self.estimate_gens.insert(project_id.clone(), generation);
+                self.estimate_sessions.insert(project_id.clone(), sessions);
+                if let Some(s) = session {
+                    self.estimate_active.insert(project_id.clone(), *s);
+                } else {
+                    self.estimate_active.remove(&project_id);
+                }
+                if let Some(err) = error {
+                    self.estimate_errors.insert(project_id, err);
+                } else {
+                    self.estimate_errors.remove(&project_id);
                 }
             }
             RuntimeEvent::CadBundleLoaded {
@@ -1564,25 +1602,130 @@ impl GfpShell {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         match self.active_screen {
-            ScreenId::Cad => return self.render_cad_stage(theme, window, cx).into_any_element(),
-            ScreenId::Sources => return self.render_sources_stage(theme, cx).into_any_element(),
-            ScreenId::Delivery => return self.render_delivery_stage(theme, cx).into_any_element(),
-            ScreenId::Home | ScreenId::Estimate => {}
+            ScreenId::Home => self.render_home_stage(theme, cx).into_any_element(),
+            ScreenId::Sources => self.render_sources_stage(theme, cx).into_any_element(),
+            ScreenId::Cad => self.render_cad_stage(theme, window, cx).into_any_element(),
+            ScreenId::Estimate => self.render_estimate_stage(theme, cx).into_any_element(),
+            ScreenId::Delivery => self.render_delivery_stage(theme, cx).into_any_element(),
         }
-        let project = self.active_project();
-        let plan_summary = self
-            .active_project_id
+    }
+
+    fn render_home_stage(&mut self, theme: &CreoTheme, cx: &mut Context<Self>) -> impl IntoElement {
+        let project_id = self.active_project_id.clone();
+        let project_name = self
+            .active_project()
+            .map(|p| p.name.clone())
+            .unwrap_or_else(|| "案件未選択".to_string());
+
+        let ledger = project_id
             .as_deref()
-            .and_then(|id| self.plans.get(id))
-            .map(|view| {
-                if let Some(doc) = view.documents.first() {
-                    let floor_count = doc.floors.len().max(doc.sheets.len());
-                    format!("{}（{} 階分の図面を検出）", doc.path, floor_count)
-                } else {
-                    "図面文書（plan.gfp）はまだありません".to_string()
-                }
-            })
-            .unwrap_or_else(|| "図面読取待機中…".to_string());
+            .and_then(|id| self.sources_ledgers.get(id));
+        let latest_snap = ledger.and_then(|l| l.latest());
+        let src_files = latest_snap.map_or(0, |s| s.files.len());
+        let src_sheets = latest_snap.map_or(0, |s| s.sheets.len());
+
+        let bundle = self.active_cad_bundle();
+        let cad_floors = bundle.map_or(0, |b| b.floors.len());
+        let cad_warnings = bundle.map_or(0, |b| b.warnings.len());
+        let cad_has_site = bundle.is_some_and(|b| b.site.is_some());
+
+        let plan = project_id.as_deref().and_then(|id| self.plans.get(id));
+        let phases = project_id
+            .as_deref()
+            .and_then(|id| self.phase_facts.get(id));
+        let (cad_exports, est_sessions, deliveries) = deliverables_counts(plan, phases);
+
+        let est_summary = project_id
+            .as_deref()
+            .and_then(|id| self.estimate_active.get(id))
+            .map(summarize_session);
+
+        let pid_folder = project_id.clone();
+        let pid_refresh = project_id.clone();
+
+        let step_row = |id: &'static str,
+                        eyebrow: &'static str,
+                        title: &'static str,
+                        summary: String,
+                        btn_label: &'static str,
+                        target: ScreenId,
+                        cx: &mut Context<Self>| {
+            div()
+                .id(id)
+                .flex()
+                .items_center()
+                .justify_between()
+                .px(logical_px(14.0))
+                .py(logical_px(12.0))
+                .border_b_1()
+                .border_color(to_rgba(theme.surface_border_subtle))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(logical_px(3.0))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(logical_px(8.0))
+                                .child(
+                                    div()
+                                        .text_size(logical_px(10.0))
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_color(to_rgba(theme.text_tertiary))
+                                        .child(eyebrow),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(logical_px(14.0))
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_color(to_rgba(theme.text_primary))
+                                        .child(title),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .text_size(logical_px(12.0))
+                                .text_color(to_rgba(theme.text_secondary))
+                                .child(summary),
+                        ),
+                )
+                .child(
+                    CreoButton::new(SharedString::from(format!("{id}-btn")), btn_label)
+                        .variant(CreoButtonVariant::Ghost)
+                        .size(CreoButtonSize::S)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.active_screen = target;
+                            cx.notify();
+                        })),
+                )
+        };
+
+        let s1 = if latest_snap.is_some() {
+            format!("受領ファイル {src_files} 件 · シート索引 {src_sheets} 件")
+        } else {
+            "受領資料はまだスキャンされていません".to_string()
+        };
+        let s2 = if cad_floors > 0 {
+            format!(
+                "{cad_floors} 階分の図面 · 注意 {cad_warnings} 件 · 周辺環境 {}",
+                if cad_has_site { "あり" } else { "未設定" }
+            )
+        } else {
+            "図面文書（GFP/plan.gfp）はまだありません".to_string()
+        };
+        let s3 = match &est_summary {
+            Some(sum) => format!(
+                "積算案 {est_sessions} 件 · 試算合計 {} · 明細 {} 件 · 未確定確認 {} 件",
+                format_jpy(sum.total_jpy),
+                sum.item_count,
+                sum.pending_confirmations,
+            ),
+            None if est_sessions == 0 => "積算案はまだありません（未作成）".to_string(),
+            None => format!("積算案 {est_sessions} 件（詳細読取中…）"),
+        };
+        let s4 = format!("CAD 清書物 {cad_exports} 件 · 納品台帳の積算 CSV {deliveries} 件");
 
         div()
             .flex()
@@ -1590,53 +1733,664 @@ impl GfpShell {
             .flex_1()
             .min_w(px(0.0))
             .h_full()
-            .p(logical_px(20.0))
-            .gap(logical_px(14.0))
             .bg(to_rgba(theme.surface_bg_base))
-            .child(
-                div()
-                    .text_size(logical_px(18.0))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .text_color(to_rgba(theme.text_primary))
-                    .child(format!(
-                        "{} — {}",
-                        project.map(|p| p.name.as_str()).unwrap_or("Go Fast Packing"),
-                        self.active_screen.label()
-                    )),
-            )
+            // ヘッダ
             .child(
                 div()
                     .flex()
-                    .flex_col()
-                    .p(logical_px(16.0))
-                    .gap(logical_px(8.0))
-                    .rounded(px(10.0))
-                    .bg(to_rgba(theme.surface_bg_subtle))
-                    .border_1()
+                    .items_center()
+                    .justify_between()
+                    .px(logical_px(16.0))
+                    .py(logical_px(10.0))
+                    .border_b_1()
                     .border_color(to_rgba(theme.surface_border_subtle))
+                    .bg(to_rgba(theme.surface_bg_subtle))
                     .child(
                         div()
-                            .text_size(logical_px(12.0))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(to_rgba(theme.text_secondary))
-                            .child("Design 50 — GPUI ネイティブシェル"),
-                    )
-                    .child(
-                        div()
-                            .text_size(logical_px(13.0))
-                            .text_color(to_rgba(theme.text_primary))
-                            .child(format!("図面状況: {plan_summary}")),
-                    )
-                    .child(
-                        div()
-                            .text_size(logical_px(12.0))
-                            .text_color(to_rgba(theme.text_tertiary))
+                            .flex()
+                            .flex_col()
+                            .gap(logical_px(2.0))
                             .child(
-                                "上部ナビの「CAD」から cad-render (wgpu) 2D ビューポートを開けます（Phase 3〜4 で資料・積算・納品を順次移植予定）。",
+                                div()
+                                    .text_size(logical_px(14.0))
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(to_rgba(theme.text_primary))
+                                    .child(format!("{project_name} — 案件ホーム")),
+                            )
+                            .child(
+                                div()
+                                    .text_size(logical_px(11.0))
+                                    .text_color(to_rgba(theme.text_secondary))
+                                    .child("資料 → CAD → 積算 → 成果品・納品の一貫ワークフロー"),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(logical_px(6.0))
+                            .child(
+                                CreoButton::new("home-open-folder", "案件フォルダを開く")
+                                    .variant(CreoButtonVariant::Ghost)
+                                    .size(CreoButtonSize::S)
+                                    .on_click(cx.listener(move |this, _, _, _| {
+                                        if let Some(pid) = pid_folder.clone() {
+                                            this.runtime.send(RuntimeCmd::RevealInFinder {
+                                                project_id: pid,
+                                                rel_path: String::new(),
+                                            });
+                                        }
+                                    })),
+                            )
+                            .child(
+                                CreoButton::new("home-refresh", "更新")
+                                    .variant(CreoButtonVariant::Ghost)
+                                    .size(CreoButtonSize::S)
+                                    .on_click(cx.listener(move |this, _, _, _| {
+                                        if let Some(pid) = pid_refresh.clone() {
+                                            this.runtime
+                                                .send(RuntimeCmd::ReloadCad { project_id: pid });
+                                        }
+                                    })),
                             ),
                     ),
             )
-            .into_any_element()
+            // 4 STEP リスト
+            .child(
+                div()
+                    .id("home-workflow-list")
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .overflow_y_scroll()
+                    .child(step_row(
+                        "home-step-sources",
+                        "STEP 1",
+                        "資料",
+                        s1,
+                        "資料を開く",
+                        ScreenId::Sources,
+                        cx,
+                    ))
+                    .child(step_row(
+                        "home-step-cad",
+                        "STEP 2",
+                        "CAD（2D / 3D）",
+                        s2,
+                        "CAD を開く",
+                        ScreenId::Cad,
+                        cx,
+                    ))
+                    .child(step_row(
+                        "home-step-estimate",
+                        "STEP 3",
+                        "積算",
+                        s3,
+                        "積算を開く",
+                        ScreenId::Estimate,
+                        cx,
+                    ))
+                    .child(step_row(
+                        "home-step-delivery",
+                        "STEP 4",
+                        "成果品・納品",
+                        s4,
+                        "成果品を開く",
+                        ScreenId::Delivery,
+                        cx,
+                    )),
+            )
+    }
+
+    fn render_estimate_stage(
+        &mut self,
+        theme: &CreoTheme,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let project_id = self.active_project_id.clone();
+        let project_name = self
+            .active_project()
+            .map(|p| p.name.clone())
+            .unwrap_or_else(|| "案件未選択".to_string());
+        let sessions = project_id
+            .as_deref()
+            .and_then(|id| self.estimate_sessions.get(id))
+            .cloned()
+            .unwrap_or_default();
+        let active_session = project_id
+            .as_deref()
+            .and_then(|id| self.estimate_active.get(id))
+            .cloned();
+        let error = project_id
+            .as_deref()
+            .and_then(|id| self.estimate_errors.get(id))
+            .cloned();
+        let active_tab = self.estimate_tab;
+        let summary = active_session.as_ref().map(summarize_session);
+
+        let pid_refresh = project_id.clone();
+        let pid_chat = project_id.clone().unwrap_or_default();
+        let active_for_chat = active_session.clone();
+
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w(px(0.0))
+            .h_full()
+            .bg(to_rgba(theme.surface_bg_base))
+            // ヘッダバー
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .px(logical_px(16.0))
+                    .py(logical_px(10.0))
+                    .border_b_1()
+                    .border_color(to_rgba(theme.surface_border_subtle))
+                    .bg(to_rgba(theme.surface_bg_subtle))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(logical_px(2.0))
+                            .child(
+                                div()
+                                    .text_size(logical_px(14.0))
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(to_rgba(theme.text_primary))
+                                    .child(format!("{project_name} — 積算")),
+                            )
+                            .child(
+                                div()
+                                    .text_size(logical_px(11.0))
+                                    .text_color(to_rgba(theme.text_secondary))
+                                    .child(match (&active_session, &summary) {
+                                        (Some(s), Some(sum)) => format!(
+                                            "保存版 {} · 試算合計 {} · 明細 {} 件（確定 {}） · 未確定確認 {} 件 · 指摘 {} 件",
+                                            s.revision,
+                                            format_jpy(sum.total_jpy),
+                                            sum.item_count,
+                                            sum.confirmed_item_count,
+                                            sum.pending_confirmations,
+                                            sum.flag_count,
+                                        ),
+                                        _ => "この案件の積算案はまだありません".to_string(),
+                                    }),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(logical_px(6.0))
+                            .child(
+                                CreoButton::new("estimate-refresh", "更新")
+                                    .variant(CreoButtonVariant::Ghost)
+                                    .size(CreoButtonSize::S)
+                                    .on_click(cx.listener(move |this, _, _, _| {
+                                        if let Some(pid) = pid_refresh.clone() {
+                                            let cur_id = this
+                                                .estimate_active
+                                                .get(&pid)
+                                                .map(|s| s.id.clone());
+                                            this.runtime.send(RuntimeCmd::LoadEstimate {
+                                                project_id: pid,
+                                                session_id: cur_id,
+                                            });
+                                        }
+                                    })),
+                            )
+                            .child(
+                                CreoButton::new("estimate-open-delivery", "成果品・納品を開く")
+                                    .variant(CreoButtonVariant::Ghost)
+                                    .size(CreoButtonSize::S)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.active_screen = ScreenId::Delivery;
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                CreoButton::new("estimate-ask-chat", "チャットで頼む")
+                                    .variant(CreoButtonVariant::Primary)
+                                    .size(CreoButtonSize::S)
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        let draft = match &active_for_chat {
+                                            Some(s) => {
+                                                estimate_step_chat_prompt(&pid_chat, s, active_tab)
+                                            }
+                                            None => estimate_new_chat_prompt(&pid_chat),
+                                        };
+                                        this.insert_draft_into_composer(draft, window, cx);
+                                    })),
+                            ),
+                    ),
+            )
+            // 免責バナー（DISCLAIMER.md 境界）
+            .child(
+                div()
+                    .px(logical_px(16.0))
+                    .py(logical_px(7.0))
+                    .border_b_1()
+                    .border_color(to_rgba(theme.surface_border_subtle))
+                    .text_size(logical_px(11.0))
+                    .text_color(to_rgba(theme.text_tertiary))
+                    .child(
+                        "表示される数量・金額・確認状況は試算・作業中の値であり、数量確定・金額確定・有資格者の承認を意味しません。",
+                    ),
+            )
+            .when_some(error, |el, err| {
+                el.child(
+                    div()
+                        .px(logical_px(16.0))
+                        .py(logical_px(8.0))
+                        .bg(to_rgba(theme.semantic_error_subtle))
+                        .text_size(logical_px(12.0))
+                        .text_color(to_rgba(theme.semantic_error_text))
+                        .child(err),
+                )
+            })
+            // 積算案切替バー（複数案がある場合）
+            .when(sessions.len() > 1, |el| {
+                let cur_id = active_session.as_ref().map(|s| s.id.as_str());
+                el.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(logical_px(6.0))
+                        .px(logical_px(16.0))
+                        .py(logical_px(6.0))
+                        .border_b_1()
+                        .border_color(to_rgba(theme.surface_border_subtle))
+                        .children(sessions.iter().enumerate().map(|(i, row)| {
+                            let selected = cur_id == Some(row.id.as_str());
+                            let label = if row.project_name.trim().is_empty() {
+                                format!("{} (v{})", row.id, row.revision)
+                            } else {
+                                format!("{} (v{})", row.project_name, row.revision)
+                            };
+                            let pid_sel = project_id.clone();
+                            let sid = row.id.clone();
+                            CreoButton::new(SharedString::from(format!("est-sess-{i}")), label)
+                                .variant(if selected {
+                                    CreoButtonVariant::Primary
+                                } else {
+                                    CreoButtonVariant::Ghost
+                                })
+                                .size(CreoButtonSize::S)
+                                .on_click(cx.listener(move |this, _, _, _| {
+                                    if let Some(pid) = pid_sel.clone() {
+                                        this.runtime.send(RuntimeCmd::LoadEstimate {
+                                            project_id: pid,
+                                            session_id: Some(sid.clone()),
+                                        });
+                                    }
+                                }))
+                        })),
+                )
+            })
+            // タブバー
+            .when(active_session.is_some(), |el| {
+                let sum = summary.clone().unwrap_or_default();
+                el.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(logical_px(6.0))
+                        .px(logical_px(16.0))
+                        .py(logical_px(8.0))
+                        .border_b_1()
+                        .border_color(to_rgba(theme.surface_border_subtle))
+                        .children(EstimateTab::ALL.into_iter().map(|tab| {
+                            let count = match tab {
+                                EstimateTab::Items => sum.item_count,
+                                EstimateTab::Confirmations => sum.pending_confirmations,
+                                EstimateTab::Flags => sum.flag_count,
+                                EstimateTab::Premises => sum.premise_count,
+                            };
+                            let active = active_tab == tab;
+                            CreoButton::new(
+                                SharedString::from(format!("est-tab-{}", tab.label())),
+                                format!("{} ({count})", tab.label()),
+                            )
+                            .variant(if active {
+                                CreoButtonVariant::Primary
+                            } else {
+                                CreoButtonVariant::Ghost
+                            })
+                            .size(CreoButtonSize::S)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.estimate_tab = tab;
+                                cx.notify();
+                            }))
+                        })),
+                )
+            })
+            // 本体スクロール領域
+            .child(
+                div()
+                    .id("estimate-scroll")
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .overflow_y_scroll()
+                    .p(logical_px(16.0))
+                    .gap(logical_px(16.0))
+                    .when_none(&active_session, |el| {
+                        el.child(
+                            div()
+                                .text_size(logical_px(12.0))
+                                .text_color(to_rgba(theme.text_tertiary))
+                                .child(
+                                    "この案件の積算案はまだありません。右上の「チャットで頼む」から Agent に積算案の作成を依頼できます。",
+                                ),
+                        )
+                    })
+                    .when_some(active_session, |el, session| {
+                        let sum = summary.unwrap_or_default();
+                        match active_tab {
+                            EstimateTab::Items => el
+                                // 工種別小計
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .gap(logical_px(4.0))
+                                        .child(
+                                            div()
+                                                .pb(logical_px(4.0))
+                                                .border_b_1()
+                                                .border_color(to_rgba(theme.surface_border_subtle))
+                                                .text_size(logical_px(12.0))
+                                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                .text_color(to_rgba(theme.text_secondary))
+                                                .child(format!(
+                                                    "工種別小計（合計 {}）",
+                                                    format_jpy(sum.total_jpy)
+                                                )),
+                                        )
+                                        .children(sum.categories.iter().enumerate().map(
+                                            |(i, cat)| {
+                                                div()
+                                                    .id(SharedString::from(format!("est-cat-{i}")))
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_between()
+                                                    .py(logical_px(4.0))
+                                                    .border_b_1()
+                                                    .border_color(to_rgba(
+                                                        theme.surface_border_subtle,
+                                                    ))
+                                                    .text_size(logical_px(12.0))
+                                                    .child(
+                                                        div()
+                                                            .text_color(to_rgba(theme.text_primary))
+                                                            .child(format!(
+                                                                "{}（{} 件）",
+                                                                cat.category, cat.count
+                                                            )),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .font_weight(
+                                                                gpui::FontWeight::SEMIBOLD,
+                                                            )
+                                                            .text_color(to_rgba(theme.text_primary))
+                                                            .child(format_jpy(cat.amount_jpy)),
+                                                    )
+                                            },
+                                        )),
+                                )
+                                // 明細一覧
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .gap(logical_px(2.0))
+                                        .child(
+                                            div()
+                                                .pb(logical_px(4.0))
+                                                .border_b_1()
+                                                .border_color(to_rgba(theme.surface_border_subtle))
+                                                .text_size(logical_px(12.0))
+                                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                .text_color(to_rgba(theme.text_secondary))
+                                                .child(format!("明細一覧（{} 件）", session.items.len())),
+                                        )
+                                        .children(session.items.iter().enumerate().map(|(i, it)| {
+                                            div()
+                                                .id(SharedString::from(format!("est-item-{i}")))
+                                                .flex()
+                                                .items_center()
+                                                .justify_between()
+                                                .py(logical_px(6.0))
+                                                .border_b_1()
+                                                .border_color(to_rgba(theme.surface_border_subtle))
+                                                .child(
+                                                    div()
+                                                        .flex()
+                                                        .flex_col()
+                                                        .gap(logical_px(2.0))
+                                                        .child(
+                                                            div()
+                                                                .flex()
+                                                                .items_center()
+                                                                .gap(logical_px(8.0))
+                                                                .text_size(logical_px(12.0))
+                                                                .child(
+                                                                    div()
+                                                                        .text_color(to_rgba(
+                                                                            theme.text_tertiary,
+                                                                        ))
+                                                                        .child(it.category.clone()),
+                                                                )
+                                                                .child(
+                                                                    div()
+                                                                        .font_weight(
+                                                                            gpui::FontWeight::SEMIBOLD,
+                                                                        )
+                                                                        .text_color(to_rgba(
+                                                                            theme.text_primary,
+                                                                        ))
+                                                                        .child(it.name.clone()),
+                                                                )
+                                                                .child(
+                                                                    div()
+                                                                        .text_size(logical_px(10.0))
+                                                                        .text_color(to_rgba(
+                                                                            theme.text_secondary,
+                                                                        ))
+                                                                        .child(confidence_badge(
+                                                                            &it.confidence,
+                                                                        )),
+                                                                ),
+                                                        )
+                                                        .child(
+                                                            div()
+                                                                .text_size(logical_px(11.0))
+                                                                .text_color(to_rgba(
+                                                                    theme.text_tertiary,
+                                                                ))
+                                                                .child(format!(
+                                                                    "{} {} × {} {}",
+                                                                    format_qty(
+                                                                        it.quantity,
+                                                                        it.quantity_decimal
+                                                                            .as_deref(),
+                                                                    ),
+                                                                    it.unit,
+                                                                    format_jpy(it.unit_price),
+                                                                    if it.spec.trim().is_empty() {
+                                                                        String::new()
+                                                                    } else {
+                                                                        format!("· {}", it.spec)
+                                                                    },
+                                                                )),
+                                                        ),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_size(logical_px(12.0))
+                                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                        .text_color(to_rgba(theme.text_primary))
+                                                        .child(format_jpy(it.amount)),
+                                                )
+                                        })),
+                                ),
+                            EstimateTab::Confirmations => el
+                                .when(session.confirmations.is_empty(), |d| {
+                                    d.child(
+                                        div()
+                                            .text_size(logical_px(12.0))
+                                            .text_color(to_rgba(theme.text_tertiary))
+                                            .child("確認事項はありません。"),
+                                    )
+                                })
+                                .children(session.confirmations.iter().enumerate().map(|(i, c)| {
+                                    let status = match &c.answer {
+                                        Some(ans) => format!("回答済: {}", ans.text),
+                                        None => "未回答".to_string(),
+                                    };
+                                    div()
+                                        .id(SharedString::from(format!("est-conf-{i}")))
+                                        .flex()
+                                        .flex_col()
+                                        .gap(logical_px(3.0))
+                                        .py(logical_px(8.0))
+                                        .border_b_1()
+                                        .border_color(to_rgba(theme.surface_border_subtle))
+                                        .child(
+                                            div()
+                                                .text_size(logical_px(12.0))
+                                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                .text_color(to_rgba(theme.text_primary))
+                                                .child(c.question.clone()),
+                                        )
+                                        .when(!c.evidence.trim().is_empty(), |d| {
+                                            d.child(
+                                                div()
+                                                    .text_size(logical_px(11.0))
+                                                    .text_color(to_rgba(theme.text_secondary))
+                                                    .child(format!("根拠: {}", c.evidence)),
+                                            )
+                                        })
+                                        .child(
+                                            div()
+                                                .text_size(logical_px(11.0))
+                                                .text_color(if c.answer.is_none() {
+                                                    to_rgba(theme.semantic_error_text)
+                                                } else {
+                                                    to_rgba(theme.text_tertiary)
+                                                })
+                                                .child(status),
+                                        )
+                                })),
+                            EstimateTab::Flags => el
+                                .when(session.flags.is_empty(), |d| {
+                                    d.child(
+                                        div()
+                                            .text_size(logical_px(12.0))
+                                            .text_color(to_rgba(theme.text_tertiary))
+                                            .child("クロスチェック指摘はありません。"),
+                                    )
+                                })
+                                .children(session.flags.iter().enumerate().map(|(i, f)| {
+                                    div()
+                                        .id(SharedString::from(format!("est-flag-{i}")))
+                                        .flex()
+                                        .flex_col()
+                                        .gap(logical_px(2.0))
+                                        .py(logical_px(8.0))
+                                        .border_b_1()
+                                        .border_color(to_rgba(theme.surface_border_subtle))
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap(logical_px(8.0))
+                                                .text_size(logical_px(11.0))
+                                                .child(
+                                                    div()
+                                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                        .text_color(to_rgba(
+                                                            theme.semantic_error_text,
+                                                        ))
+                                                        .child(f.severity.to_uppercase()),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_color(to_rgba(theme.text_tertiary))
+                                                        .child(f.check.clone()),
+                                                ),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_size(logical_px(12.0))
+                                                .text_color(to_rgba(theme.text_primary))
+                                                .child(f.message.clone()),
+                                        )
+                                })),
+                            EstimateTab::Premises => el
+                                .child(
+                                    div()
+                                        .pb(logical_px(6.0))
+                                        .border_b_1()
+                                        .border_color(to_rgba(theme.surface_border_subtle))
+                                        .text_size(logical_px(12.0))
+                                        .text_color(to_rgba(theme.text_secondary))
+                                        .child(format!(
+                                            "積算方針: {} · 前提条件 {} 件（採用 {} 件）",
+                                            if sum.strategy_confirmed {
+                                                "確認済"
+                                            } else if session.strategy.is_some() {
+                                                "下書き"
+                                            } else {
+                                                "未作成"
+                                            },
+                                            sum.premise_count,
+                                            sum.adopted_premise_count,
+                                        )),
+                                )
+                                .when(session.premises.is_empty(), |d| {
+                                    d.child(
+                                        div()
+                                            .text_size(logical_px(12.0))
+                                            .text_color(to_rgba(theme.text_tertiary))
+                                            .child("前提条件はまだ登録されていません。"),
+                                    )
+                                })
+                                .children(session.premises.iter().enumerate().map(|(i, p)| {
+                                    div()
+                                        .id(SharedString::from(format!("est-prem-{i}")))
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .py(logical_px(6.0))
+                                        .border_b_1()
+                                        .border_color(to_rgba(theme.surface_border_subtle))
+                                        .child(
+                                            div()
+                                                .text_size(logical_px(12.0))
+                                                .text_color(to_rgba(theme.text_primary))
+                                                .child(p.draft.title.clone()),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_size(logical_px(11.0))
+                                                .text_color(to_rgba(theme.text_secondary))
+                                                .child(if p.adopted.is_some() {
+                                                    "採用済"
+                                                } else {
+                                                    "案"
+                                                }),
+                                        )
+                                })),
+                        }
+                    }),
+            )
     }
 
     fn render_sources_stage(
