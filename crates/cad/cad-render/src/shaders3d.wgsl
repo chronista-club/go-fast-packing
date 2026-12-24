@@ -22,6 +22,8 @@ struct Frame3dUniform {
     ambient_params: vec4<f32>,
     // xyz = building bounds center (mm), w = building radius (mm)
     scene_center: vec4<f32>,
+    // x = night_factor (0..1), y = true_elevation_deg, z = interior_glow (0..1), w = sun_disk_vis (0..1)
+    atmosphere: vec4<f32>,
     // ライブマテリアル（部位別: rgb = sRGB color, w = finish_id / x=rough, y=grain, z=scale, w=metallic）
     ext_color: vec4<f32>,
     ext_params: vec4<f32>,
@@ -129,37 +131,58 @@ fn eval_sky(dir: vec3<f32>, include_sun_disk: bool) -> vec3<f32> {
     let sun_elev = clamp(l.z, 0.0, 1.0);
     let up = clamp(d.z, 0.0, 1.0);
 
-    // 太陽高度に応じた天頂色と地平線色（朝・昼・夕）
+    // 太陽高度に応じた天頂色と地平線色（昼 → 茜空/薄明 → 紺碧の夜空）
     let evening = u.ambient_params.w;
+    let night = u.atmosphere.x;
+    let disk_vis = u.atmosphere.w;
+
     let zenith_day = vec3<f32>(0.16, 0.36, 0.72);
     let horizon_day = vec3<f32>(0.76, 0.85, 0.94);
     let zenith_eve = vec3<f32>(0.10, 0.16, 0.38);
     let horizon_eve = vec3<f32>(0.96, 0.56, 0.34);
+    let zenith_night = vec3<f32>(0.012, 0.022, 0.062);
+    let horizon_night = vec3<f32>(0.048, 0.068, 0.132);
 
-    let zenith = mix(zenith_day, zenith_eve, evening);
-    let horizon = mix(horizon_day, horizon_eve, evening);
+    let zenith = mix(mix(zenith_day, zenith_eve, evening), zenith_night, night);
+    let horizon = mix(mix(horizon_day, horizon_eve, evening), horizon_night, night);
 
     // Rayleigh 高度グラデーション
     let t = pow(up, 0.48);
     var sky = mix(horizon, zenith, t);
 
-    // 地平線付近の薄い大気ヘイズ
+    // 地平線付近の薄い大気ヘイズ（夜間は都市の淡いスカイグロー）
     let haze = exp(-abs(d.z) * 10.0);
-    sky = mix(sky, horizon * 1.06, haze * 0.45);
+    sky = mix(sky, horizon * 1.06, haze * mix(0.45, 0.25, night));
 
-    // Mie 太陽散乱グロー
+    // Mie 太陽散乱グロー（地平線下は残照のみ残し、完全な夜では消す）
     let cos_theta = max(dot(d, l), 0.0);
+    let mie_strength = max(disk_vis, evening * 0.45) * (1.0 - night * 0.85);
     let mie_wide = pow(cos_theta, 6.0) * (0.28 + 0.35 * evening);
-    let mie_tight = pow(cos_theta, 64.0) * 0.65;
-    sky = sky + u.sun_color.rgb * (mie_wide + mie_tight) * (0.6 + 0.4 * sun_elev);
+    let mie_tight = pow(cos_theta, 64.0) * 0.65 * disk_vis;
+    sky = sky + u.sun_color.rgb * (mie_wide + mie_tight) * (0.6 + 0.4 * sun_elev) * mie_strength;
 
-    if include_sun_disk {
+    if include_sun_disk && disk_vis > 0.001 {
         let disk = smoothstep(0.9992, 0.99985, cos_theta);
-        sky = sky + u.sun_color.rgb * disk * 5.0;
+        sky = sky + u.sun_color.rgb * disk * 5.0 * disk_vis;
+    }
+
+    // 夜間の上空に控えめな星空（決定論的セルハッシュ）
+    if include_sun_disk && night > 0.25 && d.z > 0.06 {
+        let star_uv = d.xy / max(d.z + 0.35, 0.35) * 92.0;
+        let cell = floor(star_uv);
+        let local = fract(star_uv) - 0.5;
+        let rnd = hash21(cell);
+        if rnd > 0.986 {
+            let dist = length(local);
+            let sparkle = 1.0 - smoothstep(0.03, 0.22, dist);
+            let fade = smoothstep(0.25, 0.85, night) * smoothstep(0.06, 0.32, d.z);
+            let star_tint = mix(vec3<f32>(0.85, 0.90, 1.0), vec3<f32>(1.0, 0.92, 0.80), fract(rnd * 73.1));
+            sky = sky + star_tint * sparkle * fade * 0.95;
+        }
     }
 
     // 地平線下は落ち着いた外構グラウンド色へ自然フェード
-    let below = smoothstep(0.02, -0.18, d.z);
+    let below = 1.0 - smoothstep(-0.18, 0.02, d.z);
     let earth = mix(horizon * 0.55, u.ground_color.rgb * 0.75, clamp(-d.z * 3.0, 0.0, 1.0));
     return mix(sky, earth, below);
 }
@@ -381,8 +404,8 @@ fn eval_photoreal_material(
         m.albedo = int_base * (1.0 - 0.04 * grain_in + weave);
         m.roughness = clamp(u.int_params.x, 0.12, 0.98);
         m.metallic = clamp(u.int_params.w, 0.0, 0.95);
-        let eve = u.ambient_params.w;
-        m.emissive = vec3<f32>(1.0, 0.72, 0.42) * eve * 0.14;
+        let glow = u.atmosphere.z;
+        m.emissive = vec3<f32>(1.0, 0.73, 0.40) * glow * 0.48;
     } else if mat_id == 3 {
         // フローリング（ライブ調整対応：150mm × 900mm プランク）
         let fl_base = srgb_to_linear(u.floor_color.rgb);
@@ -411,8 +434,8 @@ fn eval_photoreal_material(
         m.roughness = clamp(rough_in + (plank_seed - 0.5) * 0.16 + (1.0 - seam) * 0.35, 0.12, 0.96);
         m.metallic = clamp(u.floor_params.w, 0.0, 0.95);
         m.ao = base_ao * mix(0.65, 1.0, seam);
-        let eve = u.ambient_params.w;
-        m.emissive = vec3<f32>(1.0, 0.68, 0.36) * eve * 0.08;
+        let glow = u.atmosphere.z;
+        m.emissive = vec3<f32>(1.0, 0.70, 0.36) * glow * 0.28;
     } else if mat_id == 4 {
         // 水回り 300mm セラミックタイル
         let tile = 300.0;
@@ -426,6 +449,7 @@ fn eval_photoreal_material(
         let var_c = mix(0.95, 1.04, hash21(id));
         m.albedo = mix(base_albedo * 0.55, base_albedo * var_c, grout);
         m.roughness = mix(0.88, 0.20, grout);
+        m.emissive = vec3<f32>(1.0, 0.80, 0.56) * u.atmosphere.z * 0.22;
     } else if mat_id == 5 {
         // 畳（900mm × 1800mm + イグサ織目）
         let lx = fract(world_pos.x / 900.0);
@@ -435,6 +459,7 @@ fn eval_photoreal_material(
         let rush = base_albedo * (1.0 + weave);
         m.albedo = mix(vec3<f32>(0.08, 0.12, 0.09), rush, heri);
         m.roughness = 0.82;
+        m.emissive = vec3<f32>(1.0, 0.74, 0.42) * u.atmosphere.z * 0.26;
     } else if mat_id == 6 {
         // バルコニー・ポーチ大判石タイル（600mm）
         let stone = 600.0;
@@ -621,11 +646,14 @@ fn glass_fs(in: MeshOut) -> @location(0) vec4<f32> {
     let glint = pow(ndoth, 110.0) * u.sun_color.rgb * u.sun_dir.w * 1.05;
 
     let tint = srgb_to_linear(in.color.rgb);
-    // 夕景の写実パースでは窓の奥からほのかな室内暖色光が滲む
-    let eve_interior = vec3<f32>(1.0, 0.70, 0.36) * u.ambient_params.w * select(0.0, 0.24, is_photoreal);
-    let linear_rgb = (mix(tint + eve_interior, env_color, fresnel * 0.78) + glint) * u.ambient_params.z;
+    // 夕景〜夜間の写実パースでは窓の奥から暖かい室内照明が溢れ、夜間はガラスの環境反射を抑えて室内を見せる
+    let glow = u.atmosphere.z;
+    let night = u.atmosphere.x;
+    let interior_light = vec3<f32>(1.0, 0.72, 0.36) * glow * select(0.12, 0.62, is_photoreal);
+    let refl_weight = fresnel * mix(0.78, 0.34, night);
+    let linear_rgb = (mix(tint + interior_light, env_color, refl_weight) + glint * u.atmosphere.w) * u.ambient_params.z;
     let srgb = linear_to_srgb(aces_tonemap(linear_rgb));
-    let alpha = clamp(in.color.a + fresnel * 0.46, 0.16, 0.90);
+    let alpha = clamp(in.color.a + fresnel * mix(0.46, 0.22, night) + glow * 0.14, 0.18, 0.90);
     return vec4<f32>(srgb * alpha, alpha);
 }
 

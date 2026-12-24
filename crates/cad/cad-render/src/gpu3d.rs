@@ -25,6 +25,8 @@ struct Frame3dUniform {
     ground_color: [f32; 4],
     ambient_params: [f32; 4],
     scene_center: [f32; 4],
+    // 大気・夜景制御: [night_factor, true_elevation_deg, interior_glow, sun_disk_vis]
+    atmosphere: [f32; 4],
     // ライブマテリアル（部位別: [srgb.r, srgb.g, srgb.b, finish_id] / [roughness, grain, scale, metallic]）
     ext_color: [f32; 4],
     ext_params: [f32; 4],
@@ -609,9 +611,33 @@ impl Renderer3d {
                 }
             };
 
-        // 昼・朝は澄んだ青空と自然光を保ち、夕景（R-B 差が大きい暖色太陽）のみ茜空＋室内暖色光を効かせる
-        let evening_warmth =
-            ((params.sun.color[0] - params.sun.color[2] - 0.18) * 5.5).clamp(0.0, 1.0);
+        let [evening_warmth, night_factor, interior_glow, sun_disk_vis] =
+            params.sun.atmosphere_factors();
+        let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t.clamp(0.0, 1.0);
+        let lerp3 = |a: [f32; 3], b: [f32; 3], t: f32| {
+            [
+                lerp(a[0], b[0], t),
+                lerp(a[1], b[1], t),
+                lerp(a[2], b[2], t),
+            ]
+        };
+        // 夜間は月明かりブルーのアンビエントへ落とし、室内灯のコントラストを際立たせる
+        let (sky_rgb, ground_rgb, ambient_strength, sun_intensity) =
+            if params.style == Render3dStyle::PhotorealPersp {
+                (
+                    lerp3(sky_rgb, [0.10, 0.16, 0.30], night_factor),
+                    lerp3(ground_rgb, [0.05, 0.07, 0.12], night_factor),
+                    lerp(ambient_strength, 0.34, night_factor),
+                    params.sun.intensity * lerp(1.0, 0.28, night_factor),
+                )
+            } else {
+                (
+                    lerp3(sky_rgb, [0.24, 0.32, 0.48], night_factor * 0.65),
+                    lerp3(ground_rgb, [0.12, 0.14, 0.18], night_factor * 0.65),
+                    lerp(ambient_strength, 0.50, night_factor * 0.65),
+                    params.sun.intensity * lerp(1.0, 0.45, night_factor),
+                )
+            };
         let cx = (uploaded.bounds_min[0] + uploaded.bounds_max[0]) * 0.5;
         let cy = (uploaded.bounds_min[1] + uploaded.bounds_max[1]) * 0.5;
         let cz = (uploaded.bounds_min[2] + uploaded.bounds_max[2]) * 0.5;
@@ -625,7 +651,7 @@ impl Renderer3d {
             inv_view_proj,
             light_view_proj,
             camera_pos: [eye[0], eye[1], eye[2], params.style.shader_mode()],
-            sun_dir: [sun_dir[0], sun_dir[1], sun_dir[2], params.sun.intensity],
+            sun_dir: [sun_dir[0], sun_dir[1], sun_dir[2], sun_intensity],
             sun_color: [
                 params.sun.color[0],
                 params.sun.color[1],
@@ -650,6 +676,12 @@ impl Renderer3d {
             ],
             ambient_params: [ambient_strength, shadow_strength, exposure, evening_warmth],
             scene_center: [cx, cy, cz, radius],
+            atmosphere: [
+                night_factor,
+                params.sun.true_elevation_deg,
+                interior_glow,
+                sun_disk_vis,
+            ],
             ext_color: params.materials.exterior.color_finish,
             ext_params: params.materials.exterior.params,
             int_color: params.materials.interior.color_finish,
