@@ -8,8 +8,23 @@ use cad_plan::site::SiteContext;
 
 use crate::scene::{Drawing, Item, MAX_COORDINATE, Paint, Rgba, Shape};
 use crate::scene3d::{
-    MaterialSlotUniform, Materials3dUniform, Render3dStyle, Scene3d, material_id,
+    MaterialSlotUniform, Materials3dUniform, Render3dStyle, Scene3d, SolarLocation, material_id,
 };
+
+/// `cad_plan::SiteContext` の `location` を `scene3d::SolarLocation` へ変換する（adapter 境界）。
+/// `location` が未指定の場合は既定値（東京）を返す。
+pub fn solar_location_from_site(site: Option<&SiteContext>) -> SolarLocation {
+    match site.and_then(|s| s.location.as_ref()) {
+        Some(loc) => SolarLocation {
+            lat_deg: loc.lat.0 as f32,
+            lon_deg: loc.lon.0 as f32,
+            tz_offset_hours: loc.tz.map(|v| v.0 as f32).unwrap_or(9.0),
+            north_deg: loc.north.map(|v| v.0 as f32).unwrap_or(0.0),
+        }
+        .sanitized(),
+        None => SolarLocation::default(),
+    }
+}
 
 /// `cad_plan::MaterialPalette` を `gpu3d` 用の `Materials3dUniform` へ変換する（adapter 境界）。
 pub fn materials3d_from_palette(palette: &cad_plan::MaterialPalette) -> Materials3dUniform {

@@ -1,7 +1,7 @@
 use club_kdl::KdlDeserialize;
 use serde::Serialize;
 
-use crate::model::{GfpHeader, Mm};
+use crate::model::{GfpHeader, Mm, Num};
 use crate::{Error, SUPPORTED_VERSION};
 
 /// `GFP/site.gfp`（周辺環境レイヤー）のルート文書。
@@ -21,11 +21,33 @@ pub struct SiteFile {
 #[kdl(name = "site")]
 pub struct SiteContext {
     #[kdl(child)]
+    pub location: Option<SiteLocation>,
+    #[kdl(child)]
     pub boundary: Option<SiteBoundary>,
     #[kdl(children)]
     pub roads: Vec<SiteRoad>,
     #[kdl(children)]
     pub neighbors: Vec<SiteNeighbor>,
+}
+
+/// 敷地の地理座標・タイムゾーン・真北方位（決定論的な太陽位置計算に使用）。
+#[derive(Debug, Clone, Serialize, KdlDeserialize)]
+#[kdl(name = "location")]
+pub struct SiteLocation {
+    #[kdl(argument)]
+    pub name: Option<String>,
+    /// 緯度（度、北緯が正・南緯が負）
+    #[kdl(property)]
+    pub lat: Num,
+    /// 経度（度、東経が正・西経が負）
+    #[kdl(property)]
+    pub lon: Num,
+    /// UTC オフセット（時間、省略時は JST +9.0）
+    #[kdl(property)]
+    pub tz: Option<Num>,
+    /// 図面 +Y 軸に対する真北の時計回り角度（度、省略時は 0.0 = +Y が真北）
+    #[kdl(property)]
+    pub north: Option<Num>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, KdlDeserialize)]
@@ -110,6 +132,7 @@ mod tests {
         let kdl = r#"
 gfp version=1
 site {
+    location "世田谷区太子堂" lat=35.6437 lon=139.6710 tz=9.0 north=0.0
     boundary {
         pt x=-1500 y=-2000
         pt x=13000 y=-2000
@@ -130,6 +153,12 @@ site {
 "#;
         let doc = parse_site(kdl).expect("site.gfp should parse");
         assert_eq!(doc.gfp.version, 1);
+        let loc = doc.site.location.as_ref().expect("location should parse");
+        assert_eq!(loc.name.as_deref(), Some("世田谷区太子堂"));
+        assert!((loc.lat.0 - 35.6437).abs() < 1e-4);
+        assert!((loc.lon.0 - 139.6710).abs() < 1e-4);
+        assert_eq!(loc.tz.map(|v| v.0), Some(9.0));
+        assert_eq!(loc.north.map(|v| v.0), Some(0.0));
         assert_eq!(doc.site.boundary.as_ref().unwrap().pts.len(), 4);
         assert_eq!(doc.site.roads.len(), 1);
         assert_eq!(doc.site.roads[0].name.as_deref(), Some("茶沢通り"));
@@ -138,6 +167,26 @@ site {
         assert_eq!(doc.site.neighbors.len(), 1);
         assert_eq!(doc.site.neighbors[0].height.0, 11000.0);
         assert_eq!(doc.site.neighbors[0].pts.len(), 4);
+    }
+
+    #[test]
+    fn parse_site_handles_omitted_location_and_optional_location_fields() {
+        let without_loc = parse_site("gfp version=1\nsite {}\n").expect("empty site should parse");
+        assert!(without_loc.site.location.is_none());
+
+        let minimal_loc =
+            parse_site("gfp version=1\nsite {\n    location lat=43.0618 lon=141.3545\n}\n")
+                .expect("minimal location should parse");
+        let loc = minimal_loc
+            .site
+            .location
+            .as_ref()
+            .expect("location should be present");
+        assert!(loc.name.is_none());
+        assert!((loc.lat.0 - 43.0618).abs() < 1e-4);
+        assert!((loc.lon.0 - 141.3545).abs() < 1e-4);
+        assert!(loc.tz.is_none());
+        assert!(loc.north.is_none());
     }
 
     #[test]

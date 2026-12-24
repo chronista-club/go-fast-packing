@@ -202,6 +202,266 @@ impl SunPreset {
     }
 }
 
+/// 敷地の地理座標・タイムゾーン・真北方位（`cad_plan` 非依存の Pure Core 型）。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SolarLocation {
+    /// 緯度（度、-89.9..=89.9、北緯が正）
+    pub lat_deg: f32,
+    /// 経度（度、-180.0..=180.0、東経が正）
+    pub lon_deg: f32,
+    /// UTC オフセット（時間、-12.0..=14.0、JST = +9.0）
+    pub tz_offset_hours: f32,
+    /// 図面 +Y 軸に対する真北の時計回り角度（度、0.0 = +Y が真北）
+    pub north_deg: f32,
+}
+
+impl Default for SolarLocation {
+    /// 既定値: 東京駅付近（北緯 35.6812°, 東経 139.7671°, JST +9.0, +Y = 真北）
+    fn default() -> Self {
+        Self {
+            lat_deg: 35.6812,
+            lon_deg: 139.7671,
+            tz_offset_hours: 9.0,
+            north_deg: 0.0,
+        }
+    }
+}
+
+impl SolarLocation {
+    /// 非有限値を既定値で補正し、物理的に妥当な範囲へクランプする。
+    pub fn sanitized(self) -> Self {
+        let d = Self::default();
+        let lat = if self.lat_deg.is_finite() {
+            self.lat_deg.clamp(-89.9, 89.9)
+        } else {
+            d.lat_deg
+        };
+        let lon = if self.lon_deg.is_finite() {
+            self.lon_deg.clamp(-180.0, 180.0)
+        } else {
+            d.lon_deg
+        };
+        let tz = if self.tz_offset_hours.is_finite() {
+            self.tz_offset_hours.clamp(-12.0, 14.0)
+        } else {
+            d.tz_offset_hours
+        };
+        let north = if self.north_deg.is_finite() {
+            self.north_deg.rem_euclid(360.0)
+        } else {
+            d.north_deg
+        };
+        Self {
+            lat_deg: lat,
+            lon_deg: lon,
+            tz_offset_hours: tz,
+            north_deg: north,
+        }
+    }
+
+    /// フレームキャッシュ比較用のビット表現。
+    pub fn bits(self) -> [u32; 4] {
+        let s = self.sanitized();
+        [
+            s.lat_deg.to_bits(),
+            s.lon_deg.to_bits(),
+            s.tz_offset_hours.to_bits(),
+            s.north_deg.to_bits(),
+        ]
+    }
+}
+
+/// 建築日照検討の代表 4 季節（春分・夏至・秋分・冬至）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SolarSeason {
+    SpringEquinox,
+    #[default]
+    SummerSolstice,
+    AutumnEquinox,
+    WinterSolstice,
+}
+
+impl SolarSeason {
+    pub const ALL: [Self; 4] = [
+        Self::SpringEquinox,
+        Self::SummerSolstice,
+        Self::AutumnEquinox,
+        Self::WinterSolstice,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::SpringEquinox => "春分",
+            Self::SummerSolstice => "夏至",
+            Self::AutumnEquinox => "秋分",
+            Self::WinterSolstice => "冬至",
+        }
+    }
+
+    pub fn month_day(self) -> (u8, u8) {
+        match self {
+            Self::SpringEquinox => (3, 20),
+            Self::SummerSolstice => (6, 21),
+            Self::AutumnEquinox => (9, 23),
+            Self::WinterSolstice => (12, 21),
+        }
+    }
+
+    pub fn next(self) -> Self {
+        match self {
+            Self::SpringEquinox => Self::SummerSolstice,
+            Self::SummerSolstice => Self::AutumnEquinox,
+            Self::AutumnEquinox => Self::WinterSolstice,
+            Self::WinterSolstice => Self::SpringEquinox,
+        }
+    }
+}
+
+/// 現地標準時の日付と時刻（平年 365 日ベース）。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SolarDateTime {
+    pub month: u8,
+    pub day: u8,
+    /// 現地標準時（時間、0.0..24.0。例: 13.5 = 13:30）
+    pub hour: f32,
+}
+
+impl SolarDateTime {
+    pub fn from_season_hour(season: SolarSeason, hour: f32) -> Self {
+        let (month, day) = season.month_day();
+        Self { month, day, hour }
+    }
+}
+
+/// 決定論的に算出された太陽位置。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SolarPosition {
+    /// 真北基準の方位角（度、0 = 北, 90 = 東, 180 = 南, 270 = 西）
+    pub true_azimuth_deg: f32,
+    /// 図面座標系（+Y 基準、`north_deg` 補正済み）の方位角（度、0..360）
+    pub scene_azimuth_deg: f32,
+    /// 太陽高度角（度、-90..=90。負は地平線下）
+    pub elevation_deg: f32,
+    /// 地平線より上にあるか（`elevation_deg > 0.0`）
+    pub above_horizon: bool,
+}
+
+/// NOAA / Spencer 近似式による決定論的な太陽位置計算（Pure Core・外部クレート非依存）。
+pub fn compute_solar_position(loc: SolarLocation, dt: SolarDateTime) -> SolarPosition {
+    const DAYS_IN_MONTH: [u8; 12] = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    let loc = loc.sanitized();
+    let month = dt.month.clamp(1, 12) as usize;
+    let max_day = DAYS_IN_MONTH[month - 1];
+    let day = dt.day.clamp(1, max_day) as usize;
+    let doy: usize = DAYS_IN_MONTH[..month - 1]
+        .iter()
+        .map(|&d| d as usize)
+        .sum::<usize>()
+        + day;
+
+    let hour = if dt.hour.is_finite() {
+        (dt.hour as f64).rem_euclid(24.0)
+    } else {
+        12.0
+    };
+
+    // 年内分数角 gamma (rad)
+    let gamma = (2.0 * std::f64::consts::PI / 365.0) * ((doy as f64 - 1.0) + (hour - 12.0) / 24.0);
+
+    // 均時差 (分) — Spencer (1971) / NOAA
+    let eqtime = 229.18
+        * (0.000075 + 0.001868 * gamma.cos()
+            - 0.032077 * gamma.sin()
+            - 0.014615 * (2.0 * gamma).cos()
+            - 0.040849 * (2.0 * gamma).sin());
+
+    // 太陽赤緯 (rad) — Spencer (1971) / NOAA
+    let decl = 0.006918 - 0.399912 * gamma.cos() + 0.070257 * gamma.sin()
+        - 0.006758 * (2.0 * gamma).cos()
+        + 0.000907 * (2.0 * gamma).sin()
+        - 0.002697 * (3.0 * gamma).cos()
+        + 0.00148 * (3.0 * gamma).sin();
+
+    // 真太陽時 (分) と時角 (rad)
+    let time_offset = eqtime + 4.0 * loc.lon_deg as f64 - 60.0 * loc.tz_offset_hours as f64;
+    let tst = hour * 60.0 + time_offset;
+    let ha = (tst / 4.0 - 180.0).to_radians();
+
+    let lat = (loc.lat_deg as f64).to_radians();
+    let cos_zenith = (lat.sin() * decl.sin() + lat.cos() * decl.cos() * ha.cos()).clamp(-1.0, 1.0);
+    let zenith = cos_zenith.acos();
+    let elevation_deg = (90.0 - zenith.to_degrees()) as f32;
+
+    // 球面三角法による真北基準の方位角（0 = 北, 90 = 東, 180 = 南, 270 = 西）
+    let sin_az = -decl.cos() * ha.sin();
+    let cos_az = decl.sin() * lat.cos() - decl.cos() * lat.sin() * ha.cos();
+    let true_azimuth_deg = sin_az.atan2(cos_az).to_degrees().rem_euclid(360.0) as f32;
+    let scene_azimuth_deg = (true_azimuth_deg + loc.north_deg).rem_euclid(360.0);
+
+    SolarPosition {
+        true_azimuth_deg,
+        scene_azimuth_deg,
+        elevation_deg,
+        above_horizon: elevation_deg > 0.0,
+    }
+}
+
+/// 算出された `SolarPosition` を物理ベースの `SunLight`（色温度・強度・影方向）へ変換する。
+pub fn sun_light_from_solar(pos: SolarPosition) -> SunLight {
+    let el = if pos.elevation_deg.is_finite() {
+        pos.elevation_deg
+    } else {
+        45.0
+    };
+    let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t.clamp(0.0, 1.0);
+    let lerp3 = |a: [f32; 3], b: [f32; 3], t: f32| {
+        [
+            lerp(a[0], b[0], t),
+            lerp(a[1], b[1], t),
+            lerp(a[2], b[2], t),
+        ]
+    };
+
+    let (color, intensity) = if el <= -6.0 {
+        ([0.35, 0.45, 0.70], 0.22)
+    } else if el <= 0.0 {
+        let t = (el + 6.0) / 6.0;
+        (
+            lerp3([0.35, 0.45, 0.70], [1.0, 0.66, 0.42], t),
+            lerp(0.22, 0.60, t),
+        )
+    } else if el <= 15.0 {
+        let t = el / 15.0;
+        (
+            lerp3([1.0, 0.66, 0.42], [1.0, 0.90, 0.78], t),
+            lerp(0.60, 1.18, t),
+        )
+    } else if el <= 45.0 {
+        let t = (el - 15.0) / 30.0;
+        (
+            lerp3([1.0, 0.90, 0.78], [1.0, 0.98, 0.94], t),
+            lerp(1.18, 1.35, t),
+        )
+    } else {
+        let t = ((el - 45.0) / 35.0).clamp(0.0, 1.0);
+        (
+            lerp3([1.0, 0.98, 0.94], [1.0, 0.99, 0.96], t),
+            lerp(1.35, 1.40, t),
+        )
+    };
+
+    SunLight {
+        azimuth_deg: if pos.scene_azimuth_deg.is_finite() {
+            pos.scene_azimuth_deg.rem_euclid(360.0)
+        } else {
+            180.0
+        },
+        elevation_deg: el.clamp(5.0, 85.0),
+        color,
+        intensity,
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SunLight {
     /// 方位角（度、0 = 北, 90 = 東, 180 = 南, 270 = 西）
@@ -1199,5 +1459,108 @@ mod tests {
         );
         let eye = eye_cam.eye();
         assert!((1000.0..=2200.0).contains(&eye[2]), "eye z = {}", eye[2]);
+    }
+
+    #[test]
+    fn deterministic_solar_position_matches_tokyo_solstices_and_equinox() {
+        let sancha = SolarLocation {
+            lat_deg: 35.6437,
+            lon_deg: 139.671,
+            tz_offset_hours: 9.0,
+            north_deg: 0.0,
+        };
+
+        // 夏至 12:00（東京）: 南中高度 ~77.8°、方位は真南付近（180° ± 15°）
+        let summer = compute_solar_position(
+            sancha,
+            SolarDateTime::from_season_hour(SolarSeason::SummerSolstice, 12.0),
+        );
+        assert!(summer.above_horizon);
+        assert!(
+            (summer.elevation_deg - 77.5).abs() < 2.0,
+            "summer noon elevation = {}",
+            summer.elevation_deg
+        );
+        assert!(
+            (summer.true_azimuth_deg - 180.0).abs() < 20.0,
+            "summer noon azimuth = {}",
+            summer.true_azimuth_deg
+        );
+
+        // 冬至 12:00（東京）: 南中高度 ~30.9°、方位は真南付近（180° ± 8°）
+        let winter = compute_solar_position(
+            sancha,
+            SolarDateTime::from_season_hour(SolarSeason::WinterSolstice, 12.0),
+        );
+        assert!(winter.above_horizon);
+        assert!(
+            (winter.elevation_deg - 30.9).abs() < 1.5,
+            "winter noon elevation = {}",
+            winter.elevation_deg
+        );
+        assert!(
+            (winter.true_azimuth_deg - 180.0).abs() < 10.0,
+            "winter noon azimuth = {}",
+            winter.true_azimuth_deg
+        );
+
+        // 春分 9:00 は東側（90°〜150°）、15:00 は西側（210°〜270°）
+        let eq_am = compute_solar_position(
+            sancha,
+            SolarDateTime::from_season_hour(SolarSeason::SpringEquinox, 9.0),
+        );
+        let eq_pm = compute_solar_position(
+            sancha,
+            SolarDateTime::from_season_hour(SolarSeason::SpringEquinox, 15.0),
+        );
+        assert!(
+            (95.0..=145.0).contains(&eq_am.true_azimuth_deg),
+            "spring 09:00 az = {}",
+            eq_am.true_azimuth_deg
+        );
+        assert!(
+            (215.0..=265.0).contains(&eq_pm.true_azimuth_deg),
+            "spring 15:00 az = {}",
+            eq_pm.true_azimuth_deg
+        );
+
+        // 真北回転（north_deg = 90°）でシーン方位角が +90° 回転すること
+        let rotated = compute_solar_position(
+            SolarLocation {
+                north_deg: 90.0,
+                ..sancha
+            },
+            SolarDateTime::from_season_hour(SolarSeason::WinterSolstice, 12.0),
+        );
+        let diff = (rotated.scene_azimuth_deg - winter.true_azimuth_deg).rem_euclid(360.0);
+        assert!((diff - 90.0).abs() < 0.05, "north rotation diff = {diff}");
+
+        // 深夜（02:00）は地平線下だが、sun_light_from_solar は有限かつ安全な Shadow Map 高度を返す
+        let night = compute_solar_position(
+            sancha,
+            SolarDateTime::from_season_hour(SolarSeason::WinterSolstice, 2.0),
+        );
+        assert!(!night.above_horizon);
+        let night_sun = sun_light_from_solar(night);
+        assert!(night_sun.elevation_deg >= 5.0);
+        assert!(night_sun.intensity < 0.3);
+
+        // NaN / Inf を渡しても安全にフォールバックすること
+        let bad = compute_solar_position(
+            SolarLocation {
+                lat_deg: f32::NAN,
+                lon_deg: f32::INFINITY,
+                tz_offset_hours: f32::NEG_INFINITY,
+                north_deg: f32::NAN,
+            },
+            SolarDateTime {
+                month: 0,
+                day: 99,
+                hour: f32::NAN,
+            },
+        );
+        assert!(bad.true_azimuth_deg.is_finite());
+        assert!(bad.scene_azimuth_deg.is_finite());
+        assert!(bad.elevation_deg.is_finite());
     }
 }
