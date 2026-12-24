@@ -36,5 +36,9 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 
 # macOS CoreMIDI main-thread anchor before spawning GearBridge (same pattern as vp-app / mf-studio)
+# + Dock / Cmd+Tab アイコンのランタイム設定（裸バイナリ直起動時にも GFP アイコンを表示）
 [target.'cfg(target_os = "macos")'.dependencies]
 midir = "0.11"
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["NSApplication", "NSImage", "NSResponder"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["NSData", "NSObject"] }
