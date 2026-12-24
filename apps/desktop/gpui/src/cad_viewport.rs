@@ -138,6 +138,39 @@ pub struct CadDocumentBundle {
     pub parse_error: Option<String>,
 }
 
+#[cfg(target_os = "macos")]
+fn is_cloud_provider_deadlock(err: &std::io::Error) -> bool {
+    // macOS File Provider（Box Drive / iCloud 等）の dataless ファイル読込失敗時に EDEADLK (11) が返る。
+    err.raw_os_error() == Some(11)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn is_cloud_provider_deadlock(_err: &std::io::Error) -> bool {
+    false
+}
+
+fn format_io_read_error(err: &std::io::Error) -> String {
+    if is_cloud_provider_deadlock(err) {
+        format!(
+            "クラウドストレージ（Box / iCloud 等）上のファイル実体がローカルにありません（{err}）。同期状態を確認するか、フォルダを「オフラインで使用可能にする」に設定して再読み込みしてください"
+        )
+    } else {
+        err.to_string()
+    }
+}
+
+fn read_text_with_cloud_hint(path: &Path) -> Result<String, String> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => Ok(text),
+        Err(err) if is_cloud_provider_deadlock(&err) => {
+            // File Provider の一時的なハイドレーション待ちに備えて 1 回だけ短く再試行する。
+            std::thread::sleep(std::time::Duration::from_millis(150));
+            std::fs::read_to_string(path).map_err(|retry_err| format_io_read_error(&retry_err))
+        }
+        Err(err) => Err(format_io_read_error(&err)),
+    }
+}
+
 /// 案件フォルダ配下の `GFP/plan.gfp`（最新 `.gfp`）を読み込み、各階の `DisplayList` と `FloorGeometry` を生成する。
 pub fn load_case_cad_bundle(case_dir: &Path) -> Option<CadDocumentBundle> {
     let revision = NEXT_BUNDLE_REVISION.fetch_add(1, Ordering::Relaxed);
@@ -167,7 +200,7 @@ pub fn load_case_cad_bundle(case_dir: &Path) -> Option<CadDocumentBundle> {
         .unwrap_or(&plan_path)
         .to_string_lossy()
         .replace('\\', "/");
-    let text = match std::fs::read_to_string(&plan_path) {
+    let text = match read_text_with_cloud_hint(&plan_path) {
         Ok(t) => t,
         Err(e) => {
             return Some(CadDocumentBundle {
@@ -206,9 +239,9 @@ pub fn load_case_cad_bundle(case_dir: &Path) -> Option<CadDocumentBundle> {
         .collect();
     let site_path = gfp_dir.join("site.gfp");
     let site = if site_path.is_file() {
-        match std::fs::read_to_string(&site_path).and_then(|s| {
-            cad_plan::parse_site(&s).map_err(|e| std::io::Error::other(e.to_string()))
-        }) {
+        match read_text_with_cloud_hint(&site_path)
+            .and_then(|s| cad_plan::parse_site(&s).map_err(|e| e.to_string()))
+        {
             Ok(sf) => Some(Arc::new(sf.site)),
             Err(e) => {
                 warnings.push(format!("周辺レイヤー (GFP/site.gfp) の読込に失敗: {e}"));
@@ -220,9 +253,9 @@ pub fn load_case_cad_bundle(case_dir: &Path) -> Option<CadDocumentBundle> {
     };
     let mat_path = gfp_dir.join("materials.gfp");
     let materials = if mat_path.is_file() {
-        match std::fs::read_to_string(&mat_path).and_then(|s| {
-            cad_plan::parse_materials(&s).map_err(|e| std::io::Error::other(e.to_string()))
-        }) {
+        match read_text_with_cloud_hint(&mat_path)
+            .and_then(|s| cad_plan::parse_materials(&s).map_err(|e| e.to_string()))
+        {
             Ok(pal) => pal,
             Err(e) => {
                 warnings.push(format!(
@@ -699,5 +732,19 @@ mod tests {
             mention_prompt("GFP/plan.gfp", "1F", &wall),
             "[選んだ部材] GFP/plan.gfp · 階 1F · wall \"EW-N\"（今 thickness=150 kind=exterior、X1/Y5 → X4/Y5）\n"
         );
+    }
+
+    #[test]
+    fn format_io_read_error_explains_macos_cloud_deadlock() {
+        let not_found = std::io::Error::new(std::io::ErrorKind::NotFound, "missing");
+        assert!(!format_io_read_error(&not_found).contains("クラウドストレージ"));
+
+        #[cfg(target_os = "macos")]
+        {
+            let edeadlk = std::io::Error::from_raw_os_error(11);
+            let msg = format_io_read_error(&edeadlk);
+            assert!(msg.contains("クラウドストレージ"));
+            assert!(msg.contains("オフラインで使用可能にする"));
+        }
     }
 }
