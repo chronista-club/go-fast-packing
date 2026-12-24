@@ -31,9 +31,9 @@ use gpui::prelude::FluentBuilder;
 use gpui::{
     AppContext, Bounds, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, ParentElement,
-    PathBuilder, Pixels, Point, Render, RenderImage, ScrollDelta, ScrollEvent, SharedString,
-    StatefulInteractiveElement, Styled, StyledImage, Subscription, Window, canvas, div, img, point,
-    px,
+    PathBuilder, PathPromptOptions, Pixels, Point, Render, RenderImage, ScrollDelta, ScrollEvent,
+    SharedString, StatefulInteractiveElement, Styled, StyledImage, Subscription, Window, canvas,
+    div, img, point, px,
 };
 use serde_json::Value;
 
@@ -61,7 +61,7 @@ use crate::estimate_model::{
     estimate_step_chat_prompt, format_jpy, format_qty, summarize_session,
 };
 use crate::rack_host::{GfpRackHost, SharedGearShutdownSlot};
-use crate::runtime::{RuntimeCmd, RuntimeEvent, RuntimeHandle};
+use crate::runtime::{DriveRootStatus, RuntimeCmd, RuntimeEvent, RuntimeHandle};
 
 const DRAG_SLOP_PX: f32 = 4.0;
 const MIN_CAD_SCALE: f32 = 0.004;
@@ -129,6 +129,9 @@ pub struct GfpShell {
     theme: GfpTheme,
     theme_dark: bool,
     settings_error: Option<String>,
+    settings_open: bool,
+    drive_status: DriveRootStatus,
+    case_notice: Option<(bool, String)>,
     chats: HashMap<String, ProjectChatState>,
     plans: HashMap<String, PlanView>,
     plan_gens: HashMap<String, u64>,
@@ -292,6 +295,9 @@ impl GfpShell {
             theme: GfpTheme::OldSchool,
             theme_dark: true,
             settings_error: None,
+            settings_open: false,
+            drive_status: DriveRootStatus::default(),
+            case_notice: None,
             chats: HashMap::new(),
             plans: HashMap::new(),
             plan_gens: HashMap::new(),
@@ -496,6 +502,12 @@ impl GfpShell {
                 } else {
                     self.estimate_errors.remove(&project_id);
                 }
+            }
+            RuntimeEvent::DriveStatusLoaded { status } => {
+                self.drive_status = status;
+            }
+            RuntimeEvent::CaseActionNotice { error, message } => {
+                self.case_notice = Some((error, message));
             }
             RuntimeEvent::CadBundleLoaded {
                 project_id,
@@ -996,6 +1008,46 @@ impl GfpShell {
         self.insert_draft_into_composer(snippet, window, cx);
     }
 
+    fn prompt_open_case_folder(&mut self, cx: &mut Context<Self>) {
+        let rx = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("案件フォルダを選択".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = rx.await
+                && let Some(path) = paths.into_iter().next()
+            {
+                let _ = this.update(cx, |this, cx| {
+                    this.runtime.send(RuntimeCmd::OpenCaseFolder { path });
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn prompt_pick_drive_root(&mut self, cx: &mut Context<Self>) {
+        let rx = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("案件ルートフォルダ（Box Drive 等）を選択".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = rx.await
+                && let Some(path) = paths.into_iter().next()
+            {
+                let _ = this.update(cx, |this, cx| {
+                    this.runtime.send(RuntimeCmd::SetDriveRoot { path });
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
     fn cycle_theme(&mut self, cx: &mut Context<Self>) {
         let next = self.theme.next();
         self.theme = next;
@@ -1344,6 +1396,320 @@ impl GfpShell {
                                     .bg(to_rgba(theme.brand_primary)),
                             )
                             .child(self.theme.label()),
+                    )
+                    .child(
+                        div()
+                            .id("bottom-settings-toggle")
+                            .flex()
+                            .items_center()
+                            .gap(logical_px(4.0))
+                            .px(logical_px(7.0))
+                            .py(logical_px(2.0))
+                            .rounded(px(4.0))
+                            .cursor_pointer()
+                            .text_size(logical_px(11.0))
+                            .text_color(if self.settings_open {
+                                to_rgba(theme.text_primary)
+                            } else {
+                                to_rgba(theme.text_secondary)
+                            })
+                            .hover(|s| s.text_color(to_rgba(theme.text_primary)))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.settings_open = !this.settings_open;
+                                if this.settings_open {
+                                    this.runtime.send(RuntimeCmd::LoadDriveStatus);
+                                }
+                                cx.notify();
+                            }))
+                            .child("⚙ 設定"),
+                    ),
+            )
+    }
+
+    fn render_settings_overlay(
+        &self,
+        theme: &CreoTheme,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let drive_path = self
+            .drive_status
+            .path
+            .clone()
+            .unwrap_or_else(|| "未設定".to_string());
+        let drive_state = if self.drive_status.available {
+            if self.drive_status.env_override {
+                "利用可能（環境変数 GFP_BOX_DRIVE_ROOT で上書き中）".to_string()
+            } else {
+                "利用可能".to_string()
+            }
+        } else {
+            self.drive_status
+                .error
+                .clone()
+                .unwrap_or_else(|| "未接続".to_string())
+        };
+
+        div()
+            .id("settings-backdrop")
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(gpui::rgba(0x00000088))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.settings_open = false;
+                cx.notify();
+            }))
+            .child(
+                div()
+                    .id("settings-dialog")
+                    .flex()
+                    .flex_col()
+                    .w(logical_px(520.0))
+                    .max_h(logical_px(560.0))
+                    .rounded(px(10.0))
+                    .bg(to_rgba(theme.surface_bg_base))
+                    .border_1()
+                    .border_color(to_rgba(theme.surface_border_subtle))
+                    .overflow_hidden()
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                        cx.stop_propagation();
+                    })
+                    .on_click(|_, _, cx| {
+                        cx.stop_propagation();
+                    })
+                    // ヘッダ
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .px(logical_px(16.0))
+                            .py(logical_px(12.0))
+                            .border_b_1()
+                            .border_color(to_rgba(theme.surface_border_subtle))
+                            .bg(to_rgba(theme.surface_bg_subtle))
+                            .child(
+                                div()
+                                    .text_size(logical_px(14.0))
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(to_rgba(theme.text_primary))
+                                    .child("設定"),
+                            )
+                            .child(
+                                CreoButton::new("settings-close", "閉じる")
+                                    .variant(CreoButtonVariant::Ghost)
+                                    .size(CreoButtonSize::S)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.settings_open = false;
+                                        cx.notify();
+                                    })),
+                            ),
+                    )
+                    // 通知帯
+                    .when_some(self.case_notice.clone(), |el, (is_err, msg)| {
+                        el.child(
+                            div()
+                                .px(logical_px(16.0))
+                                .py(logical_px(8.0))
+                                .bg(if is_err {
+                                    to_rgba(theme.semantic_error_subtle)
+                                } else {
+                                    to_rgba(theme.brand_primary_subtle)
+                                })
+                                .text_size(logical_px(12.0))
+                                .text_color(if is_err {
+                                    to_rgba(theme.semantic_error_text)
+                                } else {
+                                    to_rgba(theme.text_primary)
+                                })
+                                .child(msg),
+                        )
+                    })
+                    // 本体
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .p(logical_px(16.0))
+                            .gap(logical_px(16.0))
+                            // 1. 案件ルートフォルダ
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(logical_px(6.0))
+                                    .pb(logical_px(12.0))
+                                    .border_b_1()
+                                    .border_color(to_rgba(theme.surface_border_subtle))
+                                    .child(
+                                        div()
+                                            .text_size(logical_px(12.0))
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .text_color(to_rgba(theme.text_primary))
+                                            .child("案件ルートフォルダ（Box Drive 等）"),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(logical_px(12.0))
+                                            .text_color(to_rgba(theme.text_secondary))
+                                            .child(drive_path),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(logical_px(11.0))
+                                            .text_color(if self.drive_status.available {
+                                                to_rgba(theme.text_tertiary)
+                                            } else {
+                                                to_rgba(theme.semantic_error_text)
+                                            })
+                                            .child(drive_state),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap(logical_px(6.0))
+                                            .pt(logical_px(4.0))
+                                            .child(
+                                                CreoButton::new(
+                                                    "settings-pick-drive",
+                                                    "フォルダを変更",
+                                                )
+                                                .variant(CreoButtonVariant::Primary)
+                                                .size(CreoButtonSize::S)
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.prompt_pick_drive_root(cx);
+                                                })),
+                                            )
+                                            .child(
+                                                CreoButton::new(
+                                                    "settings-open-drive",
+                                                    "Finder で開く",
+                                                )
+                                                .variant(CreoButtonVariant::Ghost)
+                                                .size(CreoButtonSize::S)
+                                                .on_click(cx.listener(|this, _, _, _| {
+                                                    this.runtime
+                                                        .send(RuntimeCmd::OpenDriveRootInFinder);
+                                                })),
+                                            ),
+                                    ),
+                            )
+                            // 2. 既定の Agent
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(logical_px(6.0))
+                                    .pb(logical_px(12.0))
+                                    .border_b_1()
+                                    .border_color(to_rgba(theme.surface_border_subtle))
+                                    .child(
+                                        div()
+                                            .text_size(logical_px(12.0))
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .text_color(to_rgba(theme.text_primary))
+                                            .child("既定の Agent"),
+                                    )
+                                    .child(
+                                        div().flex().items_center().gap(logical_px(6.0)).children(
+                                            [
+                                                EngineKind::Claude,
+                                                EngineKind::Agy,
+                                                EngineKind::Codex,
+                                            ]
+                                            .into_iter()
+                                            .map(
+                                                |eng| {
+                                                    let active = self.engine == eng;
+                                                    CreoButton::new(
+                                                        SharedString::from(format!(
+                                                            "settings-eng-{}",
+                                                            eng.as_str()
+                                                        )),
+                                                        engine_label(eng),
+                                                    )
+                                                    .variant(if active {
+                                                        CreoButtonVariant::Primary
+                                                    } else {
+                                                        CreoButtonVariant::Ghost
+                                                    })
+                                                    .size(CreoButtonSize::S)
+                                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                                        this.engine = eng;
+                                                        this.runtime.send(
+                                                            RuntimeCmd::SwitchEngine {
+                                                                engine: eng,
+                                                            },
+                                                        );
+                                                        cx.notify();
+                                                    }))
+                                                },
+                                            ),
+                                        ),
+                                    ),
+                            )
+                            // 3. 外観テーマ
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(logical_px(6.0))
+                                    .child(
+                                        div()
+                                            .text_size(logical_px(12.0))
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .text_color(to_rgba(theme.text_primary))
+                                            .child("外観テーマ"),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap(logical_px(6.0))
+                                            .children(GfpTheme::ALL.into_iter().map(|t| {
+                                                let active = self.theme == t;
+                                                CreoButton::new(
+                                                    SharedString::from(format!(
+                                                        "settings-theme-{}",
+                                                        t.label()
+                                                    )),
+                                                    t.label(),
+                                                )
+                                                .variant(if active {
+                                                    CreoButtonVariant::Primary
+                                                } else {
+                                                    CreoButtonVariant::Ghost
+                                                })
+                                                .size(CreoButtonSize::S)
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    this.theme = t;
+                                                    this.cad_frame_key = None;
+                                                    cx.set_creo_theme_id(
+                                                        t.creo_theme_id_with(this.theme_dark),
+                                                    );
+                                                    this.runtime.send(RuntimeCmd::SetTheme {
+                                                        theme: t,
+                                                        dark: this.theme_dark,
+                                                    });
+                                                    cx.notify();
+                                                }))
+                                            }))
+                                            .child(
+                                                CreoButton::new(
+                                                    "settings-dark-toggle",
+                                                    if self.theme_dark { "Dark" } else { "Light" },
+                                                )
+                                                .variant(CreoButtonVariant::Ghost)
+                                                .size(CreoButtonSize::S)
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.toggle_theme_dark(cx);
+                                                })),
+                                            ),
+                                    ),
+                            ),
                     ),
             )
     }
@@ -1398,13 +1764,65 @@ impl GfpShell {
             .bg(to_rgba(theme.surface_bg_subtle))
             .child(
                 div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
                     .px(logical_px(12.0))
-                    .py(logical_px(9.0))
-                    .text_size(logical_px(11.0))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .text_color(to_rgba(theme.text_tertiary))
-                    .child(format!("案件 ({})", self.projects.len())),
+                    .py(logical_px(7.0))
+                    .child(
+                        div()
+                            .text_size(logical_px(11.0))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(to_rgba(theme.text_tertiary))
+                            .child(format!("案件 ({})", self.projects.len())),
+                    )
+                    .child(
+                        div()
+                            .id("left-rail-open-case")
+                            .px(logical_px(6.0))
+                            .py(logical_px(2.0))
+                            .rounded(px(4.0))
+                            .cursor_pointer()
+                            .text_size(logical_px(11.0))
+                            .text_color(to_rgba(theme.text_secondary))
+                            .hover(|s| {
+                                s.bg(to_rgba(theme.surface_bg_emphasis))
+                                    .text_color(to_rgba(theme.text_primary))
+                            })
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.prompt_open_case_folder(cx);
+                            }))
+                            .child("+ 開く"),
+                    ),
             )
+            .when_some(self.case_notice.clone(), |el, (is_err, msg)| {
+                el.child(
+                    div()
+                        .id("left-rail-case-notice")
+                        .mx(logical_px(8.0))
+                        .mb(logical_px(4.0))
+                        .px(logical_px(8.0))
+                        .py(logical_px(5.0))
+                        .rounded(px(5.0))
+                        .cursor_pointer()
+                        .bg(if is_err {
+                            to_rgba(theme.semantic_error_subtle)
+                        } else {
+                            to_rgba(theme.brand_primary_subtle)
+                        })
+                        .text_size(logical_px(11.0))
+                        .text_color(if is_err {
+                            to_rgba(theme.semantic_error_text)
+                        } else {
+                            to_rgba(theme.text_primary)
+                        })
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.case_notice = None;
+                            cx.notify();
+                        }))
+                        .child(msg),
+                )
+            })
             .child(
                 div()
                     .id("project-list-scroll")
@@ -5511,6 +5929,7 @@ impl Render for GfpShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.creo_theme_for_window(window);
         div()
+            .relative()
             .flex()
             .flex_col()
             .size_full()
@@ -5572,5 +5991,8 @@ impl Render for GfpShell {
                     }),
             )
             .child(self.render_bottom_edge(&theme, cx))
+            .when(self.settings_open, |el| {
+                el.child(self.render_settings_overlay(&theme, cx))
+            })
     }
 }

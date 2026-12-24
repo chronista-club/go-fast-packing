@@ -4,9 +4,13 @@
 //! ファイル I/O・Agent CLI spawn・MCP 接続が描画フレームをブロックしない構造を保つ。
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use gfp_desktop_core::box_case::Prepared as PreparedCase;
+use gfp_desktop_core::box_drive;
+use gfp_desktop_core::drive_settings;
 use gfp_desktop_core::echoes::codex_host::{CodexEngine, CodexHostConfig};
 use gfp_desktop_core::echoes::policy::PathPolicy;
 use gfp_desktop_core::echoes::pool::{LanePool, default_cap};
@@ -28,6 +32,14 @@ use tokio::sync::{Mutex, mpsc};
 use crate::cad_viewport::{self, CadDocumentBundle};
 use crate::chat_model::{ConversationSummary, GfpTheme, parse_engine_str};
 use crate::estimate_model::EstimateSessionRow;
+
+#[derive(Debug, Clone, Default)]
+pub struct DriveRootStatus {
+    pub path: Option<String>,
+    pub available: bool,
+    pub error: Option<String>,
+    pub env_override: bool,
+}
 
 #[derive(Debug, Clone)]
 pub enum RuntimeCmd {
@@ -85,6 +97,14 @@ pub enum RuntimeCmd {
         theme: GfpTheme,
         dark: bool,
     },
+    OpenCaseFolder {
+        path: PathBuf,
+    },
+    LoadDriveStatus,
+    SetDriveRoot {
+        path: PathBuf,
+    },
+    OpenDriveRootInFinder,
 }
 
 #[derive(Debug, Clone)]
@@ -149,6 +169,13 @@ pub enum RuntimeEvent {
     },
     StopFailed {
         project_id: String,
+        message: String,
+    },
+    DriveStatusLoaded {
+        status: DriveRootStatus,
+    },
+    CaseActionNotice {
+        error: bool,
         message: String,
     },
 }
@@ -322,7 +349,10 @@ async fn handle_cmd(
                 })
                 .await;
             if let Some(project_id) = active {
-                attach_project(project_id, state, store, ev_tx).await;
+                attach_project(project_id, state, store, ev_tx.clone()).await;
+            }
+            if let Ok(status) = tokio::task::spawn_blocking(current_drive_status).await {
+                let _ = ev_tx.send(RuntimeEvent::DriveStatusLoaded { status }).await;
             }
         }
         RuntimeCmd::AttachProject { project_id } => {
@@ -645,6 +675,160 @@ async fn handle_cmd(
                 tracing::warn!("テーマ保存失敗: {e}");
             }
         }
+        RuntimeCmd::OpenCaseFolder { path } => {
+            let engine_str = {
+                let st = state.lock().await;
+                st.preferences.engine.as_str().to_string()
+            };
+            let folder_name = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("新規案件")
+                .to_string();
+            let store_for_reg = Arc::clone(&store);
+            let name_for_reg = folder_name.clone();
+            let reg_res = tokio::task::spawn_blocking(move || {
+                let prepared = PreparedCase {
+                    name: name_for_reg.clone(),
+                    path,
+                    reused: false,
+                };
+                let mut s = store_for_reg
+                    .lock()
+                    .map_err(|_| "案件ストアのロックが壊れています".to_string())?;
+                let project_id = prepared.register(&mut s, &engine_str)?;
+                let display_name = s
+                    .view(&project_id)
+                    .map(|v| v.name)
+                    .filter(|n| !n.trim().is_empty())
+                    .unwrap_or(name_for_reg);
+                Ok::<(String, String), String>((project_id, display_name))
+            })
+            .await
+            .unwrap_or_else(|e| Err(format!("案件登録タスクが中断されました: {e}")));
+            match reg_res {
+                Ok((project_id, display_name)) => {
+                    let projects = store.lock().map(|s| s.list()).unwrap_or_default();
+                    let conversations = collect_conversations(&store, &projects);
+                    let _ = ev_tx
+                        .send(RuntimeEvent::ProjectsUpdated {
+                            projects,
+                            conversations,
+                            active_project_id: Some(project_id.clone()),
+                        })
+                        .await;
+                    let _ = ev_tx
+                        .send(RuntimeEvent::CaseActionNotice {
+                            error: false,
+                            message: format!("案件「{display_name}」を開きました"),
+                        })
+                        .await;
+                    attach_project(project_id, state, store, ev_tx).await;
+                }
+                Err(err) => {
+                    let _ = ev_tx
+                        .send(RuntimeEvent::CaseActionNotice {
+                            error: true,
+                            message: err,
+                        })
+                        .await;
+                }
+            }
+        }
+        RuntimeCmd::LoadDriveStatus => {
+            if let Ok(status) = tokio::task::spawn_blocking(current_drive_status).await {
+                let _ = ev_tx.send(RuntimeEvent::DriveStatusLoaded { status }).await;
+            }
+        }
+        RuntimeCmd::SetDriveRoot { path } => {
+            if std::env::var_os("GFP_BOX_DRIVE_ROOT").is_some() {
+                let _ = ev_tx
+                    .send(RuntimeEvent::CaseActionNotice {
+                        error: true,
+                        message: "環境変数 GFP_BOX_DRIVE_ROOT の参照先が優先されています".into(),
+                    })
+                    .await;
+                return;
+            }
+            let display_path = path.display().to_string();
+            let save_res = tokio::task::spawn_blocking(move || {
+                let support = workspace::root();
+                drive_settings::save(&support, &path).map(|()| current_drive_status())
+            })
+            .await
+            .unwrap_or_else(|e| Err(anyhow::anyhow!("保存タスクが中断されました: {e}")));
+            match save_res {
+                Ok(status) => {
+                    let _ = ev_tx.send(RuntimeEvent::DriveStatusLoaded { status }).await;
+                    let _ = ev_tx
+                        .send(RuntimeEvent::CaseActionNotice {
+                            error: false,
+                            message: format!("案件ルートを更新しました: {display_path}"),
+                        })
+                        .await;
+                }
+                Err(err) => {
+                    let _ = ev_tx
+                        .send(RuntimeEvent::CaseActionNotice {
+                            error: true,
+                            message: format!("案件ルートを保存できませんでした: {err}"),
+                        })
+                        .await;
+                }
+            }
+        }
+        RuntimeCmd::OpenDriveRootInFinder => {
+            let open_res = tokio::task::spawn_blocking(|| -> Result<(), String> {
+                let root = box_drive::configured_root()?;
+                let _drive = box_drive::Drive::at(&root)?;
+                #[cfg(target_os = "macos")]
+                {
+                    std::process::Command::new("open")
+                        .arg(&root)
+                        .spawn()
+                        .map_err(|e| format!("Finder で開けませんでした: {e}"))?;
+                    Ok(())
+                }
+                #[cfg(not(target_os = "macos"))]
+                {
+                    let _ = root;
+                    Err("この OS では Finder 起動に対応していません".into())
+                }
+            })
+            .await
+            .unwrap_or_else(|e| Err(format!("フォルダ表示タスクが中断されました: {e}")));
+            if let Err(message) = open_res {
+                let _ = ev_tx
+                    .send(RuntimeEvent::CaseActionNotice {
+                        error: true,
+                        message,
+                    })
+                    .await;
+            }
+        }
+    }
+}
+
+fn current_drive_status() -> DriveRootStatus {
+    let env_override = std::env::var_os("GFP_BOX_DRIVE_ROOT").is_some();
+    match box_drive::configured_root() {
+        Ok(path) => {
+            let err = box_drive::Drive::at(&path).err();
+            DriveRootStatus {
+                path: Some(path.display().to_string()),
+                available: err.is_none(),
+                error: err,
+                env_override,
+            }
+        }
+        Err(err) => DriveRootStatus {
+            path: None,
+            available: false,
+            error: Some(err),
+            env_override,
+        },
     }
 }
 
