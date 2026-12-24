@@ -18,6 +18,8 @@ use gfp_desktop_core::echoes::{
     EchoesAgentHost, EchoesEvent, EchoesHostConfig, EngineKind, McpAuth, ProjectRow, ProjectStore,
     ProjectView, StoreRecorder, replay_log, workspace,
 };
+use gfp_desktop_core::estimate::SessionView;
+use gfp_desktop_core::estimate_workspace;
 use gfp_desktop_core::phases::{self, PhaseFacts};
 use gfp_desktop_core::plan_view::{self, PlanView};
 use gfp_desktop_core::sources::{self, SourcesLedger};
@@ -25,6 +27,7 @@ use tokio::sync::{Mutex, mpsc};
 
 use crate::cad_viewport::{self, CadDocumentBundle};
 use crate::chat_model::{ConversationSummary, GfpTheme, parse_engine_str};
+use crate::estimate_model::EstimateSessionRow;
 
 #[derive(Debug, Clone)]
 pub enum RuntimeCmd {
@@ -41,6 +44,10 @@ pub enum RuntimeCmd {
     },
     LoadCaseDocs {
         project_id: String,
+    },
+    LoadEstimate {
+        project_id: String,
+        session_id: Option<String>,
     },
     ScanSources {
         project_id: String,
@@ -127,6 +134,13 @@ pub enum RuntimeEvent {
         generation: u64,
         ledger: SourcesLedger,
         phases: PhaseFacts,
+        error: Option<String>,
+    },
+    EstimateLoaded {
+        project_id: String,
+        generation: u64,
+        sessions: Vec<EstimateSessionRow>,
+        session: Option<Box<SessionView>>,
         error: Option<String>,
     },
     EngineChanged {
@@ -419,10 +433,17 @@ async fn handle_cmd(
         }
         RuntimeCmd::ReloadCad { project_id } => {
             spawn_cad_reload(project_id.clone(), &store, &ev_tx);
-            spawn_case_docs_reload(project_id, &store, &ev_tx);
+            spawn_case_docs_reload(project_id.clone(), &store, &ev_tx);
+            spawn_estimate_reload(project_id, None, &store, &ev_tx);
         }
         RuntimeCmd::LoadCaseDocs { project_id } => {
             spawn_case_docs_reload(project_id, &store, &ev_tx);
+        }
+        RuntimeCmd::LoadEstimate {
+            project_id,
+            session_id,
+        } => {
+            spawn_estimate_reload(project_id, session_id, &store, &ev_tx);
         }
         RuntimeCmd::ScanSources { project_id } => {
             spawn_sources_scan(project_id, &store, &ev_tx);
@@ -679,13 +700,79 @@ async fn attach_project(
         })
         .await;
 
-    // 案件の最新図面サマリ＋ CAD DisplayList＋資料台帳/納品事実をバックグラウンド読取
+    // 案件の最新図面サマリ＋ CAD DisplayList＋資料台帳/納品事実＋積算ワークスペースをバックグラウンド読取
     spawn_cad_reload(project_id.clone(), &store, &ev_tx);
-    spawn_case_docs_reload(project_id, &store, &ev_tx);
+    spawn_case_docs_reload(project_id.clone(), &store, &ev_tx);
+    spawn_estimate_reload(project_id, None, &store, &ev_tx);
 }
 
 static NEXT_CAD_RELOAD_GEN: AtomicU64 = AtomicU64::new(1);
 static NEXT_DOCS_RELOAD_GEN: AtomicU64 = AtomicU64::new(1);
+static NEXT_ESTIMATE_RELOAD_GEN: AtomicU64 = AtomicU64::new(1);
+
+fn spawn_estimate_reload(
+    project_id: String,
+    session_id: Option<String>,
+    store: &Arc<std::sync::Mutex<ProjectStore>>,
+    ev_tx: &async_channel::Sender<RuntimeEvent>,
+) {
+    let generation = NEXT_ESTIMATE_RELOAD_GEN.fetch_add(1, Ordering::Relaxed);
+    let case_dir = store
+        .lock()
+        .ok()
+        .and_then(|s| s.view(&project_id))
+        .and_then(|v| v.case_dir);
+    let Some(case_dir) = case_dir else {
+        let _ = ev_tx.try_send(RuntimeEvent::EstimateLoaded {
+            project_id,
+            generation,
+            sessions: Vec::new(),
+            session: None,
+            error: None,
+        });
+        return;
+    };
+    let tx = ev_tx.clone();
+    tokio::task::spawn_blocking(move || {
+        let list_view = estimate_workspace::gather(&case_dir, None);
+        if let Some(err) = list_view.error {
+            let _ = tx.try_send(RuntimeEvent::EstimateLoaded {
+                project_id,
+                generation,
+                sessions: Vec::new(),
+                session: None,
+                error: Some(err),
+            });
+            return;
+        }
+        let sessions: Vec<EstimateSessionRow> = list_view
+            .sessions
+            .into_iter()
+            .map(|s| EstimateSessionRow {
+                id: s.id,
+                project_name: s.project_name,
+                revision: s.revision,
+            })
+            .collect();
+        let target_id = session_id
+            .filter(|id| sessions.iter().any(|s| s.id == *id))
+            .or_else(|| sessions.first().map(|s| s.id.clone()));
+        let (session, error) = match target_id {
+            Some(id) => {
+                let detail = estimate_workspace::gather(&case_dir, Some(&id));
+                (detail.session, detail.error)
+            }
+            None => (None, None),
+        };
+        let _ = tx.try_send(RuntimeEvent::EstimateLoaded {
+            project_id,
+            generation,
+            sessions,
+            session: session.map(Box::new),
+            error,
+        });
+    });
+}
 
 fn spawn_case_docs_reload(
     project_id: String,
