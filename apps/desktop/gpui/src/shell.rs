@@ -12,8 +12,12 @@ use std::sync::Arc;
 
 use cad_plan::display_list::RoomLabelMode;
 use cad_plan::{MaterialPalette, MaterialParams, MaterialSlot, SurfaceFinish};
+use cad_render::adapter::solar_location_from_site;
 use cad_render::camera::Camera;
-use cad_render::scene3d::{Camera3d, CameraPreset, LensMm, Render3dStyle, SunPreset};
+use cad_render::scene3d::{
+    Camera3d, CameraPreset, LensMm, Render3dStyle, SolarDateTime, SolarLocation, SolarPosition,
+    SolarSeason, compute_solar_position, sun_light_from_solar,
+};
 use creo_ui_gpui::{
     CreoAppEditorExt, CreoAppThemeExt, CreoButton, CreoButtonSize, CreoButtonVariant,
     CreoEditorHost, CreoTextarea, CreoTheme, TextareaSubmitMode, logical_px, to_hsla, to_rgba,
@@ -50,6 +54,13 @@ use crate::runtime::{RuntimeCmd, RuntimeEvent, RuntimeHandle};
 const DRAG_SLOP_PX: f32 = 4.0;
 const MIN_CAD_SCALE: f32 = 0.004;
 const MAX_CAD_SCALE: f32 = 4.0;
+const SOLAR_HOUR_HALF_MIN: u8 = 10; // 05:00
+const SOLAR_HOUR_HALF_MAX: u8 = 38; // 19:00
+
+fn format_hour_half(half: u8) -> String {
+    let clamped = half.clamp(SOLAR_HOUR_HALF_MIN, SOLAR_HOUR_HALF_MAX);
+    format!("{:02}:{:02}", clamped / 2, (clamped % 2) * 30)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ResizeTarget {
@@ -77,7 +88,9 @@ enum CadFrameKey {
         doc_path: String,
         max_floor: Option<String>,
         style: Render3dStyle,
-        sun: SunPreset,
+        season: SolarSeason,
+        hour_half: u8,
+        solar_loc_bits: [u32; 4],
         show_site: bool,
         materials_bits: [[u32; 8]; 4],
         appearance: CanvasAppearance,
@@ -120,7 +133,9 @@ pub struct GfpShell {
     cad_3d_perspective: bool,
     cad_3d_preset: CameraPreset,
     cad_3d_lens: LensMm,
-    cad_3d_sun: SunPreset,
+    cad_3d_season: SolarSeason,
+    /// 30 分刻みの時刻インデックス（10 = 05:00 ..= 38 = 19:00、既定 24 = 12:00）
+    cad_3d_hour_half: u8,
     cad_3d_show_site: bool,
     cad_materials: MaterialPalette,
     cad_material_slot: MaterialSlot,
@@ -270,7 +285,8 @@ impl GfpShell {
             cad_3d_perspective: true,
             cad_3d_preset: CameraPreset::Birdseye,
             cad_3d_lens: LensMm::Standard35,
-            cad_3d_sun: SunPreset::Noon,
+            cad_3d_season: SolarSeason::SummerSolstice,
+            cad_3d_hour_half: 24,
             cad_3d_show_site: true,
             cad_materials: initial_materials,
             cad_material_slot: initial_slot,
@@ -630,6 +646,22 @@ impl GfpShell {
         Camera::fit(size_mm, vp)
     }
 
+    fn current_solar_position(
+        &self,
+        site: Option<&cad_plan::SiteContext>,
+    ) -> (SolarLocation, SolarPosition) {
+        let loc = solar_location_from_site(site);
+        let hour = self
+            .cad_3d_hour_half
+            .clamp(SOLAR_HOUR_HALF_MIN, SOLAR_HOUR_HALF_MAX) as f32
+            * 0.5;
+        let pos = compute_solar_position(
+            loc,
+            SolarDateTime::from_season_hour(self.cad_3d_season, hour),
+        );
+        (loc, pos)
+    }
+
     fn ensure_cad_frame(&mut self, theme: &CreoTheme, window: &mut Window) {
         let Some(bundle) = self.active_cad_bundle().cloned() else {
             if let Some(old) = self.cad_frame.take() {
@@ -668,6 +700,7 @@ impl GfpShell {
                 ],
                 CanvasAppearance::Paper => [0.95, 0.96, 0.98, 1.0],
             };
+            let (solar_loc, solar_pos) = self.current_solar_position(bundle.site.as_deref());
             let Some(gpu) = self.cad_gpu.as_mut() else {
                 self.cad_render_error =
                     Some("wgpu ヘッドレスデバイスを初期化できませんでした".into());
@@ -722,7 +755,9 @@ impl GfpShell {
                 doc_path: bundle.path.clone(),
                 max_floor: self.cad_3d_max_floor.clone(),
                 style: self.cad_3d_style,
-                sun: self.cad_3d_sun,
+                season: self.cad_3d_season,
+                hour_half: self.cad_3d_hour_half,
+                solar_loc_bits: solar_loc.bits(),
                 show_site: site_ctx.is_some(),
                 materials_bits: self.cad_materials.bits(),
                 appearance: self.cad_appearance,
@@ -744,7 +779,7 @@ impl GfpShell {
                 materials: self.cad_materials,
                 max_floor: self.cad_3d_max_floor.as_deref(),
                 style: self.cad_3d_style,
-                sun: self.cad_3d_sun.sun(),
+                sun: sun_light_from_solar(solar_pos),
                 dark_bg,
                 clear,
                 camera: cam3d,
@@ -1708,11 +1743,7 @@ impl GfpShell {
                                 )
                             })
                             .when(is_3d, |el| {
-                                let sun_glyph = match self.cad_3d_sun {
-                                    SunPreset::Morning => "◔",
-                                    SunPreset::Noon => "☀",
-                                    SunPreset::Evening => "◑",
-                                };
+                                let time_text = format_hour_half(self.cad_3d_hour_half);
                                 let lens_short = match self.cad_3d_lens {
                                     LensMm::Wide24 => "24",
                                     LensMm::Standard35 => "35",
@@ -1804,14 +1835,45 @@ impl GfpShell {
                                             })),
                                     )
                                 })
+                                .child(cad_tool_divider(theme))
                                 .child(
-                                    cad_tool_chip("cad-3d-sun", sun_glyph, false, theme).on_click(
+                                    cad_tool_chip(
+                                        "cad-3d-season",
+                                        self.cad_3d_season.label(),
+                                        false,
+                                        theme,
+                                    )
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.cad_3d_season = this.cad_3d_season.next();
+                                        this.cad_frame_key = None;
+                                        cx.notify();
+                                    })),
+                                )
+                                .child(
+                                    cad_tool_chip("cad-3d-time-prev", "◀", false, theme).on_click(
                                         cx.listener(|this, _, _, cx| {
-                                            this.cad_3d_sun = match this.cad_3d_sun {
-                                                SunPreset::Morning => SunPreset::Noon,
-                                                SunPreset::Noon => SunPreset::Evening,
-                                                SunPreset::Evening => SunPreset::Morning,
-                                            };
+                                            this.cad_3d_hour_half = this
+                                                .cad_3d_hour_half
+                                                .saturating_sub(1)
+                                                .max(SOLAR_HOUR_HALF_MIN);
+                                            this.cad_frame_key = None;
+                                            cx.notify();
+                                        }),
+                                    ),
+                                )
+                                .child(
+                                    cad_tool_chip("cad-3d-time-now", time_text, false, theme)
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.cad_3d_hour_half = 24;
+                                            this.cad_frame_key = None;
+                                            cx.notify();
+                                        })),
+                                )
+                                .child(
+                                    cad_tool_chip("cad-3d-time-next", "▶", false, theme).on_click(
+                                        cx.listener(|this, _, _, cx| {
+                                            this.cad_3d_hour_half = (this.cad_3d_hour_half + 1)
+                                                .min(SOLAR_HOUR_HALF_MAX);
                                             this.cad_frame_key = None;
                                             cx.notify();
                                         }),
@@ -2226,16 +2288,48 @@ impl GfpShell {
                             .text_color(to_rgba(theme.text_secondary))
                             .child(match &picked {
                                 Some(p) => format!("選択中: {}", p.summary_label()),
-                                None if is_3d => format!(
-                                    "3D {}（{} · {} · 左ドラッグ: 回転 · Shift/右ドラッグ: 移動 · ホイール: 拡縮）",
-                                    self.cad_3d_style.label(),
-                                    if self.cad_3d_perspective {
-                                        format!("透視 {}", self.cad_3d_lens.label())
+                                None if is_3d => {
+                                    let site_ref = bundle.as_ref().and_then(|b| b.site.as_deref());
+                                    let (solar_loc, solar_pos) =
+                                        self.current_solar_position(site_ref);
+                                    let loc_label = match site_ref.and_then(|s| s.location.as_ref())
+                                    {
+                                        Some(l) => l
+                                            .name
+                                            .as_deref()
+                                            .map(str::trim)
+                                            .filter(|n| !n.is_empty())
+                                            .map(str::to_string)
+                                            .unwrap_or_else(|| {
+                                                format!(
+                                                    "{:.2}°,{:.2}°",
+                                                    solar_loc.lat_deg, solar_loc.lon_deg
+                                                )
+                                            }),
+                                        None => "東京(既定)".to_string(),
+                                    };
+                                    let elev_label = if solar_pos.above_horizon {
+                                        format!("高度 {:.1}°", solar_pos.elevation_deg)
+                                    } else if self.cad_3d_hour_half < 24 {
+                                        format!("高度 {:.1}° (日出前)", solar_pos.elevation_deg)
                                     } else {
-                                        "平行".to_string()
-                                    },
-                                    self.cad_3d_sun.label()
-                                ),
+                                        format!("高度 {:.1}° (日没後)", solar_pos.elevation_deg)
+                                    };
+                                    format!(
+                                        "3D {}（{} · {} {} {} · 方位 {:.0}° {} · 左ドラッグ: 回転 · Shift/右ドラッグ: 移動 · ホイール: 拡縮）",
+                                        self.cad_3d_style.label(),
+                                        if self.cad_3d_perspective {
+                                            format!("透視 {}", self.cad_3d_lens.label())
+                                        } else {
+                                            "平行".to_string()
+                                        },
+                                        loc_label,
+                                        self.cad_3d_season.label(),
+                                        format_hour_half(self.cad_3d_hour_half),
+                                        solar_pos.true_azimuth_deg,
+                                        elev_label
+                                    )
+                                }
                                 None => match &active_floor {
                                     Some(fl) => format!(
                                         "部屋 {} · 壁 {} · 開口 {} · 注意 {} 件（ドラッグ移動 / ホイール拡縮 / クリック選択）",

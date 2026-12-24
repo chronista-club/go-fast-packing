@@ -28,7 +28,9 @@ pub use materials::{
     parse_materials,
 };
 pub use model::*;
-pub use site::{SiteBoundary, SiteContext, SiteFile, SiteNeighbor, SitePt, SiteRoad, parse_site};
+pub use site::{
+    SiteBoundary, SiteContext, SiteFile, SiteLocation, SiteNeighbor, SitePt, SiteRoad, parse_site,
+};
 pub use text::{
     Edit, ElevationTextError, PatchError, TraceTextError, insert_elevation, insert_trace, patch,
 };
