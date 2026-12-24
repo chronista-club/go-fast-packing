@@ -183,18 +183,21 @@ impl SunPreset {
             Self::Morning => SunLight {
                 azimuth_deg: 115.0,
                 elevation_deg: 30.0,
+                true_elevation_deg: 30.0,
                 color: [1.0, 0.94, 0.84],
                 intensity: 1.25,
             },
             Self::Noon => SunLight {
                 azimuth_deg: 155.0,
                 elevation_deg: 54.0,
+                true_elevation_deg: 54.0,
                 color: [1.0, 0.98, 0.94],
                 intensity: 1.35,
             },
             Self::Evening => SunLight {
                 azimuth_deg: 235.0,
                 elevation_deg: 24.0,
+                true_elevation_deg: 10.0,
                 color: [1.0, 0.82, 0.64],
                 intensity: 1.25,
             },
@@ -457,6 +460,7 @@ pub fn sun_light_from_solar(pos: SolarPosition) -> SunLight {
             180.0
         },
         elevation_deg: el.clamp(5.0, 85.0),
+        true_elevation_deg: el.clamp(-90.0, 90.0),
         color,
         intensity,
     }
@@ -466,13 +470,54 @@ pub fn sun_light_from_solar(pos: SolarPosition) -> SunLight {
 pub struct SunLight {
     /// 方位角（度、0 = 北, 90 = 東, 180 = 南, 270 = 西）
     pub azimuth_deg: f32,
-    /// 太陽高度角（度、5〜85）
+    /// Shadow Map 投影用の太陽高度角（度、5〜85 にクランプ）
     pub elevation_deg: f32,
+    /// 実際の太陽高度角（度、-90〜90。負は地平線下で薄明・夜景・室内灯制御に使用）
+    pub true_elevation_deg: f32,
     pub color: [f32; 3],
     pub intensity: f32,
 }
 
 impl SunLight {
+    /// 実際の太陽高度から大気・照明演出係数 `[evening_warmth, night_factor, interior_glow, sun_disk_vis]` を算出する（Pure Core）。
+    pub fn atmosphere_factors(self) -> [f32; 4] {
+        let smoothstep = |edge0: f32, edge1: f32, x: f32| {
+            let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
+            t * t * (3.0 - 2.0 * t)
+        };
+        let el = if self.true_elevation_deg.is_finite() {
+            self.true_elevation_deg
+        } else if self.elevation_deg.is_finite() {
+            self.elevation_deg
+        } else {
+            45.0
+        };
+
+        // ゴールデンアワー〜薄明（-6°..18°、ピーク 4°）の茜色係数
+        let eve_rise = smoothstep(18.0, 4.0, el);
+        let eve_fade = smoothstep(-7.5, -0.5, el);
+        let eve_by_elev = eve_rise * eve_fade;
+        let color_diff = self.color[0] - self.color[2];
+        let eve_by_color = if color_diff.is_finite() {
+            ((color_diff - 0.18) * 5.5).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let evening_warmth = eve_by_elev.max(eve_by_color * eve_fade).clamp(0.0, 1.0);
+
+        // 日没後の夜景係数（+2° で 0.0、-7° で 1.0）
+        let night_factor = smoothstep(2.0, -7.0, el);
+
+        // 建築室内照明の自動点灯係数（夕方 14° からじわっと点き、-3° で 1.0）
+        let interior_glow = smoothstep(14.0, -3.0, el)
+            .max(evening_warmth * 0.45)
+            .clamp(0.0, 1.0);
+
+        // 太陽ディスク・Mie 散乱の可視度（地平線下で 0.0）
+        let sun_disk_vis = smoothstep(-0.8, 2.0, el);
+
+        [evening_warmth, night_factor, interior_glow, sun_disk_vis]
+    }
     /// 光源へ向かう正規化ベクトル（Z-up: +X = 東, +Y = 北, +Z = 上）
     pub fn direction_to_sun(self) -> [f32; 3] {
         let az = self.azimuth_deg.to_radians();
@@ -1543,7 +1588,29 @@ mod tests {
         assert!(!night.above_horizon);
         let night_sun = sun_light_from_solar(night);
         assert!(night_sun.elevation_deg >= 5.0);
+        assert!(night_sun.true_elevation_deg < -10.0);
         assert!(night_sun.intensity < 0.3);
+        let [eve_n, night_n, glow_n, disk_n] = night_sun.atmosphere_factors();
+        assert!(
+            eve_n < 0.05,
+            "deep night should not be golden hour: {eve_n}"
+        );
+        assert!(
+            night_n > 0.95,
+            "deep night factor should be ~1.0: {night_n}"
+        );
+        assert!(
+            glow_n > 0.95,
+            "interior glow should be ~1.0 at night: {glow_n}"
+        );
+        assert!(
+            disk_n < 0.01,
+            "sun disk must be hidden below horizon: {disk_n}"
+        );
+
+        // 夏至正午は昼空・室内灯オフ・太陽ディスク表示
+        let [eve_d, night_d, glow_d, disk_d] = sun_light_from_solar(summer).atmosphere_factors();
+        assert!(eve_d < 0.05 && night_d < 0.01 && glow_d < 0.01 && disk_d > 0.99);
 
         // NaN / Inf を渡しても安全にフォールバックすること
         let bad = compute_solar_position(

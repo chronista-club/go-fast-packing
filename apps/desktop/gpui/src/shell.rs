@@ -54,12 +54,11 @@ use crate::runtime::{RuntimeCmd, RuntimeEvent, RuntimeHandle};
 const DRAG_SLOP_PX: f32 = 4.0;
 const MIN_CAD_SCALE: f32 = 0.004;
 const MAX_CAD_SCALE: f32 = 4.0;
-const SOLAR_HOUR_HALF_MIN: u8 = 10; // 05:00
-const SOLAR_HOUR_HALF_MAX: u8 = 38; // 19:00
+const SOLAR_HOUR_HALF_COUNT: u8 = 48; // 00:00 ..= 23:30 (30 分刻み)
 
 fn format_hour_half(half: u8) -> String {
-    let clamped = half.clamp(SOLAR_HOUR_HALF_MIN, SOLAR_HOUR_HALF_MAX);
-    format!("{:02}:{:02}", clamped / 2, (clamped % 2) * 30)
+    let wrapped = half % SOLAR_HOUR_HALF_COUNT;
+    format!("{:02}:{:02}", wrapped / 2, (wrapped % 2) * 30)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -651,10 +650,7 @@ impl GfpShell {
         site: Option<&cad_plan::SiteContext>,
     ) -> (SolarLocation, SolarPosition) {
         let loc = solar_location_from_site(site);
-        let hour = self
-            .cad_3d_hour_half
-            .clamp(SOLAR_HOUR_HALF_MIN, SOLAR_HOUR_HALF_MAX) as f32
-            * 0.5;
+        let hour = (self.cad_3d_hour_half % SOLAR_HOUR_HALF_COUNT) as f32 * 0.5;
         let pos = compute_solar_position(
             loc,
             SolarDateTime::from_season_hour(self.cad_3d_season, hour),
@@ -1852,10 +1848,10 @@ impl GfpShell {
                                 .child(
                                     cad_tool_chip("cad-3d-time-prev", "◀", false, theme).on_click(
                                         cx.listener(|this, _, _, cx| {
-                                            this.cad_3d_hour_half = this
-                                                .cad_3d_hour_half
-                                                .saturating_sub(1)
-                                                .max(SOLAR_HOUR_HALF_MIN);
+                                            this.cad_3d_hour_half = (this.cad_3d_hour_half
+                                                + SOLAR_HOUR_HALF_COUNT
+                                                - 1)
+                                                % SOLAR_HOUR_HALF_COUNT;
                                             this.cad_frame_key = None;
                                             cx.notify();
                                         }),
@@ -1873,7 +1869,7 @@ impl GfpShell {
                                     cad_tool_chip("cad-3d-time-next", "▶", false, theme).on_click(
                                         cx.listener(|this, _, _, cx| {
                                             this.cad_3d_hour_half = (this.cad_3d_hour_half + 1)
-                                                .min(SOLAR_HOUR_HALF_MAX);
+                                                % SOLAR_HOUR_HALF_COUNT;
                                             this.cad_frame_key = None;
                                             cx.notify();
                                         }),
@@ -2169,6 +2165,173 @@ impl GfpShell {
                             img(frame_img)
                                 .size_full()
                                 .object_fit(ObjectFit::Fill),
+                        )
+                    })
+                    .when(is_3d, |el| {
+                        let site_ref = bundle.as_ref().and_then(|b| b.site.as_deref());
+                        let (solar_loc, solar_pos) = self.current_solar_position(site_ref);
+                        let yaw = self
+                            .cad_3d_camera
+                            .map(|c| c.yaw)
+                            .unwrap_or(-std::f32::consts::FRAC_PI_2);
+                        let north_rad = solar_loc.north_deg.to_radians() + yaw;
+                        let sun_rad = solar_pos.scene_azimuth_deg.to_radians() + yaw;
+                        let sun_elev_cos = solar_pos
+                            .elevation_deg
+                            .clamp(0.0, 90.0)
+                            .to_radians()
+                            .cos();
+                        let above_horizon = solar_pos.above_horizon;
+
+                        // コンパス半径（58px ボックスの中心 = 29px）
+                        let size = 58.0_f32;
+                        let half = size * 0.5;
+                        let n_label_r = 20.5_f32;
+                        let nx = half + north_rad.cos() * n_label_r;
+                        let ny = half + north_rad.sin() * n_label_r;
+                        let sun_r = if above_horizon {
+                            (22.0 * sun_elev_cos).clamp(4.0, 22.0)
+                        } else {
+                            22.5
+                        };
+                        let sx = half + sun_rad.cos() * sun_r;
+                        let sy = half + sun_rad.sin() * sun_r;
+
+                        let north_color = gpui::rgba(0xE85349FF);
+                        let south_color = to_rgba(theme.text_tertiary);
+                        let ring_color = to_rgba(theme.surface_border_subtle);
+                        let bg_color = to_hsla(theme.surface_bg_subtle).opacity(0.82);
+
+                        let target_yaw = -std::f32::consts::FRAC_PI_2 - solar_loc.north_deg.to_radians();
+
+                        el.child(
+                            div()
+                                .id("cad-3d-compass")
+                                .absolute()
+                                .top(logical_px(12.0))
+                                .right(logical_px(12.0))
+                                .w(logical_px(size))
+                                .h(logical_px(size))
+                                .rounded(logical_px(half))
+                                .bg(bg_color)
+                                .border_1()
+                                .border_color(ring_color)
+                                .cursor_pointer()
+                                .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                    cx.stop_propagation();
+                                })
+                                .on_mouse_down(MouseButton::Right, |_, _, cx| {
+                                    cx.stop_propagation();
+                                })
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    if let Some(cam) = this.cad_3d_camera.as_mut() {
+                                        cam.yaw = target_yaw;
+                                        this.cad_frame_key = None;
+                                        cx.notify();
+                                    }
+                                }))
+                                .child(
+                                    canvas(
+                                        move |_, _, _| {},
+                                        move |bounds, _, window, _| {
+                                            let cx_px = bounds.origin.x + bounds.size.width * 0.5;
+                                            let cy_px = bounds.origin.y + bounds.size.height * 0.5;
+                                            let c = point(cx_px, cy_px);
+                                            let dir = [north_rad.cos(), north_rad.sin()];
+                                            let perp = [-dir[1], dir[0]];
+                                            let tip_n = point(
+                                                cx_px + px(dir[0] * 13.0),
+                                                cy_px + px(dir[1] * 13.0),
+                                            );
+                                            let tip_s = point(
+                                                cx_px - px(dir[0] * 12.0),
+                                                cy_px - px(dir[1] * 12.0),
+                                            );
+                                            let side_l = point(
+                                                cx_px + px(perp[0] * 3.2),
+                                                cy_px + px(perp[1] * 3.2),
+                                            );
+                                            let side_r = point(
+                                                cx_px - px(perp[0] * 3.2),
+                                                cy_px - px(perp[1] * 3.2),
+                                            );
+
+                                            // 北針（赤三角）
+                                            let mut nb = PathBuilder::fill();
+                                            nb.move_to(tip_n);
+                                            nb.line_to(side_l);
+                                            nb.line_to(side_r);
+                                            nb.close();
+                                            if let Ok(path) = nb.build() {
+                                                window.paint_path(path, north_color);
+                                            }
+                                            // 南針（控えめ三角）
+                                            let mut sb = PathBuilder::fill();
+                                            sb.move_to(tip_s);
+                                            sb.line_to(side_l);
+                                            sb.line_to(side_r);
+                                            sb.close();
+                                            if let Ok(path) = sb.build() {
+                                                window.paint_path(path, south_color);
+                                            }
+                                            // 太陽方向ライン（中心 → 太陽点）
+                                            let sun_pt = point(
+                                                cx_px + px(sun_rad.cos() * sun_r),
+                                                cy_px + px(sun_rad.sin() * sun_r),
+                                            );
+                                            let mut lb = PathBuilder::stroke(px(1.0));
+                                            lb.move_to(c);
+                                            lb.line_to(sun_pt);
+                                            if let Ok(path) = lb.build() {
+                                                let line_col = if above_horizon {
+                                                    gpui::rgba(0xF5B94288)
+                                                } else {
+                                                    gpui::rgba(0x7EA4E866)
+                                                };
+                                                window.paint_path(path, line_col);
+                                            }
+                                        },
+                                    )
+                                    .absolute()
+                                    .inset_0()
+                                    .size_full(),
+                                )
+                                // N 文字バッジ
+                                .child(
+                                    div()
+                                        .absolute()
+                                        .left(logical_px(nx - 5.0))
+                                        .top(logical_px(ny - 6.0))
+                                        .w(logical_px(10.0))
+                                        .h(logical_px(12.0))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .text_size(logical_px(9.0))
+                                        .font_weight(gpui::FontWeight::BOLD)
+                                        .text_color(north_color)
+                                        .child("N"),
+                                )
+                                // 太陽ドット（昼・夕は琥珀発光、地平線下は月色リング）
+                                .child(
+                                    div()
+                                        .absolute()
+                                        .left(logical_px(sx - 3.5))
+                                        .top(logical_px(sy - 3.5))
+                                        .w(logical_px(7.0))
+                                        .h(logical_px(7.0))
+                                        .rounded(logical_px(3.5))
+                                        .when(above_horizon, |d| {
+                                            d.bg(gpui::rgba(0xF5B942FF))
+                                                .border_1()
+                                                .border_color(gpui::rgba(0xFFF3C4CC))
+                                        })
+                                        .when(!above_horizon, |d| {
+                                            d.bg(gpui::rgba(0x1E2A48CC))
+                                                .border_1()
+                                                .border_color(gpui::rgba(0x8BB2F0DD))
+                                        }),
+                                ),
                         )
                     })
                     .when(active_floor.is_none() && parse_error.is_none(), |el| {
