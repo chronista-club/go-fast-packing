@@ -35,6 +35,14 @@ pub fn status(request_id: &str) -> serde_json::Value {
         Err(error) => serde_json::json!({"request_id":request_id,"error":error}),
     }
 }
+#[derive(Debug, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Action {
+    Get,
+    Pick,
+    Reveal,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -54,12 +62,4 @@ mod tests {
             Some(root.path().canonicalize().unwrap())
         );
     }
-}
-
-#[derive(Debug, serde::Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Action {
-    Get,
-    Pick,
-    Reveal,
 }

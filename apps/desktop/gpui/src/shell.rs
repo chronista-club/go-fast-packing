@@ -23,7 +23,9 @@ use creo_ui_gpui::{
     CreoEditorHost, CreoTextarea, CreoTheme, TextareaSubmitMode, logical_px, to_hsla, to_rgba,
 };
 use gfp_desktop_core::echoes::{EngineKind, ProjectRow};
+use gfp_desktop_core::phases::PhaseFacts;
 use gfp_desktop_core::plan_view::PlanView;
+use gfp_desktop_core::sources::{FileStatus, SourcesLedger};
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AppContext, Bounds, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement,
@@ -43,6 +45,11 @@ use crate::chat_model::{
     ActionStep, ChatTurn, ComposerMode, ConversationSummary, EngineConfigState, GfpTheme,
     GroupedBlock, ProjectChatState, ScreenId, composer_mode_of, engine_label,
     group_assistant_blocks, parse_engine_str,
+};
+use crate::docs_model::{
+    cad_export_chat_prompt, collect_cad_exports, confidence_label, deliverables_counts,
+    document_chat_prompt, estimate_delivery_chat_prompt, file_kind_label, file_status_label,
+    format_bytes,
 };
 use crate::editor_link::{
     GFP_DECK_KDL, GFP_LINK_PORT, apply_editor_field_update, gfp_editor_fields,
@@ -122,6 +129,12 @@ pub struct GfpShell {
     plan_gens: HashMap<String, u64>,
     cad_bundles: HashMap<String, CadDocumentBundle>,
     cad_bundle_gens: HashMap<String, u64>,
+    sources_ledgers: HashMap<String, SourcesLedger>,
+    phase_facts: HashMap<String, PhaseFacts>,
+    docs_gens: HashMap<String, u64>,
+    docs_scanning: HashSet<String>,
+    docs_errors: HashMap<String, String>,
+    selected_source_path: Option<String>,
     cad_mode: CadViewMode,
     cad_floor: Option<String>,
     cad_label_mode: RoomLabelMode,
@@ -274,6 +287,12 @@ impl GfpShell {
             plan_gens: HashMap::new(),
             cad_bundles: HashMap::new(),
             cad_bundle_gens: HashMap::new(),
+            sources_ledgers: HashMap::new(),
+            phase_facts: HashMap::new(),
+            docs_gens: HashMap::new(),
+            docs_scanning: HashSet::new(),
+            docs_errors: HashMap::new(),
+            selected_source_path: None,
             cad_mode: CadViewMode::Plan2d,
             cad_floor: None,
             cad_label_mode: RoomLabelMode::Hybrid,
@@ -393,6 +412,51 @@ impl GfpShell {
                 if self.plan_gens.get(&project_id).copied().unwrap_or(0) <= generation {
                     self.plan_gens.insert(project_id.clone(), generation);
                     self.plans.insert(project_id, view);
+                }
+            }
+            RuntimeEvent::CaseDocsLoaded {
+                project_id,
+                generation,
+                ledger,
+                phases,
+                scanning,
+                error,
+            } => {
+                if self.docs_gens.get(&project_id).copied().unwrap_or(0) > generation {
+                    return;
+                }
+                self.docs_gens.insert(project_id.clone(), generation);
+                self.sources_ledgers.insert(project_id.clone(), ledger);
+                self.phase_facts.insert(project_id.clone(), phases);
+                if scanning {
+                    self.docs_scanning.insert(project_id.clone());
+                } else {
+                    self.docs_scanning.remove(&project_id);
+                }
+                if let Some(err) = error {
+                    self.docs_errors.insert(project_id, err);
+                } else {
+                    self.docs_errors.remove(&project_id);
+                }
+            }
+            RuntimeEvent::SourcesScanFinished {
+                project_id,
+                generation,
+                ledger,
+                phases,
+                error,
+            } => {
+                self.docs_scanning.remove(&project_id);
+                if self.docs_gens.get(&project_id).copied().unwrap_or(0) > generation {
+                    return;
+                }
+                self.docs_gens.insert(project_id.clone(), generation);
+                self.sources_ledgers.insert(project_id.clone(), ledger);
+                self.phase_facts.insert(project_id.clone(), phases);
+                if let Some(err) = error {
+                    self.docs_errors.insert(project_id, err);
+                } else {
+                    self.docs_errors.remove(&project_id);
                 }
             }
             RuntimeEvent::CadBundleLoaded {
@@ -859,17 +923,12 @@ impl GfpShell {
         }
     }
 
-    fn insert_mention_into_composer(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let Some(picked) = self.cad_picked.clone() else {
-            return;
-        };
-        let Some(bundle) = self.active_cad_bundle() else {
-            return;
-        };
-        let Some(floor) = self.active_cad_floor() else {
-            return;
-        };
-        let snippet = mention_prompt(&bundle.path, &floor.floor, &picked);
+    fn insert_draft_into_composer(
+        &mut self,
+        snippet: String,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
         let existing = self.composer.read(cx).text().to_string();
         let next = if existing.trim().is_empty() {
             snippet
@@ -883,6 +942,20 @@ impl GfpShell {
             input.set_text(next, window, cx);
         });
         cx.notify();
+    }
+
+    fn insert_mention_into_composer(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let Some(picked) = self.cad_picked.clone() else {
+            return;
+        };
+        let Some(bundle) = self.active_cad_bundle() else {
+            return;
+        };
+        let Some(floor) = self.active_cad_floor() else {
+            return;
+        };
+        let snippet = mention_prompt(&bundle.path, &floor.floor, &picked);
+        self.insert_draft_into_composer(snippet, window, cx);
     }
 
     fn cycle_theme(&mut self, cx: &mut Context<Self>) {
@@ -1490,8 +1563,11 @@ impl GfpShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        if self.active_screen == ScreenId::Cad {
-            return self.render_cad_stage(theme, window, cx).into_any_element();
+        match self.active_screen {
+            ScreenId::Cad => return self.render_cad_stage(theme, window, cx).into_any_element(),
+            ScreenId::Sources => return self.render_sources_stage(theme, cx).into_any_element(),
+            ScreenId::Delivery => return self.render_delivery_stage(theme, cx).into_any_element(),
+            ScreenId::Home | ScreenId::Estimate => {}
         }
         let project = self.active_project();
         let plan_summary = self
@@ -1561,6 +1637,865 @@ impl GfpShell {
                     ),
             )
             .into_any_element()
+    }
+
+    fn render_sources_stage(
+        &mut self,
+        theme: &CreoTheme,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let project_id = self.active_project_id.clone();
+        let project_name = self
+            .active_project()
+            .map(|p| p.name.clone())
+            .unwrap_or_else(|| "案件未選択".to_string());
+        let ledger = project_id
+            .as_deref()
+            .and_then(|id| self.sources_ledgers.get(id))
+            .cloned();
+        let scanning = project_id
+            .as_deref()
+            .is_some_and(|id| self.docs_scanning.contains(id));
+        let error = project_id
+            .as_deref()
+            .and_then(|id| self.docs_errors.get(id))
+            .cloned();
+
+        let latest = ledger.as_ref().and_then(|l| l.latest()).cloned();
+        let files = latest.as_ref().map(|s| s.files.clone()).unwrap_or_default();
+        let sheets = latest
+            .as_ref()
+            .map(|s| s.sheets.clone())
+            .unwrap_or_default();
+
+        let selected_path = self
+            .selected_source_path
+            .as_deref()
+            .filter(|p| files.iter().any(|f| f.path == *p))
+            .map(str::to_string)
+            .or_else(|| files.first().map(|f| f.path.clone()));
+        let selected_file = selected_path
+            .as_deref()
+            .and_then(|p| files.iter().find(|f| f.path == p))
+            .cloned();
+        let selected_sheets: Vec<_> = selected_path
+            .as_deref()
+            .map(|p| sheets.iter().filter(|s| s.file == p).cloned().collect())
+            .unwrap_or_default();
+
+        let summary_line = match &latest {
+            Some(snap) => {
+                let date = snap
+                    .received_at
+                    .as_deref()
+                    .unwrap_or(snap.taken_at.as_str());
+                format!(
+                    "{} · ファイル {} 件 · シート {} 件 · {}",
+                    date,
+                    snap.files.len(),
+                    snap.sheets.len(),
+                    confidence_label(snap.confidence),
+                )
+            }
+            None => "受領資料はまだスキャンされていません".to_string(),
+        };
+
+        let pid_scan = project_id.clone();
+        let pid_folder = project_id.clone();
+
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w(px(0.0))
+            .h_full()
+            .bg(to_rgba(theme.surface_bg_base))
+            // ヘッダバー
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .px(logical_px(16.0))
+                    .py(logical_px(10.0))
+                    .border_b_1()
+                    .border_color(to_rgba(theme.surface_border_subtle))
+                    .bg(to_rgba(theme.surface_bg_subtle))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(logical_px(2.0))
+                            .child(
+                                div()
+                                    .text_size(logical_px(14.0))
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(to_rgba(theme.text_primary))
+                                    .child(format!("{project_name} — 資料")),
+                            )
+                            .child(
+                                div()
+                                    .text_size(logical_px(11.0))
+                                    .text_color(to_rgba(theme.text_secondary))
+                                    .child(summary_line),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(logical_px(6.0))
+                            .child(
+                                CreoButton::new(
+                                    "sources-open-folder",
+                                    "案件フォルダを開く",
+                                )
+                                .variant(CreoButtonVariant::Ghost)
+                                .size(CreoButtonSize::S)
+                                .on_click(cx.listener(move |this, _, _, _| {
+                                    if let Some(pid) = pid_folder.clone() {
+                                        this.runtime.send(RuntimeCmd::RevealInFinder {
+                                            project_id: pid,
+                                            rel_path: String::new(),
+                                        });
+                                    }
+                                })),
+                            )
+                            .child(
+                                CreoButton::new(
+                                    "sources-rescan",
+                                    if scanning { "スキャン中…" } else { "再スキャン" },
+                                )
+                                .variant(CreoButtonVariant::Primary)
+                                .size(CreoButtonSize::S)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    if scanning {
+                                        return;
+                                    }
+                                    if let Some(pid) = pid_scan.clone() {
+                                        this.docs_scanning.insert(pid.clone());
+                                        this.runtime.send(RuntimeCmd::ScanSources {
+                                            project_id: pid,
+                                        });
+                                        cx.notify();
+                                    }
+                                })),
+                            ),
+                    ),
+            )
+            // エラー帯
+            .when_some(error, |el, err| {
+                el.child(
+                    div()
+                        .px(logical_px(16.0))
+                        .py(logical_px(8.0))
+                        .bg(to_rgba(theme.semantic_error_subtle))
+                        .text_size(logical_px(12.0))
+                        .text_color(to_rgba(theme.semantic_error_text))
+                        .child(err),
+                )
+            })
+            // 2 ペイン本体
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .min_w(px(0.0))
+                    // 左: ファイル一覧
+                    .child(
+                        div()
+                            .id("sources-file-list")
+                            .flex()
+                            .flex_col()
+                            .w(logical_px(340.0))
+                            .flex_shrink_0()
+                            .h_full()
+                            .overflow_y_scroll()
+                            .border_r_1()
+                            .border_color(to_rgba(theme.surface_border_subtle))
+                            .when(files.is_empty(), |el| {
+                                el.child(
+                                    div()
+                                        .p(logical_px(16.0))
+                                        .text_size(logical_px(12.0))
+                                        .text_color(to_rgba(theme.text_tertiary))
+                                        .child(
+                                            "受領ファイルはまだありません。案件フォルダへ PDF・図面・画像を配置して「再スキャン」を実行してください。",
+                                        ),
+                                )
+                            })
+                            .children(files.iter().enumerate().map(|(idx, f)| {
+                                let is_sel = selected_path.as_deref() == Some(f.path.as_str());
+                                let path_for_click = f.path.clone();
+                                let warn_status = matches!(
+                                    f.status,
+                                    FileStatus::CloudPlaceholder
+                                        | FileStatus::IndexFailed
+                                        | FileStatus::Unreadable
+                                );
+                                div()
+                                    .id(SharedString::from(format!("source-row-{idx}")))
+                                    .flex()
+                                    .flex_col()
+                                    .gap(logical_px(2.0))
+                                    .px(logical_px(12.0))
+                                    .py(logical_px(8.0))
+                                    .cursor_pointer()
+                                    .border_b_1()
+                                    .border_color(to_rgba(theme.surface_border_subtle))
+                                    .when(is_sel, |d| d.bg(to_rgba(theme.surface_bg_subtle)))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.selected_source_path = Some(path_for_click.clone());
+                                        cx.notify();
+                                    }))
+                                    .child(
+                                        div()
+                                            .text_size(logical_px(12.0))
+                                            .font_weight(if is_sel {
+                                                gpui::FontWeight::SEMIBOLD
+                                            } else {
+                                                gpui::FontWeight::NORMAL
+                                            })
+                                            .text_color(to_rgba(theme.text_primary))
+                                            .child(f.path.clone()),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap(logical_px(8.0))
+                                            .text_size(logical_px(11.0))
+                                            .text_color(if warn_status {
+                                                to_rgba(theme.semantic_error_text)
+                                            } else {
+                                                to_rgba(theme.text_tertiary)
+                                            })
+                                            .child(file_kind_label(f.kind))
+                                            .child(format_bytes(f.size))
+                                            .child(file_status_label(f.status)),
+                                    )
+                            })),
+                    )
+                    // 右: 選択ファイルの詳細とシート索引
+                    .child(
+                        div()
+                            .id("sources-detail-pane")
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .h_full()
+                            .overflow_y_scroll()
+                            .p(logical_px(16.0))
+                            .gap(logical_px(12.0))
+                            .when_none(&selected_file, |el| {
+                                el.child(
+                                    div()
+                                        .text_size(logical_px(12.0))
+                                        .text_color(to_rgba(theme.text_tertiary))
+                                        .child("左の一覧から資料を選ぶと、シート索引と操作を表示します。"),
+                                )
+                            })
+                            .when_some(selected_file, |el, file| {
+                                let pid_reveal = project_id.clone();
+                                let rel_reveal = file.path.clone();
+                                let pid_chat = project_id.clone().unwrap_or_default();
+                                let draft_file = file.clone();
+                                let sheet_count = selected_sheets.len();
+                                el.child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .pb(logical_px(10.0))
+                                        .border_b_1()
+                                        .border_color(to_rgba(theme.surface_border_subtle))
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .flex_col()
+                                                .gap(logical_px(2.0))
+                                                .child(
+                                                    div()
+                                                        .text_size(logical_px(14.0))
+                                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                        .text_color(to_rgba(theme.text_primary))
+                                                        .child(file.path.clone()),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_size(logical_px(11.0))
+                                                        .text_color(to_rgba(theme.text_secondary))
+                                                        .child(format!(
+                                                            "{} · {} · {}",
+                                                            file_kind_label(file.kind),
+                                                            format_bytes(file.size),
+                                                            file_status_label(file.status),
+                                                        )),
+                                                ),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap(logical_px(6.0))
+                                                .child(
+                                                    CreoButton::new(
+                                                        "source-reveal",
+                                                        "Finder で表示",
+                                                    )
+                                                    .variant(CreoButtonVariant::Ghost)
+                                                    .size(CreoButtonSize::S)
+                                                    .on_click(cx.listener(move |this, _, _, _| {
+                                                        if let Some(pid) = pid_reveal.clone() {
+                                                            this.runtime.send(
+                                                                RuntimeCmd::RevealInFinder {
+                                                                    project_id: pid,
+                                                                    rel_path: rel_reveal.clone(),
+                                                                },
+                                                            );
+                                                        }
+                                                    })),
+                                                )
+                                                .child(
+                                                    CreoButton::new(
+                                                        "source-ask-chat",
+                                                        "チャットで頼む",
+                                                    )
+                                                    .variant(CreoButtonVariant::Primary)
+                                                    .size(CreoButtonSize::S)
+                                                    .on_click(cx.listener(
+                                                        move |this, _, window, cx| {
+                                                            let draft = document_chat_prompt(
+                                                                &pid_chat,
+                                                                &draft_file,
+                                                                sheet_count,
+                                                            );
+                                                            this.insert_draft_into_composer(
+                                                                draft, window, cx,
+                                                            );
+                                                        },
+                                                    )),
+                                                ),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(logical_px(12.0))
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_color(to_rgba(theme.text_secondary))
+                                        .child(format!("シート索引（{sheet_count} 件）")),
+                                )
+                                .when(selected_sheets.is_empty(), |d| {
+                                    d.child(
+                                        div()
+                                            .text_size(logical_px(12.0))
+                                            .text_color(to_rgba(theme.text_tertiary))
+                                            .child("このファイルから抽出されたシート索引はありません。"),
+                                    )
+                                })
+                                .children(selected_sheets.iter().enumerate().map(|(i, sh)| {
+                                    let no = sh
+                                        .drawing_no
+                                        .as_deref()
+                                        .unwrap_or("—");
+                                    let title = sh
+                                        .name
+                                        .as_deref()
+                                        .unwrap_or("（無題シート）");
+                                    let disc = sh
+                                        .discipline
+                                        .as_deref()
+                                        .unwrap_or("");
+                                    div()
+                                        .id(SharedString::from(format!("source-sheet-{i}")))
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .py(logical_px(6.0))
+                                        .border_b_1()
+                                        .border_color(to_rgba(theme.surface_border_subtle))
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap(logical_px(10.0))
+                                                .text_size(logical_px(12.0))
+                                                .child(
+                                                    div()
+                                                        .text_color(to_rgba(theme.text_tertiary))
+                                                        .child(format!("p.{}", sh.page)),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                        .text_color(to_rgba(theme.text_primary))
+                                                        .child(no.to_string()),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_color(to_rgba(theme.text_primary))
+                                                        .child(title.to_string()),
+                                                ),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_size(logical_px(11.0))
+                                                .text_color(to_rgba(theme.text_secondary))
+                                                .child(if sh.needs_vision {
+                                                    format!("{disc} · 要画像確認").trim().to_string()
+                                                } else {
+                                                    disc.to_string()
+                                                }),
+                                        )
+                                }))
+                            }),
+                    ),
+            )
+    }
+
+    fn render_delivery_stage(
+        &mut self,
+        theme: &CreoTheme,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let project_id = self.active_project_id.clone();
+        let project_name = self
+            .active_project()
+            .map(|p| p.name.clone())
+            .unwrap_or_else(|| "案件未選択".to_string());
+        let plan = project_id
+            .as_deref()
+            .and_then(|id| self.plans.get(id))
+            .cloned();
+        let phases = project_id
+            .as_deref()
+            .and_then(|id| self.phase_facts.get(id))
+            .cloned();
+
+        let cad_exports = collect_cad_exports(plan.as_ref());
+        let (cad_count, session_count, delivery_count) =
+            deliverables_counts(plan.as_ref(), phases.as_ref());
+        let primary_doc_path = plan
+            .as_ref()
+            .and_then(|p| p.documents.first())
+            .map(|d| d.path.clone());
+        let sessions = phases
+            .as_ref()
+            .map(|p| p.sessions.clone())
+            .unwrap_or_default();
+        let deliveries = phases
+            .as_ref()
+            .map(|p| p.deliveries.clone())
+            .unwrap_or_default();
+        let store_error = phases.as_ref().and_then(|p| p.store_error.clone());
+
+        let pid_refresh = project_id.clone();
+        let pid_cad_chat = project_id.clone().unwrap_or_default();
+
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w(px(0.0))
+            .h_full()
+            .bg(to_rgba(theme.surface_bg_base))
+            // ヘッダバー
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .px(logical_px(16.0))
+                    .py(logical_px(10.0))
+                    .border_b_1()
+                    .border_color(to_rgba(theme.surface_border_subtle))
+                    .bg(to_rgba(theme.surface_bg_subtle))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(logical_px(2.0))
+                            .child(
+                                div()
+                                    .text_size(logical_px(14.0))
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(to_rgba(theme.text_primary))
+                                    .child(format!("{project_name} — 成果品・納品")),
+                            )
+                            .child(
+                                div()
+                                    .text_size(logical_px(11.0))
+                                    .text_color(to_rgba(theme.text_secondary))
+                                    .child(format!(
+                                        "CAD 清書物 {cad_count} 件 · 積算案 {session_count} 件 · 納品台帳 {delivery_count} 件"
+                                    )),
+                            ),
+                    )
+                    .child(
+                        CreoButton::new("delivery-refresh", "更新")
+                            .variant(CreoButtonVariant::Ghost)
+                            .size(CreoButtonSize::S)
+                            .on_click(cx.listener(move |this, _, _, _| {
+                                if let Some(pid) = pid_refresh.clone() {
+                                    this.runtime.send(RuntimeCmd::ReloadCad { project_id: pid });
+                                }
+                            })),
+                    ),
+            )
+            // 免責バナー（DISCLAIMER.md 境界）
+            .child(
+                div()
+                    .px(logical_px(16.0))
+                    .py(logical_px(8.0))
+                    .border_b_1()
+                    .border_color(to_rgba(theme.surface_border_subtle))
+                    .text_size(logical_px(11.0))
+                    .text_color(to_rgba(theme.text_tertiary))
+                    .child(
+                        "この案件の CAD 清書物と積算の確認版 CSV 出力・納品台帳をまとめて表示します。ファイルや出力履歴が一覧にあることは、検収済み・承認済みを意味しません。",
+                    ),
+            )
+            .when_some(store_error, |el, err| {
+                el.child(
+                    div()
+                        .px(logical_px(16.0))
+                        .py(logical_px(8.0))
+                        .bg(to_rgba(theme.semantic_error_subtle))
+                        .text_size(logical_px(12.0))
+                        .text_color(to_rgba(theme.semantic_error_text))
+                        .child(err),
+                )
+            })
+            // スクロール本体（3 セクション）
+            .child(
+                div()
+                    .id("delivery-scroll")
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .overflow_y_scroll()
+                    .p(logical_px(16.0))
+                    .gap(logical_px(20.0))
+                    // 1. CAD 清書物
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(logical_px(8.0))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .pb(logical_px(6.0))
+                                    .border_b_1()
+                                    .border_color(to_rgba(theme.surface_border_subtle))
+                                    .child(
+                                        div()
+                                            .text_size(logical_px(13.0))
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .text_color(to_rgba(theme.text_primary))
+                                            .child(format!("CAD 清書物（{cad_count} 件）")),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap(logical_px(6.0))
+                                            .child(
+                                                CreoButton::new("delivery-open-cad", "CAD を開く")
+                                                    .variant(CreoButtonVariant::Ghost)
+                                                    .size(CreoButtonSize::S)
+                                                    .on_click(cx.listener(|this, _, _, cx| {
+                                                        this.active_screen = ScreenId::Cad;
+                                                        cx.notify();
+                                                    })),
+                                            )
+                                            .child(
+                                                CreoButton::new(
+                                                    "delivery-cad-chat",
+                                                    "チャットで頼む",
+                                                )
+                                                .variant(CreoButtonVariant::Primary)
+                                                .size(CreoButtonSize::S)
+                                                .on_click(cx.listener(move |this, _, window, cx| {
+                                                    let draft = cad_export_chat_prompt(
+                                                        &pid_cad_chat,
+                                                        primary_doc_path.as_deref(),
+                                                    );
+                                                    this.insert_draft_into_composer(
+                                                        draft, window, cx,
+                                                    );
+                                                })),
+                                            ),
+                                    ),
+                            )
+                            .when(cad_exports.is_empty(), |el| {
+                                el.child(
+                                    div()
+                                        .text_size(logical_px(12.0))
+                                        .text_color(to_rgba(theme.text_tertiary))
+                                        .child("GFP/ 配下に書き出された CAD 清書物はまだありません。"),
+                                )
+                            })
+                            .children(cad_exports.iter().enumerate().map(|(i, row)| {
+                                let pid_rev = project_id.clone();
+                                let rel_rev = row.path.clone();
+                                div()
+                                    .id(SharedString::from(format!("delivery-cad-{i}")))
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .py(logical_px(6.0))
+                                    .border_b_1()
+                                    .border_color(to_rgba(theme.surface_border_subtle))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap(logical_px(10.0))
+                                            .child(
+                                                div()
+                                                    .text_size(logical_px(10.0))
+                                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                    .text_color(to_rgba(theme.text_secondary))
+                                                    .child(row.kind.clone()),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_size(logical_px(12.0))
+                                                    .text_color(to_rgba(theme.text_primary))
+                                                    .child(row.path.clone()),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_size(logical_px(11.0))
+                                                    .text_color(to_rgba(theme.text_tertiary))
+                                                    .child(match row.size {
+                                                        Some(sz) => format!(
+                                                            "{} · {}",
+                                                            row.detail,
+                                                            format_bytes(sz)
+                                                        ),
+                                                        None => row.detail.clone(),
+                                                    }),
+                                            ),
+                                    )
+                                    .child(
+                                        CreoButton::new(
+                                            SharedString::from(format!("delivery-cad-open-{i}")),
+                                            "Finder で表示",
+                                        )
+                                        .variant(CreoButtonVariant::Ghost)
+                                        .size(CreoButtonSize::S)
+                                        .on_click(cx.listener(move |this, _, _, _| {
+                                            if let Some(pid) = pid_rev.clone() {
+                                                this.runtime.send(RuntimeCmd::RevealInFinder {
+                                                    project_id: pid,
+                                                    rel_path: rel_rev.clone(),
+                                                });
+                                            }
+                                        })),
+                                    )
+                            })),
+                    )
+                    // 2. 積算の成果品と確認版 CSV 出力
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(logical_px(8.0))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .pb(logical_px(6.0))
+                                    .border_b_1()
+                                    .border_color(to_rgba(theme.surface_border_subtle))
+                                    .child(
+                                        div()
+                                            .text_size(logical_px(13.0))
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .text_color(to_rgba(theme.text_primary))
+                                            .child(format!(
+                                                "積算の成果品と確認版出力（{session_count} 件）"
+                                            )),
+                                    )
+                                    .child(
+                                        CreoButton::new("delivery-open-est", "積算を開く")
+                                            .variant(CreoButtonVariant::Ghost)
+                                            .size(CreoButtonSize::S)
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.active_screen = ScreenId::Estimate;
+                                                cx.notify();
+                                            })),
+                                    ),
+                            )
+                            .when(sessions.is_empty(), |el| {
+                                el.child(
+                                    div()
+                                        .text_size(logical_px(12.0))
+                                        .text_color(to_rgba(theme.text_tertiary))
+                                        .child("この案件の積算案はまだありません。"),
+                                )
+                            })
+                            .children(sessions.iter().enumerate().map(|(i, sess)| {
+                                let pid_est = project_id.clone().unwrap_or_default();
+                                let sess_for_chat = sess.clone();
+                                let title = if sess.project_name.trim().is_empty() {
+                                    sess.id.clone()
+                                } else {
+                                    sess.project_name.clone()
+                                };
+                                div()
+                                    .id(SharedString::from(format!("delivery-sess-{i}")))
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .py(logical_px(6.0))
+                                    .border_b_1()
+                                    .border_color(to_rgba(theme.surface_border_subtle))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .flex_col()
+                                            .gap(logical_px(2.0))
+                                            .child(
+                                                div()
+                                                    .text_size(logical_px(12.0))
+                                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                    .text_color(to_rgba(theme.text_primary))
+                                                    .child(format!(
+                                                        "{title}（保存版 {}）",
+                                                        sess.revision
+                                                    )),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_size(logical_px(11.0))
+                                                    .text_color(to_rgba(theme.text_tertiary))
+                                                    .child(format!(
+                                                        "明細 {} 件 · 未確定確認 {} 件 · 更新 {}",
+                                                        sess.item_count,
+                                                        sess.pending_confirmations,
+                                                        sess.updated_at,
+                                                    )),
+                                            ),
+                                    )
+                                    .child(
+                                        CreoButton::new(
+                                            SharedString::from(format!("delivery-sess-chat-{i}")),
+                                            "チャットで頼む",
+                                        )
+                                        .variant(CreoButtonVariant::Primary)
+                                        .size(CreoButtonSize::S)
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            let draft = estimate_delivery_chat_prompt(
+                                                &pid_est,
+                                                &sess_for_chat,
+                                            );
+                                            this.insert_draft_into_composer(draft, window, cx);
+                                        })),
+                                    )
+                            })),
+                    )
+                    // 3. 納品台帳（出力済み積算 CSV 履歴）
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(logical_px(8.0))
+                            .child(
+                                div()
+                                    .pb(logical_px(6.0))
+                                    .border_b_1()
+                                    .border_color(to_rgba(theme.surface_border_subtle))
+                                    .text_size(logical_px(13.0))
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(to_rgba(theme.text_primary))
+                                    .child(format!(
+                                        "納品台帳（出力済み積算 CSV 履歴 · {delivery_count} 件）"
+                                    )),
+                            )
+                            .when(deliveries.is_empty(), |el| {
+                                el.child(
+                                    div()
+                                        .text_size(logical_px(12.0))
+                                        .text_color(to_rgba(theme.text_tertiary))
+                                        .child("納品台帳の記録はまだありません。"),
+                                )
+                            })
+                            .children(deliveries.iter().enumerate().map(|(i, d)| {
+                                let pid_del = project_id.clone();
+                                let rel_del = d.path.clone();
+                                let rev_label = d
+                                    .revision
+                                    .map(|r| format!("保存版 {r}"))
+                                    .unwrap_or_else(|| "版不明".to_string());
+                                div()
+                                    .id(SharedString::from(format!("delivery-ledger-{i}")))
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .py(logical_px(6.0))
+                                    .border_b_1()
+                                    .border_color(to_rgba(theme.surface_border_subtle))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .flex_col()
+                                            .gap(logical_px(2.0))
+                                            .child(
+                                                div()
+                                                    .text_size(logical_px(12.0))
+                                                    .text_color(to_rgba(theme.text_primary))
+                                                    .child(
+                                                        d.path
+                                                            .clone()
+                                                            .unwrap_or_else(|| "（出力先不明）".into()),
+                                                    ),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_size(logical_px(11.0))
+                                                    .text_color(to_rgba(theme.text_tertiary))
+                                                    .child(format!(
+                                                        "{} · {} · {}",
+                                                        d.delivered_at,
+                                                        rev_label,
+                                                        format_bytes(d.size),
+                                                    )),
+                                            ),
+                                    )
+                                    .when_some(rel_del, |row_el, rel_path| {
+                                        row_el.child(
+                                            CreoButton::new(
+                                                SharedString::from(format!(
+                                                    "delivery-ledger-open-{i}"
+                                                )),
+                                                "Finder で表示",
+                                            )
+                                            .variant(CreoButtonVariant::Ghost)
+                                            .size(CreoButtonSize::S)
+                                            .on_click(cx.listener(move |this, _, _, _| {
+                                                if let Some(pid) = pid_del.clone() {
+                                                    this.runtime.send(
+                                                        RuntimeCmd::RevealInFinder {
+                                                            project_id: pid,
+                                                            rel_path: rel_path.clone(),
+                                                        },
+                                                    );
+                                                }
+                                            })),
+                                        )
+                                    })
+                            })),
+                    ),
+            )
     }
 
     fn render_cad_stage(

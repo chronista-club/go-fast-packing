@@ -18,7 +18,9 @@ use gfp_desktop_core::echoes::{
     EchoesAgentHost, EchoesEvent, EchoesHostConfig, EngineKind, McpAuth, ProjectRow, ProjectStore,
     ProjectView, StoreRecorder, replay_log, workspace,
 };
+use gfp_desktop_core::phases::{self, PhaseFacts};
 use gfp_desktop_core::plan_view::{self, PlanView};
+use gfp_desktop_core::sources::{self, SourcesLedger};
 use tokio::sync::{Mutex, mpsc};
 
 use crate::cad_viewport::{self, CadDocumentBundle};
@@ -36,6 +38,17 @@ pub enum RuntimeCmd {
     },
     ReloadCad {
         project_id: String,
+    },
+    LoadCaseDocs {
+        project_id: String,
+    },
+    ScanSources {
+        project_id: String,
+    },
+    RevealInFinder {
+        project_id: String,
+        /// 案件フォルダ相対パス（空文字の場合は案件フォルダ自体を開く）
+        rel_path: String,
     },
     SaveMaterials {
         project_id: String,
@@ -100,6 +113,21 @@ pub enum RuntimeEvent {
         project_id: String,
         generation: u64,
         bundle: Option<CadDocumentBundle>,
+    },
+    CaseDocsLoaded {
+        project_id: String,
+        generation: u64,
+        ledger: SourcesLedger,
+        phases: PhaseFacts,
+        scanning: bool,
+        error: Option<String>,
+    },
+    SourcesScanFinished {
+        project_id: String,
+        generation: u64,
+        ledger: SourcesLedger,
+        phases: PhaseFacts,
+        error: Option<String>,
     },
     EngineChanged {
         engine: EngineKind,
@@ -390,7 +418,20 @@ async fn handle_cmd(
             attach_project(project_id, state, store, ev_tx).await;
         }
         RuntimeCmd::ReloadCad { project_id } => {
-            spawn_cad_reload(project_id, &store, &ev_tx);
+            spawn_cad_reload(project_id.clone(), &store, &ev_tx);
+            spawn_case_docs_reload(project_id, &store, &ev_tx);
+        }
+        RuntimeCmd::LoadCaseDocs { project_id } => {
+            spawn_case_docs_reload(project_id, &store, &ev_tx);
+        }
+        RuntimeCmd::ScanSources { project_id } => {
+            spawn_sources_scan(project_id, &store, &ev_tx);
+        }
+        RuntimeCmd::RevealInFinder {
+            project_id,
+            rel_path,
+        } => {
+            reveal_in_finder(&project_id, &rel_path, &store);
         }
         RuntimeCmd::SaveMaterials {
             project_id,
@@ -638,11 +679,144 @@ async fn attach_project(
         })
         .await;
 
-    // 案件の最新図面サマリ＋ CAD DisplayList をバックグラウンド読取
-    spawn_cad_reload(project_id, &store, &ev_tx);
+    // 案件の最新図面サマリ＋ CAD DisplayList＋資料台帳/納品事実をバックグラウンド読取
+    spawn_cad_reload(project_id.clone(), &store, &ev_tx);
+    spawn_case_docs_reload(project_id, &store, &ev_tx);
 }
 
 static NEXT_CAD_RELOAD_GEN: AtomicU64 = AtomicU64::new(1);
+static NEXT_DOCS_RELOAD_GEN: AtomicU64 = AtomicU64::new(1);
+
+fn spawn_case_docs_reload(
+    project_id: String,
+    store: &Arc<std::sync::Mutex<ProjectStore>>,
+    ev_tx: &async_channel::Sender<RuntimeEvent>,
+) {
+    let generation = NEXT_DOCS_RELOAD_GEN.fetch_add(1, Ordering::Relaxed);
+    let case_dir = store
+        .lock()
+        .ok()
+        .and_then(|s| s.view(&project_id))
+        .and_then(|v| v.case_dir);
+    let Some(case_dir) = case_dir else {
+        let _ = ev_tx.try_send(RuntimeEvent::CaseDocsLoaded {
+            project_id,
+            generation,
+            ledger: SourcesLedger::default(),
+            phases: PhaseFacts::default(),
+            scanning: false,
+            error: None,
+        });
+        return;
+    };
+    let tx = ev_tx.clone();
+    tokio::task::spawn_blocking(move || {
+        let scanning = sources::service::ScanGuard::is_scanning(&project_id, &case_dir);
+        let (ledger, error) = match SourcesLedger::load(&case_dir) {
+            Ok(l) => (l, None),
+            Err(err) => (
+                SourcesLedger::default(),
+                Some(format!("資料台帳を読めませんでした: {err}")),
+            ),
+        };
+        let phase_facts = phases::gather(&case_dir);
+        let _ = tx.try_send(RuntimeEvent::CaseDocsLoaded {
+            project_id,
+            generation,
+            ledger,
+            phases: phase_facts,
+            scanning,
+            error,
+        });
+    });
+}
+
+fn spawn_sources_scan(
+    project_id: String,
+    store: &Arc<std::sync::Mutex<ProjectStore>>,
+    ev_tx: &async_channel::Sender<RuntimeEvent>,
+) {
+    let case_dir = store
+        .lock()
+        .ok()
+        .and_then(|s| s.view(&project_id))
+        .and_then(|v| v.case_dir);
+    let Some(case_dir) = case_dir else {
+        let generation = NEXT_DOCS_RELOAD_GEN.fetch_add(1, Ordering::Relaxed);
+        let _ = ev_tx.try_send(RuntimeEvent::SourcesScanFinished {
+            project_id,
+            generation,
+            ledger: SourcesLedger::default(),
+            phases: PhaseFacts::default(),
+            error: Some("案件フォルダが設定されていないためスキャンできません".into()),
+        });
+        return;
+    };
+    let tx = ev_tx.clone();
+    let store_for_sync = store.clone();
+    tokio::task::spawn_blocking(move || {
+        let Some(_guard) = sources::service::ScanGuard::begin(&project_id, &case_dir) else {
+            // 既に別スキャンが進行中なら最新状態の同期イベントだけ返す
+            spawn_case_docs_reload(project_id, &store_for_sync, &tx);
+            return;
+        };
+        let cache = SourcesLedger::load(&case_dir)
+            .map(|l| l.sheet_cache())
+            .unwrap_or_default();
+        let snapshot = sources::scan::scan_with_poppler(&case_dir, &cache);
+        let (ledger, error) = match sources::service::record(&case_dir, snapshot) {
+            Ok(l) => (l, None),
+            Err(err) => (
+                SourcesLedger::load(&case_dir).unwrap_or_default(),
+                Some(format!("資料スキャン結果の保存に失敗しました: {err}")),
+            ),
+        };
+        // record 完了後に採番することで、スキャン中に開始した古い CaseDocsLoaded に上書きされない
+        let generation = NEXT_DOCS_RELOAD_GEN.fetch_add(1, Ordering::Relaxed);
+        let phase_facts = phases::gather(&case_dir);
+        let _ = tx.try_send(RuntimeEvent::SourcesScanFinished {
+            project_id,
+            generation,
+            ledger,
+            phases: phase_facts,
+            error,
+        });
+    });
+}
+
+fn reveal_in_finder(project_id: &str, rel_path: &str, store: &Arc<std::sync::Mutex<ProjectStore>>) {
+    let case_dir = store
+        .lock()
+        .ok()
+        .and_then(|s| s.view(project_id))
+        .and_then(|v| v.case_dir);
+    let Some(case_dir) = case_dir else {
+        return;
+    };
+    let target = if rel_path.trim().is_empty() {
+        case_dir
+    } else {
+        match sources::resolve::resolve_in_case(&case_dir, rel_path) {
+            Ok(p) => p,
+            Err(err) => {
+                tracing::warn!(%err, rel_path, "reveal_in_finder refused path outside case_dir");
+                return;
+            }
+        }
+    };
+    #[cfg(target_os = "macos")]
+    {
+        let mut cmd = std::process::Command::new("open");
+        if target.is_file() {
+            cmd.arg("-R");
+        }
+        let _ = cmd.arg(&target).spawn();
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = target;
+    }
+}
 
 fn spawn_cad_reload(
     project_id: String,
