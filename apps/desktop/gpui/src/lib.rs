@@ -16,6 +16,31 @@ const DEFAULT_HEIGHT: f32 = 860.0;
 const MIN_WIDTH: f32 = 960.0;
 const MIN_HEIGHT: f32 = 640.0;
 
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
+fn install_macos_app_icon() {
+    use objc2::AnyThread;
+    use objc2_app_kit::{NSApplication, NSImage};
+    use objc2_foundation::{MainThreadMarker, NSData};
+
+    const ICON_ICNS: &[u8] = include_bytes!("../../native/assets/icon.icns");
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    let data = NSData::with_bytes(ICON_ICNS);
+    let Some(image) = NSImage::initWithData(NSImage::alloc(), &data) else {
+        return;
+    };
+    let app = NSApplication::sharedApplication(mtm);
+    // SAFETY: `MainThreadMarker` でメインスレッド実行を保証しており、`image` は有効な `NSImage` インスタンス。
+    unsafe {
+        app.setApplicationIconImage(Some(&image));
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn install_macos_app_icon() {}
+
 pub fn run() -> anyhow::Result<()> {
     // QUIC (`lnx-client`) 接続のため aws-lc-rs CryptoProvider を起動時に 1 回登録する
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
@@ -31,6 +56,7 @@ pub fn run() -> anyhow::Result<()> {
     let quit_slot = gear_shutdown_slot.clone();
 
     application().run(move |cx| {
+        install_macos_app_icon();
         cx.init_creo_ui();
         cx.set_creo_theme_id(chat_model::GfpTheme::OldSchool.creo_theme_id());
 
