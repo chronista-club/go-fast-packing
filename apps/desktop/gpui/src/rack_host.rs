@@ -13,7 +13,7 @@ use std::time::Duration;
 use creo_ui_gpui::{CreoAppThemeExt, InspectRackColumns, InspectRackVariant, logical_px, to_rgba};
 use creo_ui_inspector::{
     InspectorPane, InspectorPaneConfig,
-    gear_bridge::{GearShutdownHandle, spawn_gear_bridge_with_cleanup},
+    gear_bridge::{GearShutdownHandle, GearUiCommand, spawn_gear_bridge_with_cleanup},
     hub::{HubHandle, spawn_hybrid_hub},
 };
 use gpui::{
@@ -112,6 +112,11 @@ impl GfpRackHost {
         }
 
         let gear = spawn_gear_bridge_with_cleanup(None);
+        // 閉→開のトグル直後は LNX 側で lpd8 が Phase::Off になるため、明示的にリースを要求する
+        let _ = gear.cmd_tx.send(GearUiCommand::SetGearEnabled {
+            gear_id: "lpd8".into(),
+            enabled: true,
+        });
         if let Ok(mut guard) = self.gear_shutdown_slot.lock() {
             *guard = Some(gear.shutdown_handle());
         }
