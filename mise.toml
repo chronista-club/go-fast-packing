@@ -68,15 +68,21 @@ dir = "apps/desktop/ui"
 run = "bun install --frozen-lockfile && bun run build"
 
 [tasks.app]
+description = "GPUI ネイティブ版 (gfp-gpui) と同梱ローカル MCP 群を .app バンドル化・署名 → 起動"
+run = '''
+set -euo pipefail
+bash scripts/bundle-gpui-mac.sh
+open "target/debug/GFP GPUI.app"
+'''
+
+[tasks.app-webview]
 depends = ["build-ui"]
-description = "gfp-app と同梱ローカル MCP 群を build → 署名 → 起動"
+description = "旧 WebView 版 (gfp-app) と同梱ローカル MCP 群を build → 署名 → 起動"
 # Apple Development 等の実証明書で identifier を works.gfp.app に固定する場合:
-#   GFP_CODESIGN_IDENTITY='Apple Development: you@example.com (TEAMID)' mise run app
+#   GFP_CODESIGN_IDENTITY='Apple Development: you@example.com (TEAMID)' mise run app-webview
 # 未設定なら ad-hoc（'-'）で署名する。
 run = '''
 set -euo pipefail
-# gfp-app は隣の target/debug/{gfp-estimate,gfp-plan,gfp-law} を stdio MCP として注入する。
-# 個別に cargo build を呼ぶことで feature 統合による再コンパイルを避け、既存キャッシュを効かせる。
 cargo build -p gfp-app
 cargo build -p gfp-estimate
 cargo build -p cad-plan --bin gfp-plan
@@ -89,12 +95,13 @@ exec ./target/debug/gfp-app
 # ───────────────────────── setup ─────────────────────────
 [tasks.check]
 depends = ["build-ui"]
-description = "手元検証: gfp-app (Rust) + apps/desktop/ui (TS)。CI は gfp-app を見ないので手元が唯一の砦"
-# 対象は Mac / Win（Linux デスクトップ GUI は非対象）。gfp-app は tao/wry のネイティブ GUI アプリのため、
-# 通常 PR の Linux CI には載せていない。よって **gfp-app を触ったら必ず手元でこれを回す**。
+description = "手元検証: gfp-gpui + gfp-app (Rust) + apps/desktop/ui (TS)。CI はネイティブ GUI を見ないので手元が唯一の砦"
 run = '''
 set -e
-echo "── gfp-app (Rust) ─────────────────────────"
+echo "── gfp-gpui (Rust / GPUI 正本) ───────────────"
+cargo test -p gfp-gpui
+cargo clippy -p gfp-gpui --all-targets -- -D warnings
+echo "── gfp-app (Rust / 旧 WebView) ───────────────"
 cargo test -p gfp-app
 cargo clippy -p gfp-app --all-targets -- -D warnings
 echo "── apps/desktop/ui (TS) ────────────────────────"

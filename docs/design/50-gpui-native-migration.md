@@ -1,6 +1,6 @@
 # Design 50: GFP デスクトップの GPUI ネイティブ化（WebView 撤去・Pure Rust 移行）
 
-- **状態**: Conception 確定（Phase 0 着手前）
+- **状態**: Phase 0〜4 完了・Phase 5（macOS 正本切替完了 / WebView 撤去は次段階）
 - **対象**: `apps/desktop/native`・`apps/desktop/ui`・`crates/cad/cad-render`
 - **関連文書**: [ARCHITECTURE.md](../ARCHITECTURE.md)・[design/11-shared-agent-chat.md](11-shared-agent-chat.md)・[design/40-cad-floor-display-list.md](40-cad-floor-display-list.md)・[design/41-cad-render.md](41-cad-render.md)・[design/42-plan-gpu-viewer.md](42-plan-gpu-viewer.md)・[design/43-shell-3x3.md](43-shell-3x3.md)
 

@@ -74,31 +74,49 @@ def poppler_prefix(explicit=None, no_poppler=False):
     return prefix
 
 
-def bundle(destination, debug=False, notary_profile=None, poppler=None, no_poppler=False):
+def stage_binaries(source_dir, staging_dir, app_binary):
+    """配布アセンブラが期待する 4 本（gfp-app / gfp-estimate / gfp-plan / gfp-law）を揃える。"""
+    staging_dir.mkdir(parents=True, exist_ok=True)
+    for name in MAC_BINARIES:
+        src_name = app_binary if name == 'gfp-app' else name
+        src = source_dir / src_name
+        if not src.is_file():
+            raise FileNotFoundError(src)
+        shutil.copy2(src, staging_dir / name)
+        (staging_dir / name).chmod(0o755)
+    return staging_dir
+
+
+def bundle(destination, debug=False, notary_profile=None, poppler=None, no_poppler=False, legacy_webview=False):
     check_destination(destination)
     destination = destination.resolve()
     identity = os.environ.get('GFP_CODESIGN_IDENTITY')
     if not identity or not identity.startswith('Developer ID Application:'):
         raise ValueError('GFP_CODESIGN_IDENTITY に Developer ID Application 証明書名を設定してください')
     prefix = poppler_prefix(poppler, no_poppler)
-    run('mise', 'run', 'build-ui')
+    if legacy_webview:
+        run('mise', 'run', 'build-ui')
+        app_pkg = 'gfp-app'
+    else:
+        app_pkg = 'gfp-gpui'
     profile_args = [] if debug else ['--release']
-    for package in (('gfp-app',), ('gfp-estimate',), ('cad-plan', '--bin', 'gfp-plan'), ('gfp-law',)):
+    for package in ((app_pkg,), ('gfp-estimate',), ('cad-plan', '--bin', 'gfp-plan'), ('gfp-law',)):
         run('cargo', 'build', '--locked', *profile_args, '-p', *package)
     metadata = json.loads(subprocess.check_output(
         ['cargo', 'metadata', '--format-version', '1', '--no-deps'], cwd=ROOT, text=True))
-    binaries = Path(metadata['target_directory']) / ('debug' if debug else 'release')
+    raw_binaries = Path(metadata['target_directory']) / ('debug' if debug else 'release')
     version = tomllib.loads((ROOT / 'Cargo.toml').read_text(encoding='utf-8'))['workspace']['package']['version']
     destination.parent.mkdir(parents=True, exist_ok=True)
-    if notary_profile:
-        output = destination.parent / f'desktop-{datetime.now():%Y%m%d-%H%M%S}-{uuid.uuid4().hex[:8]}'
-        poppler_args = ['--no-poppler'] if prefix is None else ['--poppler-prefix', prefix]
-        run(sys.executable, ROOT / 'scripts/release/desktop.py', '--binaries', binaries,
-            '--output', output, '--target', 'aarch64-apple-darwin', '--notary-profile', notary_profile, *poppler_args)
-        publish(output / 'GFP.app', destination)
-        print(f'公証済み配布DMG・manifest: {output}')
-        return
     with tempfile.TemporaryDirectory(prefix='.gfp-build-', dir=destination.parent) as temporary:
+        binaries = stage_binaries(raw_binaries, Path(temporary) / 'bin', app_pkg)
+        if notary_profile:
+            output = destination.parent / f'desktop-{datetime.now():%Y%m%d-%H%M%S}-{uuid.uuid4().hex[:8]}'
+            poppler_args = ['--no-poppler'] if prefix is None else ['--poppler-prefix', prefix]
+            run(sys.executable, ROOT / 'scripts/release/desktop.py', '--binaries', binaries,
+                '--output', output, '--target', 'aarch64-apple-darwin', '--notary-profile', notary_profile, *poppler_args)
+            publish(output / 'GFP.app', destination)
+            print(f'公証済み配布DMG・manifest: {output}')
+            return
         app = assemble_mac(binaries, Path(temporary), version, ROOT / 'apps/desktop/native/assets/icon.icns',
                            poppler_prefix=prefix)
         sign_mac(app, identity)
@@ -147,12 +165,13 @@ def install(source, destination):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest='command', required=True)
-    build = sub.add_parser('bundle', help='UI / 両バイナリをビルドし署名済み .app を作成')
+    build = sub.add_parser('bundle', help='GPUI 版（既定）または旧 WebView 版と MCP 群をビルドし署名済み .app を作成')
     build.add_argument('--debug', action='store_true', help='release の代わりに debug バイナリを使用')
     build.add_argument('--notary-profile', help='指定時だけ配布DMGを作成し、公証・stapleする')
     build.add_argument('--output', type=Path, default=ROOT / 'dist/GFP.app')
     build.add_argument('--poppler-prefix', type=Path, help='同梱する Poppler の Homebrew prefix（既定 /opt/homebrew/opt/poppler）')
     build.add_argument('--no-poppler', action='store_true', help='Poppler を同梱しない（開発用。PDF は手元の Poppler が要る）')
+    build.add_argument('--legacy-webview', action='store_true', help='旧 WebView 版 (gfp-app + SolidJS UI) でビルドする')
     copy = sub.add_parser('install', help='生成済み .app を検証・配置して起動')
     copy.add_argument('--source', type=Path, default=ROOT / 'dist/GFP.app')
     copy.add_argument('--destination', type=Path, default=Path.home() / 'Applications/GFP.app')
@@ -160,7 +179,8 @@ def main():
     try:
         if args.command == 'bundle':
             bundle(args.output.absolute(), args.debug, args.notary_profile,
-                   args.poppler_prefix.resolve() if args.poppler_prefix else None, args.no_poppler)
+                   args.poppler_prefix.resolve() if args.poppler_prefix else None,
+                   args.no_poppler, args.legacy_webview)
         else:
             install(args.source.resolve(), args.destination.absolute())
     except (ValueError, OSError, RuntimeError, subprocess.CalledProcessError) as error:

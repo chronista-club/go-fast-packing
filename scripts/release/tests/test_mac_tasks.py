@@ -99,10 +99,11 @@ if name == 'cargo':
             (contents / 'Resources' / legal).write_text(legal)
         (contents / 'Info.plist').write_bytes(plistlib.dumps({'CFBundleIdentifier': 'works.gfp.app', 'CFBundleExecutable': 'gfp-app'}))
 
-    def test_bundle_builds_ui_and_both_engines_then_signs_real_bundle(self):
+    def test_bundle_defaults_to_gpui_and_signs_real_bundle(self):
         result = self.run_task('bundle', '--debug')
         self.assertEqual(result.returncode, 0, result.stderr)
         app = self.root / 'dist/GFP.app'
+        self.assertEqual((app / 'Contents/MacOS/gfp-app').read_bytes(), b'gfp-gpui', '既定は GPUI バイナリを gfp-app として配置')
         self.assertEqual((app / 'Contents/MacOS/gfp-estimate').read_bytes(), b'gfp-estimate')
         self.assertEqual((app / 'Contents/MacOS/gfp-plan').read_bytes(), b'gfp-plan', '図面 MCP も隣に')
         self.assertEqual((app / 'Contents/MacOS/gfp-law').read_bytes(), b'gfp-law', '法令 MCP も隣に')
@@ -110,8 +111,8 @@ if name == 'cargo':
         self.assertEqual((app / 'Contents/Resources/poppler/bin/pdftoppm').read_bytes(), b'pdftoppm')
         self.assertTrue((app / 'Contents/Resources/poppler/THIRD-PARTY-NOTICES.txt').is_file())
         calls = self.calls()
-        self.assertEqual(calls[0], ['mise', 'run', 'build-ui'])
-        self.assertIn(['cargo', 'build', '--locked', '-p', 'gfp-app'], calls)
+        self.assertNotIn(['mise', 'run', 'build-ui'], calls)
+        self.assertIn(['cargo', 'build', '--locked', '-p', 'gfp-gpui'], calls)
         self.assertIn(['cargo', 'build', '--locked', '-p', 'gfp-estimate'], calls)
         self.assertIn(['cargo', 'build', '--locked', '-p', 'cad-plan', '--bin', 'gfp-plan'], calls)
         self.assertIn(['cargo', 'build', '--locked', '-p', 'gfp-law'], calls)
@@ -120,6 +121,15 @@ if name == 'cargo':
                          ['pdfinfo', 'pdftoppm', 'pdftotext', 'gfp-app', 'gfp-estimate', 'gfp-plan', 'gfp-law', 'GFP.app'])
         self.assertTrue(all(self.env['GFP_CODESIGN_IDENTITY'] in c for c in signed))
         self.assertFalse(any(c[0] == 'open' for c in calls))
+
+    def test_bundle_legacy_webview_builds_ui_and_webview_binary(self):
+        result = self.run_task('bundle', '--debug', '--legacy-webview')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        app = self.root / 'dist/GFP.app'
+        self.assertEqual((app / 'Contents/MacOS/gfp-app').read_bytes(), b'gfp-app')
+        calls = self.calls()
+        self.assertEqual(calls[0], ['mise', 'run', 'build-ui'])
+        self.assertIn(['cargo', 'build', '--locked', '-p', 'gfp-app'], calls)
 
     def test_bundle_without_poppler_is_explicit_and_missing_homebrew_is_explained(self):
         result = self.run_task('bundle', '--debug', '--no-poppler')
