@@ -414,5 +414,28 @@ mod tests {
             &json!(true),
         );
         assert!(r4.request_save);
+
+        // f64 -> f32 オーバーフローする極端な値でも NaN を混入させない
+        let prev_hue = pal.frame.hue;
+        let r5 =
+            apply_editor_field_update(&mut pal, &mut slot, &mut pidx, FIELD_MAT_HUE, &json!(1e40));
+        assert!(!r5.dirty);
+        assert!(pal.frame.hue.is_finite());
+        assert_eq!(pal.frame.hue, prev_hue);
+    }
+
+    #[test]
+    fn bundled_deck_kdl_parses_with_unique_control_ids() {
+        let deck = creo_ui_inspector::deck::DeckSpec::parse_kdl(GFP_DECK_KDL)
+            .expect("bundled gfp-materials.kdl must parse without duplicate control ids");
+        assert_eq!(deck.pages.len(), 3);
+        for page in &deck.pages {
+            assert_eq!(
+                page.controls.len(),
+                8,
+                "page {} should have 8 slots",
+                page.id
+            );
+        }
     }
 }
