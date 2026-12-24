@@ -2,6 +2,7 @@
 
 pub mod cad_viewport;
 pub mod chat_model;
+pub mod docs_model;
 pub mod editor_link;
 pub mod rack_host;
 pub mod runtime;
