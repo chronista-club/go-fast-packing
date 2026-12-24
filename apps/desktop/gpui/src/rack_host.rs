@@ -75,7 +75,7 @@ impl GfpRackHost {
         shutdown_gear_slot_blocking(&self.gear_shutdown_slot);
     }
 
-    fn set_hardware_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
+    pub fn set_hardware_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
         if self.hardware_enabled == enabled {
             return;
         }
@@ -85,10 +85,24 @@ impl GfpRackHost {
             cx.notify();
             return;
         }
+        if self.pane.is_some() {
+            self.attach_hardware_now(cx);
+        }
+        cx.notify();
+    }
+
+    fn attach_hardware_now(&mut self, cx: &mut Context<Self>) {
         let Some(pane) = self.pane.clone() else {
-            self.hardware_enabled = false;
             return;
         };
+        if self
+            .gear_shutdown_slot
+            .lock()
+            .ok()
+            .is_some_and(|g| g.is_some())
+        {
+            return;
+        }
 
         // macOS メインスレッド（CFRunLoopGetMain）に CoreMIDI クライアントをアンカーしてから
         // LNX GearBridge を起動し、LNX 仮想 MIDI ポートのホットプラグを確実に拾う。
@@ -102,7 +116,6 @@ impl GfpRackHost {
             *guard = Some(gear.shutdown_handle());
         }
         pane.update(cx, |pane, cx| pane.attach_gear_bridge(gear, cx));
-        cx.notify();
     }
 
     fn ensure_pane(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -133,6 +146,9 @@ impl GfpRackHost {
         });
         self._pane_observation = Some(cx.observe(&pane, |_, _, cx| cx.notify()));
         self.pane = Some(pane);
+        if self.hardware_enabled {
+            self.attach_hardware_now(cx);
+        }
     }
 }
 

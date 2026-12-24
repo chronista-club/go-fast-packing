@@ -30,6 +30,6 @@ deck "gfp-materials" title="GFP Materials" {
         trigger "preset.4" bind="preset.4" lcd="チャコール" accent="violet"
         trigger "preset.5" bind="preset.5" lcd="テラコッタ" accent="rose"
         trigger "preset.6" bind="preset.6" lcd="ブルーG" accent="cyan"
-        trigger "action.save_materials" bind="action.save_materials" lcd="SAVE" accent="emerald"
+        trigger "preset.save" bind="action.save_materials" lcd="SAVE" accent="emerald"
     }
 }

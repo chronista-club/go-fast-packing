@@ -1067,6 +1067,10 @@ impl GfpShell {
                             .size(CreoButtonSize::S)
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.rack_open = !this.rack_open;
+                                let enable_hw = this.rack_open;
+                                this.rack_host.update(cx, |host, cx| {
+                                    host.set_hardware_enabled(enable_hw, cx);
+                                });
                                 cx.notify();
                             })),
                     )
