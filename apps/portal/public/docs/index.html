@@ -1,83 +1,699 @@
 <!DOCTYPE html>
 <html lang="ja" data-theme="mint-dark" style="color-scheme: dark;">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="color-scheme" content="dark" />
-    <meta name="theme-color" content="#0a0a0a" />
-    <meta name="robots" content="noindex, nofollow" />
-    <title>GFP — 使い方</title>
-    <link rel="stylesheet" href="/assets/tokens.css" />
-    <link rel="stylesheet" href="/assets/portal.css" />
-    <script src="/assets/theme-init.js"></script>
-  </head>
-  <body>
-    <div class="container">
-      <p><a href="/">← home</a></p>
-      <h1>GFP — 使い方</h1>
-      <p>
-        GFP は、建築図面から見積書のドラフトを作るデスクトップアプリです。
-        AI がドラフトを用意し、あなたが数量と単価を確認して、自分の名前で見積書を出します。
-        見積書を出す判断は、あなたが行います。
-      </p>
-      <p>
-        <span class="pill pill--subtle">macOS</span>
-        現在、一般配布はしていません。
-      </p>
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="color-scheme" content="dark" />
+  <meta name="theme-color" content="#0b0e13" />
+  <meta name="robots" content="noindex, nofollow" />
+  <title>GFP — 使い方</title>
+  <link rel="stylesheet" href="/assets/tokens.css" />
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg-base: #0b0e13;
+      --text-primary: #f3f6fb;
+      --text-secondary: #c8d3e2;
+      --text-muted: #909fb4;
+      --accent-mint: #c3dfcc;
+      --accent-forest: #6f9f7c;
+      --accent-gold: #ffd877;
+      --card-bg: rgba(12, 16, 23, 0.74);
+      --card-bg-strong: rgba(11, 15, 22, 0.84);
+      --card-border: rgba(197, 208, 223, 0.18);
+    }
+    *, *::before, *::after { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      min-height: 100%;
+      background: var(--bg-base);
+      color: var(--text-primary);
+      font-family: "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", system-ui, -apple-system, sans-serif;
+      font-size: 15px;
+      line-height: 1.75;
+      -webkit-font-smoothing: antialiased;
+    }
+    a {
+      color: var(--accent-mint);
+      text-decoration: none;
+      transition: color 140ms ease, opacity 140ms ease;
+    }
+    a:hover { color: #e2f3e7; }
 
-      <h2>動作を確認している環境</h2>
-      <ul>
-        <li>Mac（Apple Silicon）</li>
-        <li>自分の Claude Code または Codex の CLI（この Mac への導入とログインを済ませたもの）</li>
-      </ul>
-      <p>開発用の Mac で確認しています。Homebrew の無い Mac では未確認です。</p>
+    /* ── 背景写真レイヤー (line-material クロスフェード) ── */
+    .backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 0;
+      background: #0b0e13;
+      pointer-events: none;
+    }
+    .backdrop img {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      object-position: center 45%;
+      opacity: 0;
+      transition: opacity 2.2s ease-in-out;
+    }
+    .backdrop img.is-active { opacity: 1; }
+    .backdrop-scrim {
+      position: fixed;
+      inset: 0;
+      z-index: 1;
+      pointer-events: none;
+      background:
+        linear-gradient(98deg,
+          rgba(8, 11, 16, 0.72) 0%,
+          rgba(9, 13, 19, 0.48) 56%,
+          rgba(9, 13, 19, 0.28) 100%),
+        linear-gradient(180deg,
+          rgba(8, 11, 16, 0.54) 0%,
+          rgba(9, 13, 19, 0.42) 280px,
+          rgba(9, 13, 19, 0.72) 760px,
+          rgba(8, 11, 16, 0.84) 100%);
+    }
 
-      <h2>使い方の流れ</h2>
-      <ol class="steps">
-        <li><strong>案件フォルダを選ぶ</strong> — 図面 PDF・内訳書などの資料が入ったフォルダを、案件として開く</li>
-        <li><strong>資料を確認</strong> — フォルダの資料が一覧になります。案件を開いたときや再スキャンしたときに、
-          前回から変わっていれば、その時点の一覧を残します</li>
-        <li><strong>チャットで積算を頼む</strong> — アプリ内のチャットから、自分の Claude / Codex が
-          GFP の積算の道具を使って、積算書のドラフトを作成</li>
-        <li><strong>明細の確認・修正</strong> — 数量・単価を確認し、直したい点はチャットで伝える。
-          坪単価レンジ・面積整合などの決定論クロスチェックが乖離を指摘します</li>
-        <li><strong>CSV 納品</strong> — 確認済みの積算書を、案件フォルダへ CSV で書き出し</li>
-      </ol>
+    /* ── ヘッダ (Top と統一) ── */
+    .header {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 16px 6vw;
+      background: linear-gradient(180deg, rgba(8, 11, 16, 0.78) 0%, rgba(8, 11, 16, 0.32) 75%, transparent 100%);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+    }
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 12px;
+      color: var(--text-primary);
+    }
+    .brand:hover { color: var(--text-primary); }
+    .brand-mark {
+      width: 28px;
+      height: 28px;
+      flex-shrink: 0;
+      filter: drop-shadow(0 2px 8px rgba(0, 0, 0, 0.45));
+    }
+    .brand-text {
+      display: flex;
+      align-items: baseline;
+      gap: 10px;
+    }
+    .brand-short {
+      font-size: 17px;
+      font-weight: 700;
+      letter-spacing: 0.12em;
+    }
+    .brand-full {
+      font-size: 12px;
+      letter-spacing: 0.08em;
+      color: var(--text-secondary);
+      opacity: 0.82;
+    }
+    .nav {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .nav-link {
+      display: inline-flex;
+      align-items: center;
+      gap: 6.5px;
+      height: 32px;
+      font-size: 13px;
+      line-height: 1;
+      color: var(--text-secondary);
+      padding: 0 14px;
+      border-radius: 999px;
+      background: rgba(12, 16, 23, 0.56);
+      border: 1px solid rgba(197, 208, 223, 0.18);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      transition: background 150ms ease, border-color 150ms ease, color 150ms ease;
+    }
+    .nav-link:hover {
+      color: var(--text-primary);
+      background: rgba(20, 27, 38, 0.78);
+      border-color: rgba(195, 223, 204, 0.45);
+    }
+    .nav-icon {
+      width: 14px;
+      height: 14px;
+      fill: currentColor;
+      flex-shrink: 0;
+    }
 
-      <h2>AI 積算士 — 自分の Claude / Codex を使う</h2>
-      <p>
-        積算の作成と精緻化は、あなた自身の Claude Code または Codex の CLI が、GFP の道具を使って行います。
-        GFP 側に AI は組み込まれていません — 使い慣れた自分の AI が、あなたの積算士になります。
-        GFP は、図面から最初の明細を作る決定論の計算と、積算書を読み書きする道具（MCP）をその AI に渡します。
+    /* ── 本文コンテナ ── */
+    .container {
+      position: relative;
+      z-index: 5;
+      max-width: 980px;
+      margin: 0 auto;
+      padding: 28px 24px 72px;
+    }
+
+    .intro {
+      max-width: 760px;
+      margin-bottom: 32px;
+    }
+    .kicker {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      font-weight: 500;
+      letter-spacing: 0.12em;
+      color: var(--accent-mint);
+      margin-bottom: 12px;
+    }
+    .kicker::before {
+      content: "";
+      width: 16px;
+      height: 1.5px;
+      background: var(--accent-mint);
+    }
+    h1 {
+      margin: 0 0 14px;
+      font-size: clamp(26px, 3.4vw, 38px);
+      font-weight: 600;
+      line-height: 1.28;
+      color: var(--text-primary);
+      text-shadow: 0 2px 24px rgba(0, 0, 0, 0.55);
+    }
+    .phrase {
+      display: inline-block;
+    }
+    .lead {
+      margin: 0 0 18px;
+      font-size: 15.5px;
+      color: var(--text-secondary);
+      line-height: 1.85;
+      text-shadow: 0 1px 14px rgba(0, 0, 0, 0.55);
+    }
+
+    .agent-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 2px 8.5px 2px 7px;
+      margin: 0 1px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.07);
+      border: 1px solid rgba(197, 208, 223, 0.2);
+      color: var(--text-primary);
+      font-size: 0.92em;
+      font-weight: 500;
+      line-height: 1.45;
+      vertical-align: -1px;
+      white-space: nowrap;
+      text-shadow: none;
+    }
+    .agent-chip svg { width: 13px; height: 13px; flex-shrink: 0; }
+    .agent-chip--gemini svg { fill: #a8c7fa; }
+    .agent-chip--claude svg { fill: #e5a98b; }
+    .agent-chip--codex svg { fill: #dce5f2; }
+
+    .status-banner {
+      display: inline-flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px 14px;
+      padding: 10px 16px;
+      border-radius: 12px;
+      background: var(--card-bg);
+      border: 1px solid var(--card-border);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      font-size: 13px;
+      color: var(--text-secondary);
+    }
+    .dl-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 6px 14px;
+      border-radius: 9px;
+      background: var(--accent-mint);
+      border: 1px solid var(--accent-mint);
+      color: #0b130e;
+      font-size: 12.5px;
+      font-weight: 600;
+      text-decoration: none;
+      transition: background 140ms ease, border-color 140ms ease;
+    }
+    .dl-btn:hover {
+      color: #0b130e;
+      background: #d6ecdd;
+      border-color: #d6ecdd;
+    }
+    .dl-btn svg {
+      width: 13.5px;
+      height: 13.5px;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 1.8;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      flex-shrink: 0;
+    }
+    .badge-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 10px;
+      border-radius: 999px;
+      background: rgba(195, 223, 204, 0.14);
+      border: 1px solid rgba(195, 223, 204, 0.34);
+      color: var(--accent-mint);
+      font-size: 12px;
+      font-weight: 600;
+    }
+
+    /* ── スクリーンショット枠 (固定スロット /assets/screens/workspace.webp) ── */
+    .screen-figure {
+      margin: 28px 0 44px;
+      border-radius: 16px;
+      overflow: hidden;
+      background: rgba(10, 13, 20, 0.85);
+      border: 1px solid rgba(197, 208, 223, 0.22);
+      box-shadow: 0 24px 72px rgba(0, 0, 0, 0.55);
+    }
+    .screen-figure img {
+      display: block;
+      width: 100%;
+      height: auto;
+    }
+    .screen-caption {
+      padding: 11px 16px;
+      font-size: 12.5px;
+      color: var(--text-muted);
+      background: rgba(10, 14, 20, 0.9);
+      border-top: 1px solid rgba(197, 208, 223, 0.12);
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 6px 16px;
+    }
+
+    /* ── セクション & カード ── */
+    .section {
+      margin-top: 40px;
+    }
+    .section-head {
+      margin-bottom: 16px;
+    }
+    h2 {
+      margin: 0 0 6px;
+      font-size: 20px;
+      font-weight: 600;
+      color: var(--text-primary);
+    }
+    .section-sub {
+      margin: 0;
+      font-size: 13.5px;
+      color: var(--text-muted);
+    }
+
+    .tools-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 14px;
+    }
+    .tool-card {
+      background: var(--card-bg);
+      border: 1px solid var(--card-border);
+      border-radius: 14px;
+      padding: 18px 20px;
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+    }
+    .tool-card--wide {
+      grid-column: 1 / -1;
+    }
+    .tool-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 6px 12px;
+      margin-bottom: 8px;
+    }
+    .tool-head h3 {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 600;
+      color: var(--text-primary);
+    }
+    .tool-meta {
+      font-family: ui-monospace, "SF Mono", Menlo, monospace;
+      font-size: 11.5px;
+      color: var(--accent-gold);
+      opacity: 0.92;
+    }
+    .tool-card p {
+      margin: 0;
+      font-size: 13.8px;
+      color: var(--text-secondary);
+      line-height: 1.75;
+    }
+
+    .panel {
+      background: var(--card-bg-strong);
+      border: 1px solid var(--card-border);
+      border-radius: 14px;
+      padding: 22px 24px;
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+    }
+    .panel + .panel {
+      margin-top: 14px;
+    }
+    .panel h3 {
+      margin: 0 0 8px;
+      font-size: 15.5px;
+      font-weight: 600;
+      color: var(--text-primary);
+    }
+    .panel p {
+      margin: 0 0 12px;
+      font-size: 14px;
+      color: var(--text-secondary);
+    }
+    .panel p:last-child { margin-bottom: 0; }
+    .panel ul {
+      margin: 8px 0 12px;
+      padding-left: 1.35em;
+      color: var(--text-secondary);
+      font-size: 14px;
+    }
+    .panel li { margin-bottom: 6px; }
+    .panel li strong { color: var(--text-primary); }
+
+    code, pre {
+      font-family: ui-monospace, "SF Mono", Menlo, monospace;
+      font-size: 12.5px;
+    }
+    code {
+      padding: 2px 6px;
+      border-radius: 5px;
+      background: rgba(255, 255, 255, 0.08);
+      color: var(--accent-mint);
+    }
+    pre {
+      margin: 12px 0 8px;
+      padding: 14px 16px;
+      border-radius: 10px;
+      background: rgba(6, 9, 14, 0.88);
+      border: 1px solid rgba(197, 208, 223, 0.14);
+      color: #dce6f4;
+      overflow-x: auto;
+      line-height: 1.65;
+    }
+    pre code {
+      padding: 0;
+      background: transparent;
+      color: inherit;
+    }
+
+    .disclaimer-box {
+      border-color: rgba(255, 216, 119, 0.28);
+      background: rgba(16, 18, 24, 0.88);
+    }
+    .disclaimer-box h3 {
+      color: var(--accent-gold);
+    }
+
+    .footer {
+      position: relative;
+      z-index: 5;
+      max-width: 980px;
+      margin: 0 auto;
+      padding: 20px 24px 36px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px 16px;
+      font-size: 12px;
+      color: rgba(185, 198, 216, 0.7);
+      border-top: 1px solid rgba(197, 208, 223, 0.12);
+    }
+
+    @media (max-width: 740px) {
+      .tools-grid { grid-template-columns: 1fr; }
+      .brand-full { display: none; }
+      .panel { padding: 18px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .backdrop img { transition: none; }
+    }
+  </style>
+</head>
+<body>
+  <div class="backdrop" aria-hidden="true">
+    <img id="bg-a" class="is-active" src="/backgrounds/mountain-n12.webp" alt="" fetchpriority="high" />
+    <img id="bg-b" alt="" />
+  </div>
+  <div class="backdrop-scrim" aria-hidden="true"></div>
+
+  <header class="header">
+    <a class="brand" href="/">
+      <svg class="brand-mark" xmlns="http://www.w3.org/2000/svg" viewBox="160 120 960 1000" role="img" aria-label="GFP">
+        <g transform="matrix(1.7320508075688772 0 0 1 640 0)">
+          <polygon points="-60,840 80,700 80,603 210,733 210,850 -20,1080 -60,1040" fill="#ffd877"/>
+          <polygon points="-60,500 20,580 20,631 -60,551" fill="#96ac9d"/>
+          <polygon points="20,580 210,390 210,441 20,631" fill="#a6bead"/>
+          <polygon points="-210,350 -60,500 -60,1040 -210,890" fill="#6f9f7c"/>
+          <polygon points="-210,350 -20,160 210,390 20,580" fill="#c3dfcc"/>
+        </g>
+      </svg>
+      <span class="brand-text">
+        <span class="brand-short">GFP</span>
+        <span class="brand-full">Go Fast Packing</span>
+      </span>
+    </a>
+    <nav class="nav" aria-label="ページナビゲーション">
+      <a class="nav-link" href="/">← トップ</a>
+      <a class="nav-link" href="https://github.com/chronista-club/go-fast-packing" target="_blank" rel="noopener">
+        <svg class="nav-icon" viewBox="0 0 16 16" aria-hidden="true">
+          <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/>
+        </svg>
+        <span>GitHub</span>
+      </a>
+    </nav>
+  </header>
+
+  <main class="container">
+    <section class="intro">
+      <div class="kicker">使い方と構成</div>
+      <h1>GFP — <span class="phrase">建築・土木の</span><span class="phrase">ものつくりを支える</span><span class="phrase">ワークスペース</span></h1>
+      <p class="lead">
+        GFP は、案件フォルダの資料整理・建築 CAD・数量拾い・見積作成・法令参照をローカル環境で扱うデスクトップ環境および MCP ツール群です。
+        GFP 自体にクラウド側の推論サービスは組み込まれていません — あなた自身が契約・導入している
+        <span class="agent-chip agent-chip--gemini"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11.04 19.32Q12 21.51 12 24q0-2.49.93-4.68.96-2.19 2.58-3.81t3.81-2.55Q21.51 12 24 12q-2.49 0-4.68-.93a12.3 12.3 0 0 1-3.81-2.58 12.3 12.3 0 0 1-2.58-3.81Q12 2.49 12 0q0 2.49-.96 4.68-.93 2.19-2.55 3.81a12.3 12.3 0 0 1-3.81 2.58Q2.49 12 0 12q2.49 0 4.68.96 2.19.93 3.81 2.55t2.55 3.81"/></svg>Gemini</span>
+        <span class="agent-chip agent-chip--claude"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4.7144 15.9555 4.7174-2.6471.079-.2307-.079-.1275h-.2307l-.7893-.0486-2.6956-.0729-2.3375-.0971-2.2646-.1214-.5707-.1215-.5343-.7042.0546-.3522.4797-.3218.686.0608 1.5179.1032 2.2767.1578 1.6514.0972 2.4468.255h.3886l.0546-.1579-.1336-.0971-.1032-.0972L6.973 9.8356l-2.55-1.6879-1.3356-.9714-.7225-.4918-.3643-.4614-.1578-1.0078.6557-.7225.8803.0607.2246.0607.8925.686 1.9064 1.4754 2.4893 1.8336.3643.3035.1457-.1032.0182-.0728-.164-.2733-1.3539-2.4467-1.445-2.4893-.6435-1.032-.17-.6194c-.0607-.255-.1032-.4674-.1032-.7285L6.287.1335 6.6997 0l.9957.1336.419.3642.6192 1.4147 1.0018 2.2282 1.5543 3.0296.4553.8985.2429.8318.091.255h.1579v-.1457l.1275-1.706.2368-2.0947.2307-2.6957.0789-.7589.3764-.9107.7468-.4918.5828.2793.4797.686-.0668.4433-.2853 1.8517-.5586 2.9021-.3643 1.9429h.2125l.2429-.2429.9835-1.3053 1.6514-2.0643.7286-.8196.85-.9046.5464-.4311h1.0321l.759 1.1293-.34 1.1657-1.0625 1.3478-.8804 1.1414-1.2628 1.7-.7893 1.36.0729.1093.1882-.0183 2.8535-.607 1.5421-.2794 1.8396-.3157.8318.3886.091.3946-.3278.8075-1.967.4857-2.3072.4614-3.4364.8136-.0425.0304.0486.0607 1.5482.1457.6618.0364h1.621l3.0175.2247.7892.522.4736.6376-.079.4857-1.2142.6193-1.6393-.3886-3.825-.9107-1.3113-.3279h-.1822v.1093l1.0929 1.0686 2.0035 1.8092 2.5075 2.3314.1275.5768-.3218.4554-.34-.0486-2.2039-1.6575-.85-.7468-1.9246-1.621h-.1275v.17l.4432.6496 2.3436 3.5214.1214 1.0807-.17.3521-.6071.2125-.6679-.1214-1.3721-1.9246L14.38 17.959l-1.1414-1.9428-.1397.079-.674 7.2552-.3156.3703-.7286.2793-.6071-.4614-.3218-.7468.3218-1.4753.3886-1.9246.3157-1.53.2853-1.9004.17-.6314-.0121-.0425-.1397.0182-1.4328 1.9672-2.1796 2.9446-1.7243 1.8456-.4128.164-.7164-.3704.0667-.6618.4008-.5889 2.386-3.0357 1.4389-1.882.929-1.0868-.0062-.1579h-.0546l-6.3385 4.1164-1.1293.1457-.4857-.4554.0608-.7467.2307-.2429 1.9064-1.3114Z"/></svg>Claude</span>
+        <span class="agent-chip agent-chip--codex"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M22.2819 9.8211a5.9847 5.9847 0 0 0-.5157-4.9108 6.0462 6.0462 0 0 0-6.5098-2.9A6.0651 6.0651 0 0 0 4.9807 4.1818a5.9847 5.9847 0 0 0-3.9977 2.9 6.0462 6.0462 0 0 0 .7427 7.0966 5.98 5.98 0 0 0 .511 4.9107 6.051 6.051 0 0 0 6.5146 2.9001A5.9847 5.9847 0 0 0 13.2599 24a6.0557 6.0557 0 0 0 5.7718-4.2058 5.9894 5.9894 0 0 0 3.9977-2.9001 6.0557 6.0557 0 0 0-.7475-7.0729zm-9.022 12.6081a4.4755 4.4755 0 0 1-2.8764-1.0408l.1419-.0804 4.7783-2.7582a.7948.7948 0 0 0 .3927-.6813v-6.7369l2.02 1.1686a.071.071 0 0 1 .038.052v5.5826a4.504 4.504 0 0 1-4.4945 4.4944zm-9.6607-4.1254a4.4708 4.4708 0 0 1-.5346-3.0137l.142.0852 4.783 2.7582a.7712.7712 0 0 0 .7806 0l5.8428-3.3685v2.3324a.0804.0804 0 0 1-.0332.0615L9.74 19.9502a4.4992 4.4992 0 0 1-6.1408-1.6464zM2.3408 7.8956a4.485 4.485 0 0 1 2.3655-1.9728V11.6a.7664.7664 0 0 0 .3879.6765l5.8144 3.3543-2.0201 1.1685a.0757.0757 0 0 1-.071 0l-4.8303-2.7865A4.504 4.504 0 0 1 2.3408 7.872zm16.5963 3.8558L13.1038 8.364 15.1192 7.2a.0757.0757 0 0 1 .071 0l4.8303 2.7913a4.4944 4.4944 0 0 1-.6765 8.1042v-5.6772a.79.79 0 0 0-.407-.667zm2.0107-3.0231l-.142-.0852-4.7735-2.7818a.7759.7759 0 0 0-.7854 0L9.409 9.2297V6.8974a.0662.0662 0 0 1 .0284-.0615l4.8303-2.7866a4.4992 4.4992 0 0 1 6.6802 4.66zM8.3065 12.863l-2.02-1.1638a.0804.0804 0 0 1-.038-.0567V6.0742a4.4992 4.4992 0 0 1 7.3757-3.4537l-.142.0805L8.704 5.459a.7948.7948 0 0 0-.3927.6813zm1.0976-2.3654l2.602-1.4998 2.6069 1.4998v2.9994l-2.5974 1.4997-2.6067-1.4997Z"/></svg>Codex</span>
+        が、GFP の決定論エンジンと道具を使って作業を進めます。最終的な確認と判断は、あなた自身が行います。
       </p>
-      <p>AI が使える操作:</p>
-      <ul>
-        <li><strong>積算書の読み書き</strong> — 積算の一覧・明細の確認・追加・修正・削除。
-          変更はアプリの画面に反映</li>
-        <li><strong>数量根拠の参照</strong> — 図面から抽出した寸法・面積データを読んで数量を導出</li>
-        <li><strong>図面を画像で読む</strong> — 文字の壊れた（文字化けする）図面 PDF も、
-          指定領域をレンダリングした画像として読解。図面目次づくりや寸法の目視確認に</li>
-        <li><strong>表の構造化</strong> — 内訳書・建具表などの表を行×セルに構造化して読み取り</li>
-      </ul>
+      <div class="status-banner">
+        <a class="dl-btn" href="https://github.com/chronista-club/go-fast-packing/releases/latest" target="_blank" rel="noopener">
+          <svg viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M8 2.2v7.8m0 0L4.8 6.8M8 10l3.2-3.2M2.5 12.8h11"/>
+          </svg>
+          <span>GitHub Releases からダウンロード</span>
+        </a>
+        <span class="badge-pill">macOS (Apple Silicon .dmg) · Windows (x64 .exe) · Apache-2.0</span>
+      </div>
+    </section>
 
-      <h2>データの置き場所</h2>
-      <p>
-        資料の一覧・積算・納品の記録は、案件フォルダの中（<code>GFP/</code>）に保存します。
-        AI とのやり取りは、あなた自身の Claude / Codex の契約のもとで行われます。
-      </p>
+    <figure class="screen-figure">
+      <img src="/assets/screens/workspace.webp" alt="GFP デスクトップの作業画面（左に案件とチャット一覧、中央に通り芯つき平面図と部屋面積一覧、右にチャットパネル）" width="2200" height="1445" />
+      <figcaption class="screen-caption">
+        <span>デスクトップ作業画面 — 案件フォルダ・建築 CAD（<code>GFP/plan.gfp</code>）・室名面積・チャットをひとつの画面で扱う</span>
+        <span>案件データ保存先: <code>&lt;案件&gt;/GFP/</code></span>
+      </figcaption>
+    </figure>
 
-      <h2>問い合わせ</h2>
-      <p>
-        ご質問は
-        <a href="mailto:contact@anycreative.tech">contact@anycreative.tech</a>
-        までご連絡ください。
-      </p>
-    </div>
-    <footer class="footer">
-      © Chronista · <a href="/">GFP</a>
-    </footer>
-    <div id="theme-switcher" style="position:fixed;bottom:14px;right:14px;z-index:1000;"></div>
-    <script src="/assets/theme.js"></script>
-    <script>window.__gfpTheme.mount(document.getElementById('theme-switcher'));</script>
-  </body>
+    <section class="section" aria-labelledby="tools-heading">
+      <div class="section-head">
+        <h2 id="tools-heading">5 つの道具 — 必要なところから、単体でも使える</h2>
+        <p class="section-sub">最初から最後まで順番に通す必要はありません。どれも同じ案件フォルダ（手元または Box Drive）の上で動きます。</p>
+      </div>
+      <div class="tools-grid">
+        <article class="tool-card">
+          <div class="tool-head">
+            <h3>資料を整える</h3>
+            <span class="tool-meta">GFP/sources.kdl · PDF / 表抽出</span>
+          </div>
+          <p>
+            案件フォルダ内の図面 PDF・内訳書をスキャンし、変更履歴つきの資料台帳を残します。文字が壊れた（文字化けする）図面 PDF の領域画像読解や、建具表・内訳書の行×セル構造化に対応し、Box Drive の案件データを綺麗に整えるだけでも使えます。
+          </p>
+        </article>
+
+        <article class="tool-card">
+          <div class="tool-head">
+            <h3>形をつくる</h3>
+            <span class="tool-meta">gfp-plan · plan.gfp / PDF / DXF / GLB</span>
+          </div>
+          <p>
+            手書きスケッチ写真（iPhone <code>.heic</code> 自動補正対応）や既存図面 PDF 下図から、通り芯交点と名前付き点を共有する図面文書（<code>GFP/plan.gfp</code>）を作成。毎回全体の幾何・面積整合を検証し、平面図・展開図・3D・原寸縮尺 A3 清書 PDF・DXF（AutoCAD / Jw_cad 向け）を出力します。
+          </p>
+        </article>
+
+        <article class="tool-card">
+          <div class="tool-head">
+            <h3>数量を拾う</h3>
+            <span class="tool-meta">plan_quantities · 出典つき数量拾い</span>
+          </div>
+          <p>
+            図面から抽出した寸法・面積データや CAD モデルから、建物を建てるのに必要な面積・壁長・開口などの物理数量を出典ページつきで導出します。単価を入れず、根拠つきの数量拾いだけで完結させることもできます。
+          </p>
+        </article>
+
+        <article class="tool-card">
+          <div class="tool-head">
+            <h3>見積もる</h3>
+            <span class="tool-meta">gfp-estimate · sessions.kdl / CSV</span>
+          </div>
+          <p>
+            正確な数量を土台に、単価や諸条件の調整・判断は人が手元で握ります。坪単価レンジや面積整合の決定論クロスチェックで抜けや桁違いを見張り、未確定の確認事項を切り分けたうえで、確認済みの明細を見積 CSV で書き出します。
+          </p>
+        </article>
+
+        <article class="tool-card tool-card--wide">
+          <div class="tool-head">
+            <h3>法令を照らす</h3>
+            <span class="tool-meta">gfp-law · 条文ツリー探索</span>
+          </div>
+          <p>
+            日本建築関連法令コーパスの階層ツリーをローカルで探索し、関連する条文を参照します。出力をそのまま法適合確定とは扱わず、建築士・責任者による最新の公式法令集との照合へ引き継ぎます。
+          </p>
+        </article>
+      </div>
+    </section>
+
+    <section class="section" aria-labelledby="modes-heading">
+      <div class="section-head">
+        <h2 id="modes-heading">2 つの使い方</h2>
+      </div>
+      <div class="panel">
+        <h3>1. デスクトップワークスペースで使う</h3>
+        <p>
+          デスクトップアプリで案件フォルダ（ローカルまたは Box Drive 同期フォルダ）を開くと、その案件専用のローカル stdio MCP（<code>gfp-plan</code> / <code>gfp-estimate</code> / <code>gfp-law</code>）がチャットパネルへ自動接続されます。中央で図面・数量・明細を確認しながら対話で作業を進められます。
+        </p>
+      </div>
+      <div class="panel">
+        <h3>2. 手元の CLI・デスクトップクライアントから単体 MCP として使う</h3>
+        <p>
+          3 つのエンジンはすべて標準的なローカル stdio MCP サーバとして単体動作します。GFP の画面を介さず、普段使っている CLI や MCP 対応デスクトップクライアントに <code>.mcp.json</code> 等で直接登録して呼び出すこともできます。
+        </p>
+      </div>
+    </section>
+
+    <section class="section" aria-labelledby="setup-heading">
+      <div class="section-head">
+        <h2 id="setup-heading">導入と動作環境</h2>
+      </div>
+      <div class="panel">
+        <h3>1. インストーラから導入する</h3>
+        <ul>
+          <li><strong>macOS（Apple Silicon）</strong>: <a href="https://github.com/chronista-club/go-fast-packing/releases/latest" target="_blank" rel="noopener">GitHub Releases（最新版）</a> から署名・公証済み <code>.dmg</code> を取得し、<code>GFP.app</code> を Applications へ配置します。</li>
+          <li><strong>Windows（x64）</strong>: 同じく <a href="https://github.com/chronista-club/go-fast-packing/releases/latest" target="_blank" rel="noopener">GitHub Releases（最新版）</a>（過去版を含む一覧は <a href="https://github.com/chronista-club/go-fast-packing/releases" target="_blank" rel="noopener">Releases 一覧</a>）からインストーラ <code>.exe</code> を取得して実行します。</li>
+        </ul>
+
+        <h3>2. 接続する Agent（いずれか導入・ログイン済みのもの）</h3>
+        <ul>
+          <li><strong>Gemini</strong>: Antigravity（<code>agy</code>）または Gemini CLI</li>
+          <li><strong>Claude</strong>: Claude Code（単体 MCP 接続時は Claude Desktop も利用可）</li>
+          <li><strong>Codex</strong>: OpenAI Codex CLI</li>
+        </ul>
+
+        <h3>3. ソースコードからビルドして起動する（開発者向け）</h3>
+        <p>
+          Rust（stable, edition 2024）・Bun・<code>protoc</code>・Python 3.11+（または <code>uv</code>）・Poppler（macOS は <code>brew install poppler</code>）を導入した環境で、手元から直接ビルドして起動できます。
+        </p>
+        <pre><code>git clone https://github.com/chronista-club/go-fast-packing.git
+cd go-fast-packing
+git submodule update --init --recursive
+
+# デスクトップアプリとローカル MCP 一式をビルドして起動
+mise run app</code></pre>
+        <p>
+          単体 MCP 接続の設定例や詳細なビルド手順は、GitHub リポジトリ内の <a href="https://github.com/chronista-club/go-fast-packing/blob/main/docs/MCP-SETUP.md" target="_blank" rel="noopener"><code>docs/MCP-SETUP.md</code></a> および <a href="https://github.com/chronista-club/go-fast-packing/blob/main/README.md" target="_blank" rel="noopener"><code>README.md</code></a> を参照してください。
+        </p>
+      </div>
+    </section>
+
+    <section class="section" aria-labelledby="data-heading">
+      <div class="section-head">
+        <h2 id="data-heading">データの置き場所と実務利用前の確認</h2>
+      </div>
+      <div class="panel">
+        <h3>データの置き場所</h3>
+        <p>
+          資料台帳（<code>sources.kdl</code>）・図面（<code>plan.gfp</code>）・積算履歴（<code>sessions.kdl</code>）・納品記録は、すべて開いている案件フォルダの中（<code>&lt;案件&gt;/GFP/</code>）に保存されます。案件データを GFP 側の外部サーバへアップロードすることはありません。Agent との通信は、あなた自身がログインしている各社サービスの契約のもとで行われます。
+        </p>
+      </div>
+      <div class="panel disclaimer-box">
+        <h3>専門領域に関する免責事項（実務利用前の必読事項）</h3>
+        <p>
+          GFP および接続された Agent の出力（図面・数量・積算・法令検索結果）は作図・拾い・積算の<strong>補助資料</strong>であり、建築基準法等の法適合性、構造安全性、および数値の正確性・網羅性を保証しません。
+        </p>
+        <p>
+          見積提出・契約・建築確認申請・施工等の実務に使用する前に、必ず有資格者・責任者（建築士・積算責任者等）が原図・現地実測・最新の公式法令集と全数照合および検算を行い、ご自身の判断と名前でご使用ください（全文: <a href="https://github.com/chronista-club/go-fast-packing/blob/main/DISCLAIMER.md" target="_blank" rel="noopener"><code>DISCLAIMER.md</code></a>）。
+        </p>
+      </div>
+      <div class="panel">
+        <h3>問い合わせ</h3>
+        <p>
+          ご質問は <a href="mailto:contact@anycreative.tech">contact@anycreative.tech</a> または <a href="https://github.com/chronista-club/go-fast-packing/issues" target="_blank" rel="noopener">GitHub Issues</a> までご連絡ください。
+        </p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <span>© ANYCREATIVE / Chronista · <a href="/">GFP</a></span>
+    <span>Photo: noraneko (Takanori Sato)</span>
+  </footer>
+
+  <script>
+    (function () {
+      var base = '/backgrounds/';
+      var photos = [
+        'mountain-n12.webp',
+        'mountain-28.webp',
+        'mountain-43.webp',
+        'mountain-n03.webp',
+        'mountain-04.webp',
+        'mountain-27.webp'
+      ];
+      var imgs = [document.getElementById('bg-a'), document.getElementById('bg-b')];
+      var slot = 0;
+      var idx = 0;
+
+      var reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
+      setInterval(function () {
+        if (document.hidden || reduced.matches) return;
+        idx = (idx + 1) % photos.length;
+        var next = 1 - slot;
+        imgs[next].onload = function () {
+          imgs[next].classList.add('is-active');
+          imgs[slot].classList.remove('is-active');
+          slot = next;
+        };
+        imgs[next].src = base + photos[idx];
+      }, 18000);
+    })();
+  </script>
+</body>
 </html>

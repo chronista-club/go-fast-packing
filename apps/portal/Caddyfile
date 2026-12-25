@@ -1,6 +1,6 @@
 # gfp-portal container の Caddy (port 80)
 #
-# 役割: 公開サイトのトップ (/) と使い方 (/docs/*)、それらが読む assets / models の static 配信のみ.
+# 役割: 公開サイトのトップ (/) と使い方 (/docs/*)、それらが読む assets / models / backgrounds の static 配信のみ.
 # ページが読むものはすべてこの container が配る（他の container のパスを参照しない。portal.test.ts が固定）.
 # edge Caddy は gfp.works の一部の path (/api/*, /invite/*, /viewer/*, /callback*, /auth/*, /app/*) を
 # アプリ側の container へ回すので、public/ にその名前を作っても届かない（portal.test.ts が禁止している）.
@@ -17,7 +17,7 @@
     encode gzip
 
     # Cache headers — 静的 assets は長期キャッシュ (fingerprint が無いので穏当に)
-    @assets path /assets/* /models/*
+    @assets path /assets/* /models/* /backgrounds/*
     header @assets Cache-Control "public, max-age=3600, stale-while-revalidate=86400"
 
     header X-Content-Type-Options "nosniff"

@@ -1,3 +1,4 @@
+// mem_1CiNxa9J1oYXu6ZtziQfTb
 import { expect, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -92,4 +93,52 @@ test("tokens.css は bun.lock の版の creo-ui と同じ内容である", () =>
   const dist = join(root, "node_modules/@chronista-club/creo-ui/dist/tokens.css");
   expect(existsSync(dist), "先に apps/portal で `bun install --frozen-lockfile` を実行する").toBe(true);
   expect(readFileSync(join(pub, "assets/tokens.css"), "utf8") === readFileSync(dist, "utf8")).toBe(true);
+});
+
+function isWebpBinary(bytes: Buffer): boolean {
+  return bytes.length > 16
+    && bytes.subarray(0, 4).toString("latin1") === "RIFF"
+    && bytes.subarray(8, 12).toString("latin1") === "WEBP";
+}
+
+test("山岳写真背景はすべて public/backgrounds/ に実在する WebP 実体であり、撮影者クレジットと権利注記がある", () => {
+  const referenced = new Set<string>();
+  for (const page of pages) {
+    const html = readFileSync(page, "utf8");
+    expect(html).toContain("Photo: noraneko (Takanori Sato)");
+    for (const m of html.matchAll(/\/backgrounds\/([\w.-]+\.webp)/g)) referenced.add(m[1]);
+    for (const m of html.matchAll(/['"](mountain-[\w.-]+\.webp)['"]/g)) referenced.add(m[1]);
+  }
+  expect(referenced.size).toBeGreaterThanOrEqual(10);
+  for (const name of referenced) {
+    const p = join(pub, "backgrounds", name);
+    expect(existsSync(p), `missing background: ${name}`).toBe(true);
+    expect(isWebpBinary(readFileSync(p)), `invalid webp: ${name}`).toBe(true);
+  }
+  const noticePath = join(root, "NOTICE.md");
+  expect(existsSync(noticePath)).toBe(true);
+  const notice = readFileSync(noticePath, "utf8");
+  expect(notice).toContain("noraneko (Takanori Sato)");
+  expect(notice).toContain("Apache-2.0");
+});
+
+test("使い方ページは日付・版を含まない固定スロット画面 /assets/screens/workspace.webp を参照する", () => {
+  const docs = readFileSync(join(pub, "docs/index.html"), "utf8");
+  expect(docs).toContain('src="/assets/screens/workspace.webp"');
+  const screenPath = join(pub, "assets/screens/workspace.webp");
+  expect(existsSync(screenPath)).toBe(true);
+  expect(isWebpBinary(readFileSync(screenPath))).toBe(true);
+});
+
+test("トップと使い方ページは 5 つの道具・3 系統 Agent・GitHub Releases ダウンロード導線を揃えて案内する", () => {
+  for (const relPath of ["index.html", "docs/index.html"]) {
+    const html = readFileSync(join(pub, relPath), "utf8");
+    for (const tool of ["資料を整える", "形をつくる", "数量を拾う", "見積もる", "法令を照らす"]) {
+      expect(html, `${relPath} missing tool ${tool}`).toContain(tool);
+    }
+    for (const agent of ["Gemini", "Claude", "Codex"]) {
+      expect(html, `${relPath} missing agent ${agent}`).toContain(agent);
+    }
+    expect(html, `${relPath} missing releases link`).toContain("https://github.com/chronista-club/go-fast-packing/releases");
+  }
 });

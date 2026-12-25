@@ -207,3 +207,4 @@ listenerは破棄時に解除する。カード内へ操作ボタンを入れ子
 - 2026-11-13: Portal の分離版（972fdae、05:44Z）と線画版（b57130a、06:01Z）を 本番環境へ配備。どちらも実 WKWebView で
   `https://gfp.works` を確認して合格、live が配る 7 ファイルが nightly と一致。edge の振り分けの整理は 保留
   （worker の Caddy の再起動が要るため、次の再起動の機会に合わせる）。
+- 2026-12-26: Portal（`/` および `/docs/`）を刷新（`mem_1CiNxa9J1oYXu6ZtziQfTb`）。`apps/portal` 単独 context の自己完結契約は維持したまま、山岳写真背景 WebP を `public/backgrounds/` に同梱し、撮影者クレジット `Photo: noraneko (Takanori Sato)` と `Apache-2.0` 対象外の権利境界を `apps/portal/NOTICE.md` に明記。トップの `residence14.glb` は壁の L 字延長・T 字トリム（突き当て小口省略）と `HalfFloatType` 法線＋平面距離（`dot(worldPos, normal)`）後処理輪郭シェーダで CAD 清書と同原理の線画に刷新し、順不同の 5 レンズ（`資料を整える` / `形をつくる` / `数量を拾う` / `見積もる` / `法令を照らす`）と 3 系統 Agent（`Gemini` / `Claude` / `Codex`）、GitHub Releases ダウンロード導線を整備。使い方ページには日付・版を含まない固定スロット `/assets/screens/workspace.webp` と `DISCLAIMER.md` 補助資料境界を配置。
