@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use gfp_desktop_core::box_case::Prepared as PreparedCase;
 use gfp_desktop_core::box_drive;
+use gfp_desktop_core::creo::{self, Atlas as CreoAtlas, connection::Service as CreoService};
 use gfp_desktop_core::drive_settings;
 use gfp_desktop_core::echoes::codex_host::{CodexEngine, CodexHostConfig};
 use gfp_desktop_core::echoes::policy::PathPolicy;
@@ -39,6 +40,25 @@ pub struct DriveRootStatus {
     pub available: bool,
     pub error: Option<String>,
     pub env_override: bool,
+}
+
+#[derive(Debug, Clone)]
+pub enum CreoCmdAction {
+    Check,
+    Connect,
+    Disconnect,
+    Select(String),
+    Clear,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct CreoStatusView {
+    pub project_id: String,
+    pub connected: bool,
+    pub atlases: Vec<CreoAtlas>,
+    pub selected: Option<CreoAtlas>,
+    pub error: Option<String>,
+    pub case_error: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -105,6 +125,11 @@ pub enum RuntimeCmd {
         path: PathBuf,
     },
     OpenDriveRootInFinder,
+    CreoAction {
+        generation: u64,
+        project_id: String,
+        action: CreoCmdAction,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -178,6 +203,10 @@ pub enum RuntimeEvent {
         error: bool,
         message: String,
     },
+    CreoUpdated {
+        generation: u64,
+        view: CreoStatusView,
+    },
 }
 
 #[derive(Clone)]
@@ -197,6 +226,7 @@ struct BackendState {
     preferences: Preferences,
     active_project_id: String,
     agy_config_intents: HashMap<String, Vec<(String, String)>>,
+    spawned_creo: HashMap<String, Option<String>>,
 }
 
 pub fn spawn_runtime() -> anyhow::Result<(RuntimeHandle, async_channel::Receiver<RuntimeEvent>)> {
@@ -223,6 +253,7 @@ pub fn spawn_runtime() -> anyhow::Result<(RuntimeHandle, async_channel::Receiver
                     preferences: prefs,
                     active_project_id: String::new(),
                     agy_config_intents: HashMap::new(),
+                    spawned_creo: HashMap::new(),
                 }));
 
                 while let Some(cmd) = cmd_rx.recv().await {
@@ -808,6 +839,170 @@ async fn handle_cmd(
                     .await;
             }
         }
+        RuntimeCmd::CreoAction {
+            generation,
+            project_id,
+            action,
+        } => {
+            spawn_creo_action(generation, project_id, action, &store, &ev_tx);
+        }
+    }
+}
+
+fn creo_gfp_dir(store: &ProjectStore, project_id: &str) -> anyhow::Result<Option<PathBuf>> {
+    if project_id.is_empty() {
+        return Ok(None);
+    }
+    let view = store
+        .view(project_id)
+        .ok_or_else(|| anyhow::anyhow!("案件が見つかりません"))?;
+    anyhow::ensure!(view.available, "案件フォルダが見つかりません");
+    let path = view
+        .case_dir
+        .ok_or_else(|| anyhow::anyhow!("案件フォルダが未設定です"))?
+        .join("GFP");
+    anyhow::ensure!(path.is_dir(), "案件フォルダが見つかりません");
+    Ok(Some(path))
+}
+
+fn spawn_creo_action(
+    generation: u64,
+    project_id: String,
+    action: CreoCmdAction,
+    store: &Arc<std::sync::Mutex<ProjectStore>>,
+    ev_tx: &async_channel::Sender<RuntimeEvent>,
+) {
+    let store = Arc::clone(store);
+    let tx = ev_tx.clone();
+    tokio::spawn(async move {
+        let view = execute_creo_action(&project_id, action, &store).await;
+        let _ = tx
+            .send(RuntimeEvent::CreoUpdated { generation, view })
+            .await;
+    });
+}
+
+async fn execute_creo_action(
+    project_id: &str,
+    action: CreoCmdAction,
+    store: &Arc<std::sync::Mutex<ProjectStore>>,
+) -> CreoStatusView {
+    let service = match CreoService::new() {
+        Ok(s) => s,
+        Err(err) => {
+            return CreoStatusView {
+                project_id: project_id.to_string(),
+                connected: false,
+                atlases: Vec::new(),
+                selected: None,
+                error: Some(err.to_string()),
+                case_error: None,
+            };
+        }
+    };
+
+    let pid_ctx = project_id.to_string();
+    let store_ctx = Arc::clone(store);
+    let context = tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
+        let guard = store_ctx
+            .lock()
+            .map_err(|_| anyhow::anyhow!("案件を読めません"))?;
+        let target = creo_gfp_dir(&guard, &pid_ctx)?;
+        let selected = target
+            .as_ref()
+            .map(|path| creo::selection(path, &pid_ctx))
+            .transpose()?
+            .flatten();
+        Ok((target, selected))
+    })
+    .await
+    .unwrap_or_else(|e| Err(anyhow::anyhow!("Creo 設定読取が中断されました: {e}")));
+
+    let (target, mut selected, case_error) = match context {
+        Ok((target, selected)) => (target, selected, None),
+        Err(err) => (None, None, Some(err.to_string())),
+    };
+
+    let op_res: anyhow::Result<(bool, Vec<CreoAtlas>)> = async {
+        if matches!(action, CreoCmdAction::Select(_) | CreoCmdAction::Clear)
+            && let Some(err) = &case_error
+        {
+            anyhow::bail!("{err}");
+        }
+        match action {
+            CreoCmdAction::Connect => Ok((true, service.connect().await?)),
+            CreoCmdAction::Disconnect => {
+                tokio::task::spawn_blocking(move || service.disconnect())
+                    .await
+                    .map_err(|e| anyhow::anyhow!("Creo 切断タスクが中断されました: {e}"))??;
+                Ok((false, Vec::new()))
+            }
+            CreoCmdAction::Check => Ok((true, service.check().await?)),
+            CreoCmdAction::Select(atlas_id) => {
+                let atlases = service.check().await?;
+                let pid_save = project_id.to_string();
+                let store_save = Arc::clone(store);
+                let target_expected = target.clone();
+                let atlases_save = atlases.clone();
+                selected = tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
+                    let guard = store_save
+                        .lock()
+                        .map_err(|_| anyhow::anyhow!("案件を読めません"))?;
+                    anyhow::ensure!(
+                        creo_gfp_dir(&guard, &pid_save)? == target_expected,
+                        "案件フォルダが変わりました。再確認してください"
+                    );
+                    let path = target_expected
+                        .as_ref()
+                        .ok_or_else(|| anyhow::anyhow!("案件を選んでください"))?;
+                    creo::save_selection(path, &pid_save, Some(&atlas_id), &atlases_save)?;
+                    creo::selection(path, &pid_save)
+                })
+                .await
+                .map_err(|e| anyhow::anyhow!("Atlas 保存が中断されました: {e}"))??;
+                Ok((true, atlases))
+            }
+            CreoCmdAction::Clear => {
+                let pid_clear = project_id.to_string();
+                let store_clear = Arc::clone(store);
+                let target_expected = target.clone();
+                tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
+                    let guard = store_clear
+                        .lock()
+                        .map_err(|_| anyhow::anyhow!("案件を読めません"))?;
+                    anyhow::ensure!(
+                        creo_gfp_dir(&guard, &pid_clear)? == target_expected,
+                        "案件フォルダが変わりました。再確認してください"
+                    );
+                    let path = target_expected
+                        .as_ref()
+                        .ok_or_else(|| anyhow::anyhow!("案件を選んでください"))?;
+                    creo::save_selection(path, &pid_clear, None, &[])
+                })
+                .await
+                .map_err(|e| anyhow::anyhow!("Atlas 解除が中断されました: {e}"))??;
+                selected = None;
+                match service.check().await {
+                    Ok(atlases) => Ok((true, atlases)),
+                    Err(_) => Ok((false, Vec::new())),
+                }
+            }
+        }
+    }
+    .await;
+
+    let (connected, atlases, error) = match op_res {
+        Ok((connected, atlases)) => (connected, atlases, None),
+        Err(err) => (false, Vec::new(), Some(err.to_string())),
+    };
+
+    CreoStatusView {
+        project_id: project_id.to_string(),
+        connected,
+        atlases,
+        selected,
+        error,
+        case_error,
     }
 }
 
@@ -1253,13 +1448,57 @@ async fn submit_message(
     let cwd = project_cwd(&project_id, view.as_ref());
     let _ = std::fs::create_dir_all(&cwd);
 
-    let needs_spawn = match st.pool.get(&project_id) {
+    let creo_atlas = match view
+        .as_ref()
+        .and_then(|v| v.case_dir.as_deref())
+        .map(|dir| creo::selection(&dir.join("GFP"), &project_id))
+        .transpose()
+    {
+        Ok(atlas) => atlas.flatten(),
+        Err(err) => {
+            let _ = ev_tx
+                .send(RuntimeEvent::ChatEvent {
+                    project_id,
+                    event: EchoesEvent::Error {
+                        message: format!("Creo 設定を読めませんでした: {err}"),
+                    },
+                })
+                .await;
+            return;
+        }
+    };
+
+    let creo_connection = if creo_atlas.is_some() {
+        match tokio::task::spawn_blocking(|| CreoService::new().and_then(|svc| svc.connection_id()))
+            .await
+            .map_err(|e| anyhow::anyhow!("Creo 接続確認タスクが中断されました: {e}"))
+            .and_then(|r| r)
+        {
+            Ok(id) => id,
+            Err(err) => {
+                let _ = ev_tx
+                    .send(RuntimeEvent::ChatEvent {
+                        project_id,
+                        event: EchoesEvent::Error {
+                            message: format!("Creo 接続状態を確認できませんでした: {err}"),
+                        },
+                    })
+                    .await;
+                return;
+            }
+        }
+    } else {
+        None
+    };
+
+    let mut needs_spawn = match st.pool.get(&project_id) {
         None => true,
         Some(host)
             if host.engine() != engine || matches!(host, ChatHost::Agy(h) if !h.is_alive()) =>
         {
             if let Some(mut old) = st.pool.remove(&project_id) {
                 st.activity.retire_host(&project_id);
+                st.spawned_creo.remove(&project_id);
                 old.stop().await;
             }
             true
@@ -1267,8 +1506,17 @@ async fn submit_message(
         Some(_) => false,
     };
 
+    if !needs_spawn && st.spawned_creo.get(&project_id) != Some(&creo_connection) {
+        if let Some(mut old) = st.pool.remove(&project_id) {
+            st.activity.retire_host(&project_id);
+            st.spawned_creo.remove(&project_id);
+            old.stop().await;
+        }
+        needs_spawn = true;
+    }
+
     if needs_spawn {
-        let project_mcp =
+        let mut project_mcp =
             match mcp_auth.inject_for_project(view.as_ref().and_then(|v| v.case_dir.as_deref())) {
                 Ok(m) => m,
                 Err(e) => {
@@ -1283,6 +1531,12 @@ async fn submit_message(
                     return;
                 }
             };
+        if let Some(conn_id) = creo_connection.as_deref()
+            && let Ok(exe) = std::env::current_exe()
+            && let Err(err) = creo::stdio::inject(&mut project_mcp, &exe, conn_id)
+        {
+            tracing::warn!(%err, "Creo Memories MCP 注入をスキップしました");
+        }
         let resume = view
             .as_ref()
             .filter(|v| !v.session_id.is_empty())
@@ -1420,8 +1674,10 @@ async fn submit_message(
                         }
                     }
                 });
+                st.spawned_creo.insert(project_id.clone(), creo_connection);
                 if let Some((evicted_id, mut evicted)) = st.pool.insert(project_id.clone(), host) {
                     st.activity.retire_host(&evicted_id);
+                    st.spawned_creo.remove(&evicted_id);
                     evicted.stop().await;
                 }
             }
@@ -1456,11 +1712,12 @@ async fn submit_message(
         })
         .await;
 
+    let contextual_text = creo::chat_context(&text, creo_atlas.as_ref());
     if let Some(host) = st.pool.get(&project_id) {
         let result = match host {
             ChatHost::Codex(h) => {
                 h.submit_with_images(
-                    &text,
+                    &contextual_text,
                     &serde_json::json!([]),
                     view.as_ref()
                         .map(|v| v.codex_permission)
@@ -1469,8 +1726,8 @@ async fn submit_message(
                 )
                 .await
             }
-            ChatHost::Agy(h) => h.submit(&text).await,
-            _ => host.submit(&text).await,
+            ChatHost::Agy(h) => h.submit(&contextual_text).await,
+            _ => host.submit(&contextual_text).await,
         };
         match result {
             Ok(()) => {

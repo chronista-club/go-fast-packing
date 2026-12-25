@@ -61,7 +61,9 @@ use crate::estimate_model::{
     estimate_step_chat_prompt, format_jpy, format_qty, summarize_session,
 };
 use crate::rack_host::{GfpRackHost, SharedGearShutdownSlot};
-use crate::runtime::{DriveRootStatus, RuntimeCmd, RuntimeEvent, RuntimeHandle};
+use crate::runtime::{
+    CreoCmdAction, CreoStatusView, DriveRootStatus, RuntimeCmd, RuntimeEvent, RuntimeHandle,
+};
 
 const DRAG_SLOP_PX: f32 = 4.0;
 const MIN_CAD_SCALE: f32 = 0.004;
@@ -131,6 +133,9 @@ pub struct GfpShell {
     settings_error: Option<String>,
     settings_open: bool,
     drive_status: DriveRootStatus,
+    creo_status: CreoStatusView,
+    creo_gen: u64,
+    creo_busy: bool,
     case_notice: Option<(bool, String)>,
     chats: HashMap<String, ProjectChatState>,
     plans: HashMap<String, PlanView>,
@@ -297,6 +302,9 @@ impl GfpShell {
             settings_error: None,
             settings_open: false,
             drive_status: DriveRootStatus::default(),
+            creo_status: CreoStatusView::default(),
+            creo_gen: 0,
+            creo_busy: false,
             case_notice: None,
             chats: HashMap::new(),
             plans: HashMap::new(),
@@ -508,6 +516,13 @@ impl GfpShell {
             }
             RuntimeEvent::CaseActionNotice { error, message } => {
                 self.case_notice = Some((error, message));
+            }
+            RuntimeEvent::CreoUpdated { generation, view } => {
+                if generation != self.creo_gen {
+                    return;
+                }
+                self.creo_busy = false;
+                self.creo_status = view;
             }
             RuntimeEvent::CadBundleLoaded {
                 project_id,
@@ -1048,6 +1063,22 @@ impl GfpShell {
         .detach();
     }
 
+    fn dispatch_creo_action(
+        &mut self,
+        project_id: String,
+        action: CreoCmdAction,
+        cx: &mut Context<Self>,
+    ) {
+        self.creo_gen = self.creo_gen.saturating_add(1);
+        self.creo_busy = true;
+        self.runtime.send(RuntimeCmd::CreoAction {
+            generation: self.creo_gen,
+            project_id,
+            action,
+        });
+        cx.notify();
+    }
+
     fn cycle_theme(&mut self, cx: &mut Context<Self>) {
         let next = self.theme.next();
         self.theme = next;
@@ -1418,6 +1449,12 @@ impl GfpShell {
                                 this.settings_open = !this.settings_open;
                                 if this.settings_open {
                                     this.runtime.send(RuntimeCmd::LoadDriveStatus);
+                                    if !this.creo_busy {
+                                        let pid =
+                                            this.active_project_id.clone().unwrap_or_default();
+                                        this.dispatch_creo_action(pid, CreoCmdAction::Check, cx);
+                                        return;
+                                    }
                                 }
                                 cx.notify();
                             }))
@@ -1527,11 +1564,15 @@ impl GfpShell {
                                 .child(msg),
                         )
                     })
-                    // 本体
+                    // 本体（スクロール可能）
                     .child(
                         div()
+                            .id("settings-body-scroll")
                             .flex()
                             .flex_col()
+                            .flex_1()
+                            .min_h(px(0.0))
+                            .overflow_y_scroll()
                             .p(logical_px(16.0))
                             .gap(logical_px(16.0))
                             // 1. 案件ルートフォルダ
@@ -1709,7 +1750,263 @@ impl GfpShell {
                                                 })),
                                             ),
                                     ),
-                            ),
+                            )
+                            // 4. Creo Memories 連携 & 案件 Atlas 選択
+                            .child({
+                                let active_pid = self.active_project_id.clone().unwrap_or_default();
+                                let matches_active = self.creo_status.project_id == active_pid;
+                                let selected_atlas = if matches_active {
+                                    self.creo_status.selected.clone()
+                                } else {
+                                    None
+                                };
+                                let connected = self.creo_status.connected;
+                                let busy = self.creo_busy;
+                                let status_text = if busy {
+                                    "確認中…".to_string()
+                                } else if connected {
+                                    format!(
+                                        "接続済（取得 Atlas {} 件）",
+                                        self.creo_status.atlases.len()
+                                    )
+                                } else {
+                                    self.creo_status
+                                        .error
+                                        .clone()
+                                        .unwrap_or_else(|| "未接続".to_string())
+                                };
+                                let case_err = if matches_active {
+                                    self.creo_status.case_error.clone()
+                                } else {
+                                    None
+                                };
+                                let atlases = self.creo_status.atlases.clone();
+                                let pid_connect = active_pid.clone();
+                                let pid_check = active_pid.clone();
+                                let pid_disconnect = active_pid.clone();
+                                let pid_clear = active_pid.clone();
+
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(logical_px(6.0))
+                                    .pt(logical_px(12.0))
+                                    .border_t_1()
+                                    .border_color(to_rgba(theme.surface_border_subtle))
+                                    .child(
+                                        div()
+                                            .text_size(logical_px(12.0))
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .text_color(to_rgba(theme.text_primary))
+                                            .child("Creo Memories 連携"),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(logical_px(11.0))
+                                            .text_color(if connected || busy {
+                                                to_rgba(theme.text_secondary)
+                                            } else {
+                                                to_rgba(theme.semantic_error_text)
+                                            })
+                                            .child(status_text),
+                                    )
+                                    .when_some(case_err, |el, err| {
+                                        el.child(
+                                            div()
+                                                .text_size(logical_px(11.0))
+                                                .text_color(to_rgba(theme.semantic_error_text))
+                                                .child(err),
+                                        )
+                                    })
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap(logical_px(6.0))
+                                            .when(!connected, |el| {
+                                                el.child(
+                                                    CreoButton::new(
+                                                        "settings-creo-connect",
+                                                        "ブラウザで接続",
+                                                    )
+                                                    .variant(CreoButtonVariant::Primary)
+                                                    .size(CreoButtonSize::S)
+                                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                                        if this.creo_busy {
+                                                            return;
+                                                        }
+                                                        this.dispatch_creo_action(
+                                                            pid_connect.clone(),
+                                                            CreoCmdAction::Connect,
+                                                            cx,
+                                                        );
+                                                    })),
+                                                )
+                                            })
+                                            .child(
+                                                CreoButton::new("settings-creo-check", "再確認")
+                                                    .variant(CreoButtonVariant::Ghost)
+                                                    .size(CreoButtonSize::S)
+                                                    .on_click(cx.listener(
+                                                        move |this, _, _, cx| {
+                                                            if this.creo_busy {
+                                                                return;
+                                                            }
+                                                            this.dispatch_creo_action(
+                                                                pid_check.clone(),
+                                                                CreoCmdAction::Check,
+                                                                cx,
+                                                            );
+                                                        },
+                                                    )),
+                                            )
+                                            .when(connected, |el| {
+                                                el.child(
+                                                    CreoButton::new(
+                                                        "settings-creo-disconnect",
+                                                        "切断",
+                                                    )
+                                                    .variant(CreoButtonVariant::Ghost)
+                                                    .size(CreoButtonSize::S)
+                                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                                        if this.creo_busy {
+                                                            return;
+                                                        }
+                                                        this.dispatch_creo_action(
+                                                            pid_disconnect.clone(),
+                                                            CreoCmdAction::Disconnect,
+                                                            cx,
+                                                        );
+                                                    })),
+                                                )
+                                            }),
+                                    )
+                                    .when(connected && !active_pid.is_empty(), |el| {
+                                        let sel_label = selected_atlas
+                                            .as_ref()
+                                            .map(|a| {
+                                                a.display_name
+                                                    .as_deref()
+                                                    .filter(|s| !s.trim().is_empty())
+                                                    .unwrap_or(a.name.as_str())
+                                                    .to_string()
+                                            })
+                                            .unwrap_or_else(|| "未選択".to_string());
+                                        let sel_id = selected_atlas.as_ref().map(|a| a.id.clone());
+                                        el.child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .justify_between()
+                                                .pt(logical_px(6.0))
+                                                .child(
+                                                    div()
+                                                        .text_size(logical_px(11.0))
+                                                        .text_color(to_rgba(theme.text_secondary))
+                                                        .child(format!(
+                                                            "この案件の Atlas: {sel_label}"
+                                                        )),
+                                                )
+                                                .when(selected_atlas.is_some(), |d| {
+                                                    d.child(
+                                                        CreoButton::new(
+                                                            "settings-creo-clear",
+                                                            "解除",
+                                                        )
+                                                        .variant(CreoButtonVariant::Ghost)
+                                                        .size(CreoButtonSize::S)
+                                                        .on_click(cx.listener(
+                                                            move |this, _, _, cx| {
+                                                                if this.creo_busy {
+                                                                    return;
+                                                                }
+                                                                this.dispatch_creo_action(
+                                                                    pid_clear.clone(),
+                                                                    CreoCmdAction::Clear,
+                                                                    cx,
+                                                                );
+                                                            },
+                                                        )),
+                                                    )
+                                                }),
+                                        )
+                                        .child(
+                                            div()
+                                                .id("settings-creo-atlas-list")
+                                                .flex()
+                                                .flex_col()
+                                                .max_h(logical_px(140.0))
+                                                .overflow_y_scroll()
+                                                .border_1()
+                                                .border_color(to_rgba(theme.surface_border_subtle))
+                                                .rounded(px(6.0))
+                                                .children(atlases.into_iter().enumerate().map(
+                                                    |(i, a)| {
+                                                        let is_sel = sel_id.as_deref()
+                                                            == Some(a.id.as_str());
+                                                        let title = a
+                                                            .display_name
+                                                            .as_deref()
+                                                            .filter(|s| !s.trim().is_empty())
+                                                            .unwrap_or(a.name.as_str())
+                                                            .to_string();
+                                                        let path_txt = a.path.clone();
+                                                        let aid = a.id.clone();
+                                                        let pid_sel = active_pid.clone();
+                                                        div()
+                                                            .id(SharedString::from(format!(
+                                                                "settings-creo-atlas-{i}"
+                                                            )))
+                                                            .flex()
+                                                            .items_center()
+                                                            .justify_between()
+                                                            .px(logical_px(10.0))
+                                                            .py(logical_px(5.0))
+                                                            .cursor_pointer()
+                                                            .border_b_1()
+                                                            .border_color(to_rgba(
+                                                                theme.surface_border_subtle,
+                                                            ))
+                                                            .when(is_sel, |d| {
+                                                                d.bg(to_rgba(
+                                                                    theme.brand_primary_subtle,
+                                                                ))
+                                                            })
+                                                            .on_click(cx.listener(
+                                                                move |this, _, _, cx| {
+                                                                    if this.creo_busy {
+                                                                        return;
+                                                                    }
+                                                                    this.dispatch_creo_action(
+                                                                        pid_sel.clone(),
+                                                                        CreoCmdAction::Select(
+                                                                            aid.clone(),
+                                                                        ),
+                                                                        cx,
+                                                                    );
+                                                                },
+                                                            ))
+                                                            .child(
+                                                                div()
+                                                                    .text_size(logical_px(12.0))
+                                                                    .text_color(to_rgba(
+                                                                        theme.text_primary,
+                                                                    ))
+                                                                    .child(title),
+                                                            )
+                                                            .child(
+                                                                div()
+                                                                    .text_size(logical_px(10.0))
+                                                                    .text_color(to_rgba(
+                                                                        theme.text_tertiary,
+                                                                    ))
+                                                                    .child(path_txt),
+                                                            )
+                                                    },
+                                                )),
+                                        )
+                                    })
+                            }),
                     ),
             )
     }
