@@ -9,9 +9,11 @@
  *   bun scripts/dev.ts app-webview             # 旧 WebView 版 (gfp-app + SolidJS UI) をビルドして起動
  *   bun scripts/dev.ts check                   # 手元検証ゲート (UI build + gfp-gpui/gfp-app test & clippy + UI tsc/test)
  */
-import { existsSync, readdirSync, statSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+
+import { POPPLER_VERSION } from "./release/desktop";
 
 export const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const MIN_RUSTC_VERSION: [number, number, number] = [1, 100, 1];
@@ -704,6 +706,94 @@ export function runCheck(opts: RunAppOptions = {}): number {
   return 0;
 }
 
+export interface BundleWinOptions {
+  repo?: string;
+  platform?: string;
+  debug?: boolean;
+  skipSmoke?: boolean;
+  targetDir?: string;
+  baseEnv?: Record<string, string | undefined>;
+  searchRoots?: string[];
+  runner?: CommandRunner;
+}
+
+export function runBundleWin(opts: BundleWinOptions = {}): number {
+  const repo = opts.repo ?? REPO_ROOT;
+  const platform = opts.platform ?? process.platform;
+  if (platform !== "win32") {
+    console.error("bundle-win は Windows 専用です（macOS では `mise run bundle-mac` を使用してください）");
+    return 1;
+  }
+  const debug = opts.debug ?? false;
+  const skipSmoke = opts.skipSmoke ?? false;
+  const runner = opts.runner ?? defaultRunner;
+  const env = buildCargoEnv(opts.baseEnv, platform, opts.searchRoots);
+
+  const profileArgs = debug ? [] : ["--release"];
+  for (const step of [
+    ["cargo", "build", "--locked", ...profileArgs, "-p", "gfp-gpui"],
+    ["cargo", "build", "--locked", ...profileArgs, "-p", "gfp-estimate"],
+    ["cargo", "build", "--locked", ...profileArgs, "-p", "cad-plan", "--bin", "gfp-plan"],
+    ["cargo", "build", "--locked", ...profileArgs, "-p", "gfp-law", "--bin", "gfp-law"],
+  ]) {
+    const rc = runner(step, repo, env);
+    if (rc !== 0) return rc;
+  }
+
+  const targetDir = opts.targetDir ?? resolveCargoTargetDir(repo, env);
+  const binariesDir = join(targetDir, debug ? "debug" : "release");
+  const outDir = join(repo, "dist", "desktop");
+  const cacheDir = join(repo, "dist", "cache");
+  mkdirSync(cacheDir, { recursive: true });
+  rmSync(outDir, { recursive: true, force: true });
+
+  const popplerZipName = `poppler-${POPPLER_VERSION}.zip`;
+  const cachedPoppler = join(cacheDir, popplerZipName);
+  const popplerArgs = isFile(cachedPoppler) ? ["--poppler-zip", cachedPoppler] : [];
+
+  const packRc = runner(
+    [
+      "bun",
+      join(repo, "scripts", "release", "desktop.ts"),
+      "--binaries",
+      binariesDir,
+      "--output",
+      outDir,
+      "--target",
+      "x86_64-pc-windows-msvc",
+      ...popplerArgs,
+    ],
+    repo,
+    env,
+  );
+  if (packRc !== 0) return packRc;
+
+  // 初回取得した Poppler zip を dist/cache に保持して次回以降の再ダウンロードを省く
+  const downloadedPoppler = join(outDir, popplerZipName);
+  if (!isFile(cachedPoppler) && isFile(downloadedPoppler)) {
+    try {
+      copyFileSync(downloadedPoppler, cachedPoppler);
+    } catch {
+      // cache failure is non-fatal
+    }
+  }
+
+  if (skipSmoke) return 0;
+
+  return runner(
+    [
+      "powershell",
+      "-NoProfile",
+      "-ExecutionPolicy",
+      "Bypass",
+      "-File",
+      join(repo, "scripts", "release", "smoke_windows.ps1"),
+    ],
+    repo,
+    env,
+  );
+}
+
 function printUsage(): void {
   console.log(`使い方: bun scripts/dev.ts <command> [options]
 
@@ -713,7 +803,9 @@ Commands:
       [--build-only]      起動せずビルドのみ実行
   app-webview             旧 WebView 版 (gfp-app) と同梱 MCP 3 本をビルドして起動
       [--build-only]      起動せずビルドのみ実行
-  check                   手元検証ゲート (gfp-gpui + gfp-app + desktop UI) を一括実行`);
+  bundle-win [--debug]    Windows インストーラーを組立・スモーク検証 (dist/desktop/)
+             [--skip-smoke]
+  check                   手元検証ゲート (gfp-desktop-core + gfp-gpui + gfp-app + desktop UI) を一括実行`);
 }
 
 export function main(argv: string[] = process.argv.slice(2)): number {
@@ -734,6 +826,11 @@ export function main(argv: string[] = process.argv.slice(2)): number {
     case "app-webview":
       return runAppWebview({
         buildOnly: hasFlag("--build-only"),
+      });
+    case "bundle-win":
+      return runBundleWin({
+        debug: hasFlag("--debug"),
+        skipSmoke: hasFlag("--skip-smoke"),
       });
     case "check":
       return runCheck();

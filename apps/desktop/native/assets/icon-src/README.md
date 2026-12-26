@@ -33,7 +33,7 @@ done
 iconutil -c icns "$icon_tmp/icon.iconset" -o apps/desktop/native/assets/icon.icns
 ```
 
-パッケージ処理 `scripts/release/desktop.py` がこの ICNS を `.app` に同梱する。
+パッケージ処理 `scripts/release/desktop.ts` がこの ICNS を `.app` に同梱する。
 インストール済みアプリへ反映する場合は、アイコン更新後にアプリを再署名して再起動する。
 
 ## ICO の再生成（Windows / OS 非依存）

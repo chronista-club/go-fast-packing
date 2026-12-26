@@ -81,6 +81,10 @@ description = "旧 WebView 版 (gfp-app) と同梱ローカル MCP 群をビル�
 #   GFP_CODESIGN_IDENTITY='Apple Development: you@example.com (TEAMID)' mise run app-webview
 run = "bun scripts/dev.ts app-webview"
 
+[tasks.bundle-win]
+description = "Windows GPUI インストーラーをビルド・組立・無言インストールスモーク検証 (dist/desktop/)"
+run = "bun scripts/dev.ts bundle-win"
+
 # ───────────────────────── setup ─────────────────────────
 [tasks.check]
 description = "手元検証: gfp-gpui + gfp-app (Rust) + apps/desktop/ui (TS)。CI はネイティブ GUI を見ないので手元が唯一の砦"
@@ -117,7 +121,7 @@ env -u UPDATE_GOLDEN cargo test -p cad-gltf -p cad-dxf --test golden
 '''
 
 [tasks.ci-web]
-description = ".github/workflows/ci.yml の Web 検証"
+description = ".github/workflows/ci.yml の Web / Bun TS スクリプト検証"
 run = '''
 set -eu
 cd apps/portal
@@ -129,15 +133,7 @@ bun run build
 bunx tsc --noEmit
 bun test
 cd ../../..
-bun test scripts/dev.test.ts scripts/health.test.ts scripts/brand/build-ico.test.ts
-if python3 -c "import tomllib" >/dev/null 2>&1; then
-  python3 -m unittest discover -s scripts/release/tests
-elif command -v uv >/dev/null 2>&1; then
-  uv run --no-project --python 3.12 python -m unittest discover -s scripts/release/tests
-else
-  echo "❌ Python 3.11+（tomllib 対応）または uv が必要です（例: brew install python または brew install uv）" >&2
-  exit 1
-fi
+bun test scripts/dev.test.ts scripts/health.test.ts scripts/brand/build-ico.test.ts scripts/release/desktop.test.ts scripts/release/mac.test.ts scripts/release/mac_poppler.test.ts
 '''
 
 [tasks."formal:lean"]

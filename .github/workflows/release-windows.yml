@@ -1,15 +1,14 @@
 # ===========================================
-# Windows 版インストーラーをビルド・スモーク検証して GitHub Release に添付する
+# Windows 版 GPUI インストーラーをビルド・スモーク検証して GitHub Release に添付する
 #
-# VP の release-windows.yml と同じく、Mac でのリリース（gh release create vX.Y.Z）を起点に
-# Windows runner が同じ tag を build し、Inno Setup installer + manifest + sha256 を
-# 同じ GitHub Release に upload する。
+# リリース（gh release create vX.Y.Z）を起点に Windows runner が同じ tag を build し、
+# Inno Setup installer + manifest + sha256 を同じ GitHub Release に upload する。
 # 既存 release への後付けは workflow_dispatch で tag を指定する（--clobber で上書き可）。
 #
 # 添付物（dist/release-assets/）:
-#   - GFP-<ver>-x86_64-pc-windows-msvc.exe        （Inno Setup インストーラー: 4 exe + 同梱 Poppler + WebView2 Bootstrapper）
+#   - GFP-<ver>-x86_64-pc-windows-msvc.exe        （Inno Setup インストーラー: gfp-gpui + 3 MCP + 同梱 Poppler）
 #   - GFP-<ver>-x86_64-pc-windows-msvc.exe.sha256 （SHA-256 チェックサム）
-#   - GFP-<ver>-x86_64-pc-windows-msvc.json       （版・revision・Poppler・WebView2 の manifest）
+#   - GFP-<ver>-x86_64-pc-windows-msvc.json       （版・revision・Poppler の manifest）
 # ===========================================
 name: Release (Windows)
 
@@ -19,7 +18,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "添付先の release tag（例: v0.5.0）"
+        description: "添付先の release tag（例: v0.5.2）"
         required: true
 
 permissions:
@@ -38,16 +37,20 @@ jobs:
       TAG: ${{ github.event.release.tag_name || inputs.tag }}
       TARGET: x86_64-pc-windows-msvc
     steps:
-      # vendor/agent-chat submodule とインストールスモーク用和文 PDF を取得する。
       - uses: actions/checkout@v7
         with:
           ref: ${{ env.TAG }}
           submodules: recursive
           persist-credentials: false
 
-      - uses: actions/setup-python@v7
-        with:
-          python-version: '3.12'
+      - name: Install Rust stable toolchain
+        shell: pwsh
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustup target add "$env:TARGET"
+          rustc --version
+          cargo --version
 
       - uses: oven-sh/setup-bun@v2.2.0
         with:
@@ -55,31 +58,30 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          key: desktop-${{ env.TARGET }}
+          key: desktop-gpui-${{ env.TARGET }}
 
-      - name: Windows build prerequisites (protoc + Inno Setup)
+      - name: Windows build prerequisites (protoc + NASM + Inno Setup)
         shell: pwsh
         run: |
-          choco install protoc innosetup -y --no-progress
+          choco install protoc nasm innosetup -y --no-progress
           "C:\Program Files (x86)\Inno Setup 6" >> $env:GITHUB_PATH
 
-      - name: Embedded UI and packaging contract
-        shell: bash
-        run: |
-          bun install --frozen-lockfile --cwd apps/desktop/ui
-          bun run --cwd apps/desktop/ui build
-          python -m unittest discover -s scripts/release/tests -p "test_desktop.py"
+      - name: Verify packaging contract (Bun TS)
+        shell: pwsh
+        run: bun test scripts/release/desktop.test.ts
 
       - name: Build 4 executables from the release tag
-        shell: bash
+        shell: pwsh
         run: |
-          rustup target add "$TARGET"
-          cargo build --locked --release --target "$TARGET" -p gfp-app
-          cargo build --locked --release --target "$TARGET" -p gfp-estimate
-          cargo build --locked --release --target "$TARGET" -p cad-plan --bin gfp-plan
-          cargo build --locked --release --target "$TARGET" -p gfp-law --bin gfp-law
+          cargo build --locked --release --target "$env:TARGET" -p gfp-gpui
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --locked --release --target "$env:TARGET" -p gfp-estimate
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --locked --release --target "$env:TARGET" -p cad-plan --bin gfp-plan
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --locked --release --target "$env:TARGET" -p gfp-law --bin gfp-law
+          exit $LASTEXITCODE
 
-      # tag と binary の version が食い違った exe を配らない（tag 打ち間違い / bump 漏れの検出）
       - name: Verify version matches tag
         shell: pwsh
         run: |
@@ -88,10 +90,10 @@ jobs:
           if ($v -ne $expected) { throw "version mismatch: binary='$v' tag='$env:TAG'" }
           Write-Host "OK: $v"
 
-      - name: Assemble Windows installer (Inno Setup + Poppler + WebView2)
+      - name: Assemble Windows installer (Inno Setup + Poppler)
         shell: pwsh
         run: |
-          python scripts/release/desktop.py --binaries "target/$env:TARGET/release" --output dist/desktop --target "$env:TARGET"
+          bun scripts/release/desktop.ts --binaries "target/$env:TARGET/release" --output dist/desktop --target "$env:TARGET"
 
       - name: Windows install / backend / Poppler CJK PDF / uninstall smoke
         shell: pwsh
