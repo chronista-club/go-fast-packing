@@ -6,9 +6,39 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 準拠。
 
 ## [Unreleased]
 
+## [0.6.1] — 2026-12-26
+
+Windows 向けネイティブ GPUI 版インストーラーの正本切り替え（Direct3D 11・WebView2 不要化・日本語セットアップ画面・アイコン埋込・同梱 Poppler 和文 CMap 修正）と、Bun + TypeScript によるクロスプラットフォーム開発・検証・配布タスク基盤（`bun run <task>`）の一本化をまとめた版。
+
+### Added
+
+- **Windows GPUI 正本インストーラー & マルチ解像度アイコン埋込**: Windows インストーラー（`GFP-<ver>-x86_64-pc-windows-msvc.exe`）の本体を GPUI ネイティブ版（`gfp-gpui.exe`、Direct3D 11 描画）へ切り替え、WebView2 Bootstrapper 同梱を廃止。日本語ウィザード・デスクトップショートカット作成オプション・旧 `gfp-app.exe` の自動掃除、および公式アイコン（16〜256px）の Win32 リソース埋込を追加。
+- **Windows エクスプローラー連携の一元化**: 案件フォルダや成果品ファイルを開く・選択表示する操作を OS 別ファイルマネージャ抽象（macOS `Finder` / Windows `エクスプローラー` / Linux `xdg-open`）に統一。
+- **Windows はじめてガイド & ルート `package.json` タスク正本化**: [`docs/guide/51-windows-getting-started.md`](./docs/guide/51-windows-getting-started.md) と依存ゼロのルート `package.json` を追加し、`mise` や Python が未導入の環境でも `bun run doctor` / `bun run app` / `bun run check` / `bun run bundle-win` だけで環境診断から起動・検証・インストーラー生成まで完結する構成に統一。
+
 ### Changed
 
-- **Apache-2.0 オープンソース公開とローカルファースト純化**: ライセンスを **Apache License 2.0** へ変更し、派生配布物における帰属表示（[`NOTICE`](./NOTICE)）・商標ポリシー（[`TRADEMARK.md`](./TRADEMARK.md)）・建築/積算/法規ドメイン免責事項（[`DISCLAIMER.md`](./DISCLAIMER.md)）およびアプリ内の免責確認バナー・設定表示を追加。凍結していた旧クラウド HTTP / Web / 課金層および休眠プロトタイプを撤去し、手元の案件フォルダと stdio MCP（`gfp-app` / `gfp-estimate` / `gfp-plan` / `gfp-law`）で完結する構成に純化。
+- **開発・健全性・配布スクリプトの Bun + TypeScript 完全移行**: `scripts/dev.ts`・`scripts/health.ts`・`scripts/release/*.ts` をすべて Bun + TypeScript へ移行し、Windows での Visual Studio Build Tools 同梱 CMake / Windows SDK 自動検出に対応。`mise.toml` は `bun run <task>` への 1 行委譲エイリアスとして互換維持。
+
+### Fixed
+
+- **Windows 同梱 Poppler の和文 PDF CJK CMap 解決修正**: 同梱 Poppler の配置階層（`poppler/Library/bin` + `poppler/share/poppler`）を維持して `Adobe-Japan1` 文字マップ欠落による和文テキスト脱落を解消し、インストーラースモーク検証（`smoke_windows.ps1`）に和文 PDF 抽出検査を追加。
+
+## [0.6.0] — 2026-12-26
+
+ネイティブ GPUI 版デスクトップアプリ（全 5 画面・3D 写実透視図法・確認版保存/復元・Creo Memories 連携・公開ポータル刷新）と Apache-2.0 オープンソース公開をまとめた版。
+
+### Added
+
+- **ネイティブ GPUI デスクトップ（全 5 画面）**: 案件ホーム・資料・CAD（2D / 3D）・積算・成果品/納品を `gpui` + `creo-ui-gpui` + `wgpu` でネイティブ化。
+- **「数量を拾う」と「見積もる」の分離 & 確認版保存・CSV 出力・過去版復元**: CAD 数量算定・数量台帳と単価/金額見積を明確に分離し、条件付き確認版の 2 ステップ保存、版固定 CSV 出力、過去版の読取専用閲覧および非破壊復元を実装。
+- **3D 写実透視図法 & 太陽位置・周辺環境レイヤー**: 場所・日時指定の決定論的太陽位置計算、夜景/薄明スカイドーム、3D 方位コンパス、マテリアル調整に対応。
+- **Creo Memories 連携 & 3 系統 Agent チャット**: Claude / Gemini / Codex のモデル・思考レベル・モード切替と案件別 Creo Atlas 紐づけに対応。
+
+### Changed
+
+- **Apache-2.0 オープンソース公開とローカルファースト純化**: ライセンスを **Apache License 2.0** へ変更し、派生配布物における帰属表示（[`NOTICE`](./NOTICE)）・商標ポリシー（[`TRADEMARK.md`](./TRADEMARK.md)）・建築/積算/法規ドメイン免責事項（[`DISCLAIMER.md`](./DISCLAIMER.md)）およびアプリ内の免責確認バナー・設定表示を追加。凍結していた旧クラウド HTTP / Web / 課金層および休眠プロトタイプを撤去し、手元の案件フォルダと stdio MCP（`gfp-gpui` / `gfp-estimate` / `gfp-plan` / `gfp-law`）で完結する構成に純化。
+- **公開ポータル（`gfp.works`）刷新**: 山岳風景写真背景・CAD 後処理線画・5 道具構成へ刷新。
 
 ## [0.5.2] — 2026-12-02
 

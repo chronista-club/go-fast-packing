@@ -31,7 +31,7 @@ exclude = ["vendor"]
 
 # 全 member 共通の package metadata (version は単一真実、リリース時は cargo set-version で一括 bump)
 [workspace.package]
-version = "0.6.0"
+version = "0.6.1"
 license = "Apache-2.0"
 repository = "https://github.com/chronista-club/go-fast-packing"
 homepage = "https://gfp.works"

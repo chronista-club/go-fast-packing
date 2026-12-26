@@ -1077,7 +1077,7 @@ checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
 
 [[package]]
 name = "cad-core"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "chrono",
  "club-kdl",
@@ -1088,7 +1088,7 @@ dependencies = [
 
 [[package]]
 name = "cad-dxf"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "cad-core",
  "encoding_rs",
@@ -1096,7 +1096,7 @@ dependencies = [
 
 [[package]]
 name = "cad-gltf"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "byteorder",
  "cad-core",
@@ -1107,7 +1107,7 @@ dependencies = [
 
 [[package]]
 name = "cad-pdf"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "cad-core",
  "chrono",
@@ -1126,7 +1126,7 @@ dependencies = [
 
 [[package]]
 name = "cad-plan"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -1153,7 +1153,7 @@ dependencies = [
 
 [[package]]
 name = "cad-render"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "bytemuck",
  "cad-plan",
@@ -2813,7 +2813,7 @@ dependencies = [
 
 [[package]]
 name = "gfp-app"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "agent-chat-acp",
  "agent-chat-host",
@@ -2860,7 +2860,7 @@ dependencies = [
 
 [[package]]
 name = "gfp-case-format"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "anyhow",
  "club-kdl",
@@ -2869,7 +2869,7 @@ dependencies = [
 
 [[package]]
 name = "gfp-case-store"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "anyhow",
  "chrono",
@@ -2889,7 +2889,7 @@ dependencies = [
 
 [[package]]
 name = "gfp-desktop-core"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "agent-chat-acp",
  "agent-chat-host",
@@ -2926,7 +2926,7 @@ dependencies = [
 
 [[package]]
 name = "gfp-estimate"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -2953,7 +2953,7 @@ dependencies = [
 
 [[package]]
 name = "gfp-estimate-core"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "anyhow",
  "cad-core",
@@ -2969,7 +2969,7 @@ dependencies = [
 
 [[package]]
 name = "gfp-gpui"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -3000,7 +3000,7 @@ dependencies = [
 
 [[package]]
 name = "gfp-law"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "anyhow",
  "rmcp",
@@ -3014,7 +3014,7 @@ dependencies = [
 
 [[package]]
 name = "gfp-program"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "anyhow",
  "cad-core",
