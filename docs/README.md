@@ -75,6 +75,7 @@ Go Fast Packing (GFP) のアーキテクチャ・仕様（`spec/`）・設計（
 | [spec/44-gemini-agent.md](spec/44-gemini-agent.md) / [design/44-gemini-agent.md](design/44-gemini-agent.md) | Gemini (`agy`) Agent 対応と MCP 変更完了時の再読込 |
 | [spec/46-local-control-socket.md](spec/46-local-control-socket.md) / [design/46-local-control-socket.md](design/46-local-control-socket.md) | `gfp-app` のローカル Unison Control チャネル（`--control`） |
 | [design/50-gpui-native-migration.md](design/50-gpui-native-migration.md) | GFP デスクトップの GPUI ネイティブ化（`gfp-desktop-core` 分離・`cad-render` 2D/3D `wgpu` + GPUI 2 層構成・Phase 0〜5 移行ルート） |
+| [guide/51-windows-getting-started.md](guide/51-windows-getting-started.md) | Windows での環境構築・GPUI 版のワンコマンド起動・Agent コピペ用オンボーディングプロンプト・開発参加手順 |
 
 ## 退役済み（Retired）文書
 

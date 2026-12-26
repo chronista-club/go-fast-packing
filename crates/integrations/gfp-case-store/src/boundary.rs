@@ -162,10 +162,10 @@ pub fn create_new(root: &Path, relative: &Path) -> io::Result<File> {
 
 pub fn atomic_write(root: &Path, relative: &Path, bytes: &[u8]) -> io::Result<()> {
     let parts = components(relative)?;
-    let temporary = format!(".gfp-{}.tmp", uuid::Uuid::now_v7());
     #[cfg(unix)]
     {
         use rustix::fs::{AtFlags, Mode, OFlags, openat, renameat, unlinkat};
+        let temporary = format!(".gfp-{}.tmp", uuid::Uuid::now_v7());
         let parent = directory(root, &parts[..parts.len() - 1], true)?;
         let mut file = File::from(openat(
             &parent,

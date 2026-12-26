@@ -67,50 +67,24 @@ description = "WebView の埋込 HTML を生成する"
 dir = "apps/desktop/ui"
 run = "bun install --frozen-lockfile && bun run build"
 
+[tasks.doctor]
+description = "開発環境の前提ツールを診断し、不足があれば導入コマンドを案内する（Windows / macOS 共通）"
+run = "bun scripts/dev.ts doctor"
+
 [tasks.app]
-description = "GPUI ネイティブ版 (gfp-gpui) と同梱ローカル MCP 群を .app バンドル化・署名 → 起動"
-run = '''
-set -euo pipefail
-bash scripts/bundle-gpui-mac.sh
-open "target/debug/GFP GPUI.app"
-'''
+description = "GPUI ネイティブ版 (gfp-gpui) と同梱ローカル MCP 群をビルド → 起動（Windows / macOS 共通）"
+run = "bun scripts/dev.ts app"
 
 [tasks.app-webview]
-depends = ["build-ui"]
-description = "旧 WebView 版 (gfp-app) と同梱ローカル MCP 群を build → 署名 → 起動"
-# Apple Development 等の実証明書で identifier を works.gfp.app に固定する場合:
+description = "旧 WebView 版 (gfp-app) と同梱ローカル MCP 群をビルド → 起動（Windows / macOS 共通）"
+# macOS で Apple Development 等の実証明書で identifier を works.gfp.app に固定する場合:
 #   GFP_CODESIGN_IDENTITY='Apple Development: you@example.com (TEAMID)' mise run app-webview
-# 未設定なら ad-hoc（'-'）で署名する。
-run = '''
-set -euo pipefail
-cargo build -p gfp-app
-cargo build -p gfp-estimate
-cargo build -p cad-plan --bin gfp-plan
-cargo build -p gfp-law --bin gfp-law
-codesign -s "${GFP_CODESIGN_IDENTITY:--}" --identifier works.gfp.app --force target/debug/gfp-app
-codesign -dv target/debug/gfp-app 2>&1 | grep -E '^(Identifier|Authority=Apple Dev|Signature=adhoc)' | sed 's/^/  署名: /'
-exec ./target/debug/gfp-app
-'''
+run = "bun scripts/dev.ts app-webview"
 
 # ───────────────────────── setup ─────────────────────────
 [tasks.check]
-depends = ["build-ui"]
 description = "手元検証: gfp-gpui + gfp-app (Rust) + apps/desktop/ui (TS)。CI はネイティブ GUI を見ないので手元が唯一の砦"
-run = '''
-set -e
-echo "── gfp-gpui (Rust / GPUI 正本) ───────────────"
-cargo test -p gfp-gpui
-cargo clippy -p gfp-gpui --all-targets -- -D warnings
-echo "── gfp-app (Rust / 旧 WebView) ───────────────"
-cargo test -p gfp-app
-cargo clippy -p gfp-app --all-targets -- -D warnings
-echo "── apps/desktop/ui (TS) ────────────────────────"
-cd apps/desktop/ui
-bunx tsc --noEmit
-bun test
-echo ""
-echo "✅ 手元検証を通過"
-'''
+run = "bun scripts/dev.ts check"
 
 [tasks.ci-local]
 description = "GitHub CI の検証・健全性・形式検証と macOS アプリ検証をローカルで実行"
@@ -155,6 +129,7 @@ bun run build
 bunx tsc --noEmit
 bun test
 cd ../../..
+bun test scripts/dev.test.ts scripts/health.test.ts
 if python3 -c "import tomllib" >/dev/null 2>&1; then
   python3 -m unittest discover -s scripts/release/tests
 elif command -v uv >/dev/null 2>&1; then
@@ -179,7 +154,7 @@ run = "mise run formal:lean && mise run formal:quint"
 
 [tasks.health]
 description = "リポジトリ健全性セルフチェック (<1s: 常駐指示・Markdown リンク/パス・mise タスク・docs 構造・lockfile 点検)"
-run = "python3 scripts/health.py"
+run = "bun scripts/health.ts"
 
 [tasks.setup]
 description = "リリースに必要な cargo ツールを導入"
