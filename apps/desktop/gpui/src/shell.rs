@@ -1832,7 +1832,7 @@ impl GfpShell {
                                             .child(
                                                 CreoButton::new(
                                                     "settings-open-drive",
-                                                    "Finder で開く",
+                                                    gfp_desktop_core::file_manager::open_label(),
                                                 )
                                                 .variant(CreoButtonVariant::Ghost)
                                                 .size(CreoButtonSize::S)
@@ -3942,7 +3942,10 @@ impl GfpShell {
                         )
                         .when_some(exported_path, |row, rel| {
                             row.child(
-                                CreoButton::new("review-open-csv-finder", "Finder で開く")
+                                CreoButton::new(
+                                    "review-open-csv-finder",
+                                    gfp_desktop_core::file_manager::open_label(),
+                                )
                                     .variant(CreoButtonVariant::Ghost)
                                     .size(CreoButtonSize::S)
                                     .on_click(cx.listener(move |this, _, _, _| {
@@ -4918,7 +4921,7 @@ impl GfpShell {
                                                 .child(
                                                     CreoButton::new(
                                                         "source-reveal",
-                                                        "Finder で表示",
+                                                        gfp_desktop_core::file_manager::reveal_label(),
                                                     )
                                                     .variant(CreoButtonVariant::Ghost)
                                                     .size(CreoButtonSize::S)
@@ -5262,7 +5265,7 @@ impl GfpShell {
                                     .child(
                                         CreoButton::new(
                                             SharedString::from(format!("delivery-cad-open-{i}")),
-                                            "Finder で表示",
+                                            gfp_desktop_core::file_manager::reveal_label(),
                                         )
                                         .variant(CreoButtonVariant::Ghost)
                                         .size(CreoButtonSize::S)
@@ -5452,7 +5455,7 @@ impl GfpShell {
                                                 SharedString::from(format!(
                                                     "delivery-ledger-open-{i}"
                                                 )),
-                                                "Finder で表示",
+                                                gfp_desktop_core::file_manager::reveal_label(),
                                             )
                                             .variant(CreoButtonVariant::Ghost)
                                             .size(CreoButtonSize::S)

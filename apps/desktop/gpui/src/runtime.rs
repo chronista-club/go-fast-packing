@@ -954,19 +954,12 @@ async fn handle_cmd(
             let open_res = tokio::task::spawn_blocking(|| -> Result<(), String> {
                 let root = box_drive::configured_root()?;
                 let _drive = box_drive::Drive::at(&root)?;
-                #[cfg(target_os = "macos")]
-                {
-                    std::process::Command::new("open")
-                        .arg(&root)
-                        .spawn()
-                        .map_err(|e| format!("Finder で開けませんでした: {e}"))?;
-                    Ok(())
-                }
-                #[cfg(not(target_os = "macos"))]
-                {
-                    let _ = root;
-                    Err("この OS では Finder 起動に対応していません".into())
-                }
+                gfp_desktop_core::file_manager::open_folder(&root).map_err(|e| {
+                    format!(
+                        "{}で開けませんでした: {e}",
+                        gfp_desktop_core::file_manager::name()
+                    )
+                })
             })
             .await
             .unwrap_or_else(|e| Err(format!("フォルダ表示タスクが中断されました: {e}")));
@@ -1665,17 +1658,8 @@ fn reveal_in_finder(project_id: &str, rel_path: &str, store: &Arc<std::sync::Mut
             }
         }
     };
-    #[cfg(target_os = "macos")]
-    {
-        let mut cmd = std::process::Command::new("open");
-        if target.is_file() {
-            cmd.arg("-R");
-        }
-        let _ = cmd.arg(&target).spawn();
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = target;
+    if let Err(err) = gfp_desktop_core::file_manager::reveal(&target) {
+        tracing::warn!(%err, path = %target.display(), "file_manager::reveal failed");
     }
 }
 

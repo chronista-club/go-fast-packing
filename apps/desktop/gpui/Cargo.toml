@@ -4,6 +4,7 @@ version.workspace = true
 license.workspace = true
 edition = "2024"
 description = "GFP native GPUI desktop shell — gpui 0.3.0 + creo-ui-gpui + gfp-desktop-core (Design 50 Phase 1)"
+build = "build.rs"
 
 [[bin]]
 name = "gfp-gpui"
@@ -45,3 +46,6 @@ midir = "0.11"
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["NSApplication", "NSImage", "NSResponder"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["NSData", "NSObject"] }
+
+[target.'cfg(target_os = "windows")'.build-dependencies]
+embed-resource = "3.0"

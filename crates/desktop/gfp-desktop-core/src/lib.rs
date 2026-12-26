@@ -13,6 +13,7 @@ pub mod echoes;
 pub mod estimate;
 pub mod estimate_documents;
 pub mod estimate_workspace;
+pub mod file_manager;
 pub mod pages;
 pub mod phases;
 pub mod plan_edit;

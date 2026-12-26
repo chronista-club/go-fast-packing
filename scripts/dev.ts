@@ -664,6 +664,15 @@ export function runCheck(opts: RunAppOptions = {}): number {
     if (rc !== 0) return rc;
   }
 
+  console.log("── gfp-desktop-core (Rust / 共通サービス層) ────");
+  for (const step of [
+    ["cargo", "test", "-p", "gfp-desktop-core"],
+    ["cargo", "clippy", "-p", "gfp-desktop-core", "--all-targets", "--", "-D", "warnings"],
+  ]) {
+    const rc = runner(step, repo, env);
+    if (rc !== 0) return rc;
+  }
+
   console.log("── gfp-gpui (Rust / GPUI 正本) ───────────────");
   for (const step of [
     ["cargo", "test", "-p", "gfp-gpui"],

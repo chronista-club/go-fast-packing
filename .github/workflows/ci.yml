@@ -120,7 +120,7 @@ jobs:
         run: bun scripts/health.ts
 
       - name: Test cross-platform dev & health scripts (Bun TS)
-        run: bun test scripts/dev.test.ts scripts/health.test.ts
+        run: bun test scripts/dev.test.ts scripts/health.test.ts scripts/brand/build-ico.test.ts
 
       - name: Test release packaging scripts
         run: python3 -m unittest discover -s scripts/release/tests
