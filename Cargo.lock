@@ -2979,6 +2979,7 @@ dependencies = [
  "creo-ui-gpui",
  "creo-ui-inspector",
  "gfp-desktop-core",
+ "gfp-estimate-core",
  "gpui",
  "gpui_platform",
  "image",
@@ -2992,6 +2993,7 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "uuid",
 ]
 
 [[package]]
