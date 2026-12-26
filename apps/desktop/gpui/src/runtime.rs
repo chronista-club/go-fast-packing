@@ -32,7 +32,7 @@ use tokio::sync::{Mutex, mpsc};
 
 use crate::cad_viewport::{self, CadDocumentBundle};
 use crate::chat_model::{ConversationSummary, GfpTheme, parse_engine_str};
-use crate::estimate_model::EstimateSessionRow;
+use crate::estimate_model::{EstimateSessionRow, EstimateVersionRow};
 
 #[derive(Debug, Clone, Default)]
 pub struct DriveRootStatus {
@@ -80,6 +80,7 @@ pub enum RuntimeCmd {
     LoadEstimate {
         project_id: String,
         session_id: Option<String>,
+        revision: Option<u64>,
     },
     ScanSources {
         project_id: String,
@@ -186,6 +187,9 @@ pub enum RuntimeEvent {
         generation: u64,
         sessions: Vec<EstimateSessionRow>,
         session: Option<Box<SessionView>>,
+        versions: Vec<EstimateVersionRow>,
+        archived: bool,
+        historical: bool,
         error: Option<String>,
     },
     EngineChanged {
@@ -495,7 +499,7 @@ async fn handle_cmd(
         RuntimeCmd::ReloadCad { project_id } => {
             spawn_cad_reload(project_id.clone(), &store, &ev_tx);
             spawn_case_docs_reload(project_id.clone(), &store, &ev_tx);
-            spawn_estimate_reload(project_id, None, &store, &ev_tx);
+            spawn_estimate_reload(project_id, None, None, &store, &ev_tx);
         }
         RuntimeCmd::LoadCaseDocs { project_id } => {
             spawn_case_docs_reload(project_id, &store, &ev_tx);
@@ -503,8 +507,9 @@ async fn handle_cmd(
         RuntimeCmd::LoadEstimate {
             project_id,
             session_id,
+            revision,
         } => {
-            spawn_estimate_reload(project_id, session_id, &store, &ev_tx);
+            spawn_estimate_reload(project_id, session_id, revision, &store, &ev_tx);
         }
         RuntimeCmd::ScanSources { project_id } => {
             spawn_sources_scan(project_id, &store, &ev_tx);
@@ -1082,7 +1087,7 @@ async fn attach_project(
     // 案件の最新図面サマリ＋ CAD DisplayList＋資料台帳/納品事実＋積算ワークスペースをバックグラウンド読取
     spawn_cad_reload(project_id.clone(), &store, &ev_tx);
     spawn_case_docs_reload(project_id.clone(), &store, &ev_tx);
-    spawn_estimate_reload(project_id, None, &store, &ev_tx);
+    spawn_estimate_reload(project_id, None, None, &store, &ev_tx);
 }
 
 static NEXT_CAD_RELOAD_GEN: AtomicU64 = AtomicU64::new(1);
@@ -1092,6 +1097,7 @@ static NEXT_ESTIMATE_RELOAD_GEN: AtomicU64 = AtomicU64::new(1);
 fn spawn_estimate_reload(
     project_id: String,
     session_id: Option<String>,
+    revision: Option<u64>,
     store: &Arc<std::sync::Mutex<ProjectStore>>,
     ev_tx: &async_channel::Sender<RuntimeEvent>,
 ) {
@@ -1107,6 +1113,9 @@ fn spawn_estimate_reload(
             generation,
             sessions: Vec::new(),
             session: None,
+            versions: Vec::new(),
+            archived: false,
+            historical: false,
             error: None,
         });
         return;
@@ -1120,6 +1129,9 @@ fn spawn_estimate_reload(
                 generation,
                 sessions: Vec::new(),
                 session: None,
+                versions: Vec::new(),
+                archived: false,
+                historical: false,
                 error: Some(err),
             });
             return;
@@ -1133,21 +1145,45 @@ fn spawn_estimate_reload(
                 revision: s.revision,
             })
             .collect();
-        let target_id = session_id
+        let matched = session_id
+            .as_deref()
             .filter(|id| sessions.iter().any(|s| s.id == *id))
-            .or_else(|| sessions.first().map(|s| s.id.clone()));
-        let (session, error) = match target_id {
+            .map(str::to_owned);
+        let (target_id, target_revision) = match matched {
+            Some(id) => (Some(id), revision),
+            None => (sessions.first().map(|s| s.id.clone()), None),
+        };
+        let (session, versions, archived, historical, error) = match target_id {
             Some(id) => {
-                let detail = estimate_workspace::gather(&case_dir, Some(&id));
-                (detail.session, detail.error)
+                let detail =
+                    estimate_workspace::gather_version(&case_dir, Some(&id), target_revision, None);
+                let versions = detail
+                    .versions
+                    .into_iter()
+                    .map(|v| EstimateVersionRow {
+                        revision: v.revision,
+                        updated_at: v.updated_at,
+                        project_name: v.project_name,
+                    })
+                    .collect();
+                (
+                    detail.session,
+                    versions,
+                    detail.archived,
+                    detail.historical,
+                    detail.error,
+                )
             }
-            None => (None, None),
+            None => (None, Vec::new(), false, false, None),
         };
         let _ = tx.try_send(RuntimeEvent::EstimateLoaded {
             project_id,
             generation,
             sessions,
             session: session.map(Box::new),
+            versions,
+            archived,
+            historical,
             error,
         });
     });

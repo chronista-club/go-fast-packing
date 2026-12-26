@@ -2,11 +2,16 @@
 
 use std::collections::BTreeMap;
 
-use gfp_desktop_core::estimate::SessionView;
+use gfp_desktop_core::estimate::{ItemView, SessionView};
+use gfp_estimate_core::session::ItemConfidence;
+use gfp_estimate_core::session::quantity_calculation::{
+    Calculation, Input as CalcInput, Review as CalcReview,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum EstimateTab {
     #[default]
+    Takeoff,
     Items,
     Confirmations,
     Flags,
@@ -14,7 +19,8 @@ pub enum EstimateTab {
 }
 
 impl EstimateTab {
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
+        Self::Takeoff,
         Self::Items,
         Self::Confirmations,
         Self::Flags,
@@ -23,7 +29,8 @@ impl EstimateTab {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Items => "明細・集計",
+            Self::Takeoff => "数量を拾う",
+            Self::Items => "見積もる（単価・金額）",
             Self::Confirmations => "確認事項",
             Self::Flags => "チェック指摘",
             Self::Premises => "前提・方針",
@@ -36,6 +43,23 @@ pub struct EstimateSessionRow {
     pub id: String,
     pub project_name: String,
     pub revision: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EstimateVersionRow {
+    pub revision: u64,
+    pub updated_at: String,
+    pub project_name: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TakeoffSummary {
+    pub calculation_count: usize,
+    pub computed_calculation_count: usize,
+    pub excluded_calculation_count: usize,
+    pub item_count: usize,
+    pub quantity_confirmed_count: usize,
+    pub sourced_item_count: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -171,11 +195,120 @@ pub fn confidence_badge(raw: &str) -> &'static str {
     }
 }
 
+pub fn quantity_confidence_badge(item: &ItemView) -> &'static str {
+    match item.quantity_confidence {
+        Some(c) => c.label(),
+        None => confidence_badge(&item.confidence),
+    }
+}
+
+pub fn is_quantity_confirmed(item: &ItemView) -> bool {
+    match item.quantity_confidence {
+        Some(c) => matches!(c, ItemConfidence::Confirmed),
+        None => item.confidence == "confirmed",
+    }
+}
+
+/// `SessionView` から単価・金額を切り離した「数量を拾う」進捗を決定論的に集計する。
+pub fn summarize_takeoff(session: &SessionView) -> TakeoffSummary {
+    let mut computed_calculation_count = 0usize;
+    let mut excluded_calculation_count = 0usize;
+    for calc in &session.quantity_calculations {
+        if calc.result.is_some() {
+            computed_calculation_count += 1;
+        }
+        if matches!(calc.draft.input, CalcInput::Excluded { .. }) {
+            excluded_calculation_count += 1;
+        }
+    }
+
+    let mut quantity_confirmed_count = 0usize;
+    let mut sourced_item_count = 0usize;
+    for item in &session.items {
+        if is_quantity_confirmed(item) {
+            quantity_confirmed_count += 1;
+        }
+        if !item.sources.is_empty() || !item.source.trim().is_empty() {
+            sourced_item_count += 1;
+        }
+    }
+
+    TakeoffSummary {
+        calculation_count: session.quantity_calculations.len(),
+        computed_calculation_count,
+        excluded_calculation_count,
+        item_count: session.items.len(),
+        quantity_confirmed_count,
+        sourced_item_count,
+    }
+}
+
+/// 数量算定レコード 1 件の状態ラベルと要約文を整形する（Pure Core）。
+pub fn format_calculation_summary(calc: &Calculation) -> (&'static str, String) {
+    match &calc.draft.input {
+        CalcInput::Excluded { reason } => ("対象外", format!("対象外理由: {reason}")),
+        CalcInput::Included { model } => {
+            let dims = format!(
+                "{}×{}×{} mm{}",
+                model.width.mm,
+                model.length.mm,
+                model.thickness.mm,
+                if model.deductions.is_empty() {
+                    String::new()
+                } else {
+                    format!("（控除 {} 件）", model.deductions.len())
+                }
+            );
+            if let Some(res) = &calc.result {
+                (
+                    "算定済",
+                    format!(
+                        "{dims} → 候補 {} m³（式: {}）",
+                        res.output.candidate_m3, res.output.formula
+                    ),
+                )
+            } else {
+                ("下書き", format!("{dims}（未算定）"))
+            }
+        }
+    }
+}
+
+/// 数量算定レビュー結果に要再確認フラグが 1 つ以上立っているか判定する（Pure Core）。
+pub fn calculation_needs_review(review: &CalcReview) -> bool {
+    review.draft_changed
+        || review.strategy_changed
+        || review.upstream_changed
+        || review.target_changed
+        || review.invalid_sources
+        || review.basis_unconfirmed
+        || !review.missing_item_ids.is_empty()
+}
+
+/// ISO 8601 の更新日時を履歴チップ表示用に短縮する（例: `2026-12-24T09:30:00Z` → `12/24 09:30`）。
+pub fn short_timestamp(raw: &str) -> String {
+    let trimmed = raw.trim();
+    let bytes = trimmed.as_bytes();
+    if bytes.len() >= 16
+        && bytes[..16].is_ascii()
+        && bytes[4] == b'-'
+        && bytes[7] == b'-'
+        && matches!(bytes[10], b'T' | b' ')
+        && bytes[13] == b':'
+    {
+        let md = &trimmed[5..10];
+        let hm = &trimmed[11..16];
+        return format!("{} {hm}", md.replace('-', "/"));
+    }
+    trimmed.to_string()
+}
+
 /// 積算案について現在のタブに応じた `チャットで頼む` 下書きを生成する。
 pub fn estimate_step_chat_prompt(
     project_id: &str,
     session: &SessionView,
     tab: EstimateTab,
+    historical: bool,
 ) -> String {
     let name = if session.project_name.trim().is_empty() {
         session.id.as_str()
@@ -183,9 +316,18 @@ pub fn estimate_step_chat_prompt(
         session.project_name.as_str()
     };
     let summary = summarize_session(session);
+    let takeoff = summarize_takeoff(session);
+    let rev_note = if historical {
+        format!("過去版 v{}（閲覧専用）", session.revision)
+    } else {
+        format!("保存版 v{}", session.revision)
+    };
     let instruction = match tab {
+        EstimateTab::Takeoff => {
+            "図面・資料から拾った数量・寸法・算定根拠を確認し、単価や金額とは切り分けて、不足している拾い項目や要確認の数量を整理してください。"
+        }
         EstimateTab::Items => {
-            "明細の数量・単価・根拠を確認し、不足項目や修正が必要な箇所を提案してください。"
+            "明細の単価・金額・価格根拠を確認し、不足項目や修正が必要な箇所を提案してください。"
         }
         EstimateTab::Confirmations => {
             "未回答の確認事項を整理し、図面や資料から確認できる内容と、発注者/設計者へ確認すべき質問を分けて提示してください。"
@@ -198,11 +340,11 @@ pub fn estimate_step_chat_prompt(
         }
     };
     format!(
-        "[積算の閲覧対象]\n案件ID: {project_id}\n積算案: {name}（ID: {} / 保存版: {} / 試算合計: {} / 明細 {} 件 / 未確定確認 {} 件）\n表示・相談内容は試算・作業中であり、数量確定・金額確定・有資格者の承認を意味しません。\n\n{instruction}\n",
+        "[積算の閲覧対象]\n案件ID: {project_id}\n積算案: {name}（ID: {} / {rev_note} / 数量算定 {} 件・明細 {} 件 / 試算合計: {} / 未確定確認 {} 件）\n表示・相談内容は試算・作業中であり、数量確定・金額確定・有資格者の承認を意味しません。\n\n{instruction}\n",
         session.id,
-        session.revision,
-        format_jpy(summary.total_jpy),
+        takeoff.calculation_count,
         summary.item_count,
+        format_jpy(summary.total_jpy),
         summary.pending_confirmations,
     )
 }
@@ -332,9 +474,183 @@ mod tests {
         assert_eq!(sum.categories[1].category, "内装工事");
         assert_eq!(sum.categories[1].amount_jpy, 525_000);
 
-        let prompt = estimate_step_chat_prompt("p-1", &session, EstimateTab::Flags);
+        let prompt = estimate_step_chat_prompt("p-1", &session, EstimateTab::Flags, false);
         assert!(prompt.contains("CH-Field One"));
         assert!(prompt.contains("¥605,000"));
         assert!(prompt.contains("有資格者の承認を意味しません"));
+
+        let takeoff = summarize_takeoff(&session);
+        assert_eq!(takeoff.calculation_count, 0);
+        assert_eq!(takeoff.item_count, 3);
+        assert_eq!(takeoff.quantity_confirmed_count, 2);
+        assert_eq!(takeoff.sourced_item_count, 0);
+
+        let takeoff_prompt = estimate_step_chat_prompt("p-1", &session, EstimateTab::Takeoff, true);
+        assert!(takeoff_prompt.contains("過去版 v2（閲覧専用）"));
+        assert!(takeoff_prompt.contains("単価や金額とは切り分けて"));
+        assert!(takeoff_prompt.contains("有資格者の承認を意味しません"));
+    }
+
+    #[test]
+    fn short_timestamp_formats_iso_and_handles_multibyte_safely() {
+        assert_eq!(short_timestamp("2026-12-24T09:30:00Z"), "12/24 09:30");
+        assert_eq!(short_timestamp("2026-12-24 09:30:00"), "12/24 09:30");
+        assert_eq!(short_timestamp("v1"), "v1");
+        assert_eq!(
+            short_timestamp("2026-日本語の文字列です"),
+            "2026-日本語の文字列です"
+        );
+    }
+
+    #[test]
+    fn takeoff_helpers_cover_calculations_confidence_and_reviews() {
+        use gfp_estimate_core::session::quantity_calculation::{
+            ArithmeticCheck, CalculationResult, Deduction, Dimension, Draft, Evidence, Output,
+            Slab, Target,
+        };
+        use uuid::Uuid;
+
+        let ev = Evidence {
+            note: "図面A-01".into(),
+            sources: vec![],
+            confidence: ItemConfidence::Confirmed,
+        };
+        let slab = Slab {
+            width: Dimension {
+                mm: 4000,
+                evidence: ev.clone(),
+            },
+            length: Dimension {
+                mm: 5000,
+                evidence: ev.clone(),
+            },
+            thickness: Dimension {
+                mm: 150,
+                evidence: ev.clone(),
+            },
+            deductions: vec![Deduction {
+                id: "d1".into(),
+                counterpart_item_id: "i2".into(),
+                x_mm: 0,
+                y_mm: 0,
+                width_mm: 500,
+                length_mm: 500,
+                evidence: ev,
+            }],
+        };
+        let draft = Draft {
+            revision: 1,
+            saved_revision: 1,
+            target: Target {
+                id: "i1".into(),
+                name: "土間コンクリート".into(),
+                unit: "m³".into(),
+            },
+            input: CalcInput::Included { model: slab },
+            strategy: None,
+        };
+        let calc_draft = Calculation {
+            id: Uuid::nil(),
+            item_id: "i1".into(),
+            draft: draft.clone(),
+            result: None,
+        };
+        let (badge, detail) = format_calculation_summary(&calc_draft);
+        assert_eq!(badge, "下書き");
+        assert!(detail.contains("4000×5000×150 mm（控除 1 件）"));
+
+        let calc_done = Calculation {
+            id: Uuid::nil(),
+            item_id: "i1".into(),
+            draft: draft.clone(),
+            result: Some(CalculationResult {
+                id: Uuid::nil(),
+                revision: 1,
+                saved_revision: 1,
+                draft,
+                output: Output {
+                    model: "slab".into(),
+                    rule_version: 1,
+                    formula: "4*5*0.15".into(),
+                    exact_mm3: "2962500000".into(),
+                    raw_m3: "2.9625".into(),
+                    candidate_m3: "3.0".into(),
+                    rounding: "0.1".into(),
+                    deductions: vec![],
+                    check: ArithmeticCheck {
+                        method: "exact".into(),
+                        exact_mm3: "2962500000".into(),
+                        difference_mm3: "0".into(),
+                        tolerance_mm3: "0".into(),
+                    },
+                },
+            }),
+        };
+        let (badge_done, detail_done) = format_calculation_summary(&calc_done);
+        assert_eq!(badge_done, "算定済");
+        assert!(detail_done.contains("候補 3.0 m³"));
+
+        let calc_excl = Calculation {
+            id: Uuid::nil(),
+            item_id: "i2".into(),
+            draft: Draft {
+                revision: 1,
+                saved_revision: 1,
+                target: Target {
+                    id: "i2".into(),
+                    name: "除外対象".into(),
+                    unit: "m³".into(),
+                },
+                input: CalcInput::Excluded {
+                    reason: "別途工事".into(),
+                },
+                strategy: None,
+            },
+            result: None,
+        };
+        let (badge_excl, detail_excl) = format_calculation_summary(&calc_excl);
+        assert_eq!(badge_excl, "対象外");
+        assert!(detail_excl.contains("別途工事"));
+
+        let clean_review = CalcReview {
+            id: Uuid::nil(),
+            draft_changed: false,
+            strategy_changed: false,
+            upstream_changed: false,
+            target_changed: false,
+            missing_item_ids: vec![],
+            invalid_sources: false,
+            basis_unconfirmed: false,
+        };
+        assert!(!calculation_needs_review(&clean_review));
+        let dirty_review = CalcReview {
+            invalid_sources: true,
+            ..clean_review
+        };
+        assert!(calculation_needs_review(&dirty_review));
+
+        let mut item = ItemView {
+            quantity_evidence: None,
+            id: "i1".into(),
+            category: "躯体".into(),
+            name: "土間".into(),
+            spec: String::new(),
+            quantity: 3.0,
+            quantity_decimal: None,
+            unit: "m³".into(),
+            unit_price: 20_000,
+            base_price: None,
+            note: String::new(),
+            confidence: "assumed".into(),
+            quantity_confidence: Some(ItemConfidence::Confirmed),
+            price_basis: None,
+            source: "A-01".into(),
+            amount: 60_000,
+            sources: vec![],
+        };
+        assert!(is_quantity_confirmed(&item));
+        assert_eq!(quantity_confidence_badge(&item), "確定");
+        item.quantity_confidence = Some(ItemConfidence::Placeholder);
+        assert!(!is_quantity_confirmed(&item));
     }
 }
