@@ -7,6 +7,13 @@ use gfp_estimate_core::session::ItemConfidence;
 use gfp_estimate_core::session::quantity_calculation::{
     Calculation, Input as CalcInput, Review as CalcReview,
 };
+use gfp_estimate_core::session::review_version::{
+    ReviewInput, ReviewVersion, SavedSource, Summary as ReviewSummary, validate_input,
+};
+use gfp_estimate_core::update::{Intent, Target, UpdateRequest, Version};
+use serde::Deserialize;
+use serde_json::json;
+use uuid::Uuid;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum EstimateTab {
@@ -16,15 +23,17 @@ pub enum EstimateTab {
     Confirmations,
     Flags,
     Premises,
+    Reviews,
 }
 
 impl EstimateTab {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Takeoff,
         Self::Items,
         Self::Confirmations,
         Self::Flags,
         Self::Premises,
+        Self::Reviews,
     ];
 
     pub fn label(self) -> &'static str {
@@ -34,8 +43,48 @@ impl EstimateTab {
             Self::Confirmations => "確認事項",
             Self::Flags => "チェック指摘",
             Self::Premises => "前提・方針",
+            Self::Reviews => "確認版・履歴",
         }
     }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct HistoryChoiceView {
+    pub source: SavedSource,
+    pub total: i64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct ReviewReadView {
+    pub target: Target,
+    pub current: Version,
+    pub summary: ReviewSummary,
+    pub versions: Vec<ReviewVersion>,
+    pub history: Vec<HistoryChoiceView>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct ReviewPreviewView {
+    pub target: Target,
+    pub current: Version,
+    pub source: SavedSource,
+    pub input: ReviewInput,
+    pub summary: ReviewSummary,
+    pub digest: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct RestorePreviewView {
+    pub target: Target,
+    pub current: Version,
+    pub source: SavedSource,
+    pub before: ReviewSummary,
+    pub after: ReviewSummary,
+    pub difference: i64,
+    pub restored_fields: Vec<String>,
+    pub retained_fields: Vec<String>,
+    pub changed_fields: Vec<String>,
+    pub digest: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -303,6 +352,76 @@ pub fn short_timestamp(raw: &str) -> String {
     trimmed.to_string()
 }
 
+/// 差額を符号付きの日本円表記に整形する（例: `+¥12,000` / `-¥5,000` / `±¥0`）。
+pub fn format_signed_jpy(diff: i64) -> String {
+    if diff > 0 {
+        format!("+{}", format_jpy(diff))
+    } else if diff < 0 {
+        format_jpy(diff)
+    } else {
+        "±¥0".to_string()
+    }
+}
+
+/// 確認版保存（`review.create`）用の `UpdateRequest` をプレビュー結果から決定論的に組み立てる。
+pub fn build_review_create_request(
+    preview: &ReviewPreviewView,
+    operation_id: Uuid,
+) -> Result<UpdateRequest, String> {
+    validate_input(&preview.input).map_err(|e| e.to_string())?;
+    if preview.digest.trim().is_empty() {
+        return Err(
+            "確認プレビューのダイジェストが空です。もう一度プレビューを取得してください".into(),
+        );
+    }
+    Ok(UpdateRequest {
+        target: preview.target.clone(),
+        expected: preview.current.clone(),
+        operation_id,
+        intent: Intent {
+            kind: "review.create".into(),
+            reason: format!("確認版保存: {}", preview.input.name.trim()),
+            data: json!({
+                "input": preview.input,
+                "preview_digest": preview.digest,
+            }),
+        },
+    })
+}
+
+/// 過去版からの復元（`review.restore`）用の `UpdateRequest` をプレビュー結果と復元理由から決定論的に組み立てる。
+pub fn build_review_restore_request(
+    preview: &RestorePreviewView,
+    reason: &str,
+    operation_id: Uuid,
+) -> Result<UpdateRequest, String> {
+    let trimmed = reason.trim();
+    if trimmed.is_empty() {
+        return Err("復元理由を入力してください".into());
+    }
+    if trimmed.len() > 32_000 {
+        return Err("復元理由が長すぎます（32,000 バイト以内）".into());
+    }
+    if preview.digest.trim().is_empty() {
+        return Err(
+            "復元プレビューのダイジェストが空です。もう一度プレビューを取得してください".into(),
+        );
+    }
+    Ok(UpdateRequest {
+        target: preview.target.clone(),
+        expected: preview.current.clone(),
+        operation_id,
+        intent: Intent {
+            kind: "review.restore".into(),
+            reason: trimmed.to_string(),
+            data: json!({
+                "source": preview.source,
+                "preview_digest": preview.digest,
+            }),
+        },
+    })
+}
+
 /// 積算案について現在のタブに応じた `チャットで頼む` 下書きを生成する。
 pub fn estimate_step_chat_prompt(
     project_id: &str,
@@ -337,6 +456,9 @@ pub fn estimate_step_chat_prompt(
         }
         EstimateTab::Premises => {
             "積算の前提条件と積算方針を見直し、漏れや矛盾がないか確認してください。"
+        }
+        EstimateTab::Reviews => {
+            "確認版・未解決事項・保存版履歴を確認し、確認版として残すべき範囲や、過去版と現在版の差分・復元時の注意点を整理してください。"
         }
     };
     format!(
@@ -652,5 +774,94 @@ mod tests {
         assert_eq!(quantity_confidence_badge(&item), "確定");
         item.quantity_confidence = Some(ItemConfidence::Placeholder);
         assert!(!is_quantity_confirmed(&item));
+    }
+
+    #[test]
+    fn review_create_and_restore_request_builders_validate_and_preserve_contract() {
+        let target = Target {
+            project_id: "proj-1".into(),
+            session_id: "sess-1".into(),
+        };
+        let current = Version {
+            revision: 3,
+            head: None,
+        };
+        let source = SavedSource {
+            revision: 3,
+            sha256: "abc123".into(),
+            size: 100,
+        };
+        let summary = ReviewSummary {
+            revision: 3,
+            total: 500_000,
+            rows: vec![],
+            documents: vec![],
+            issues: vec![],
+            confirmations: vec![],
+            premises: vec![],
+            strategy: None,
+        };
+        let input = ReviewInput {
+            name: "第1回確認版".into(),
+            reviewer: "担当者A".into(),
+            scope: "1F土間".into(),
+            comment: "仮条件あり".into(),
+            acknowledged_unresolved: true,
+        };
+        let preview = ReviewPreviewView {
+            target: target.clone(),
+            current: current.clone(),
+            source: source.clone(),
+            input: input.clone(),
+            summary: summary.clone(),
+            digest: "digest-hex-1".into(),
+        };
+        let op_id = Uuid::now_v7();
+        let req = build_review_create_request(&preview, op_id).expect("valid create request");
+        assert_eq!(req.operation_id, op_id);
+        assert_eq!(req.intent.kind, "review.create");
+        assert_eq!(req.intent.data["preview_digest"], "digest-hex-1");
+
+        let unack = ReviewPreviewView {
+            input: ReviewInput {
+                acknowledged_unresolved: false,
+                ..input
+            },
+            ..preview
+        };
+        assert!(build_review_create_request(&unack, op_id).is_err());
+
+        let restore_preview = RestorePreviewView {
+            target,
+            current,
+            source: SavedSource {
+                revision: 2,
+                ..source
+            },
+            before: summary.clone(),
+            after: ReviewSummary {
+                total: 450_000,
+                ..summary
+            },
+            difference: -50_000,
+            restored_fields: vec!["明細".into()],
+            retained_fields: vec!["確認事項".into()],
+            changed_fields: vec!["明細".into()],
+            digest: "restore-digest-1".into(),
+        };
+        assert!(build_review_restore_request(&restore_preview, "   ", op_id).is_err());
+        let restore_req =
+            build_review_restore_request(&restore_preview, "単価誤記の修正前に戻す", op_id)
+                .expect("valid restore request");
+        assert_eq!(restore_req.intent.kind, "review.restore");
+        assert_eq!(restore_req.intent.reason, "単価誤記の修正前に戻す");
+        assert_eq!(
+            restore_req.intent.data["preview_digest"],
+            "restore-digest-1"
+        );
+
+        assert_eq!(format_signed_jpy(12_000), "+¥12,000");
+        assert_eq!(format_signed_jpy(-50_000), "-¥50,000");
+        assert_eq!(format_signed_jpy(0), "±¥0");
     }
 }
