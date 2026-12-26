@@ -16,7 +16,7 @@
 
 ## 提供しているもの (What Ships Today)
 
-- **デスクトップ `gfp-app`（macOS / Windows）**: 案件フォルダを正本（`<案件>/GFP/`）として開き、利用者自身の Claude Code / Codex / Gemini CLI と継続チャットしながら CAD・積算・成果品出力を進めるネイティブアプリ。クラウドアカウント登録や外部 API キー不要でローカル完結で動作します。
+- **デスクトップアプリ（`gfp-gpui`、Windows / macOS）**: 案件フォルダを正本（`<案件>/GFP/`）として開き、利用者自身の Claude Code / Codex / Gemini CLI（Agent）と継続チャットしながら CAD・積算・成果品出力を進める GPUI + Direct3D 11 / Metal ネイティブアプリ。クラウドアカウント登録や外部 API キー不要でローカル完結で動作します。
 - **建築 CAD MCP `gfp-plan`（[`crates/cad/cad-plan`](crates/cad/cad-plan)）**:
   - 1 建物 = 1 つの KDL 図面文書（`GFP/plan.gfp`）。通り芯交点（`"X1/Y1"`）や名前付き点を壁・部屋・寸法が共有し、点を動かすと全体が追従。
   - 手書きスケッチ写真（iPhone `.heic` 回転補正・自動 JPEG 変換対応）や既存図面 PDF 下図（`plan_trace`）からの平面図・展開図書き起こし。
@@ -31,44 +31,56 @@
 ## ワークスペース構成 (Workspace Layout)
 
 ```text
-apps/desktop/        native（gfp-app: tao + wry）+ ui（SolidJS 共通枠・案件・積算・CAD・会話）
+apps/desktop/gpui/   GPUI ネイティブデスクトップ正本（gfp-gpui: gpui + creo-ui-gpui）
+apps/desktop/        旧 WebView 殻（native: tao + wry / ui: SolidJS — 移行完了後に撤去予定）
 apps/portal/         公開サイト（gfp.works）
+crates/desktop/      gfp-desktop-core（GUI 非依存のデスクトップ共通サービス層）
 crates/cad/          cad-plan（建築CAD + gfp-plan MCP）/ cad-render（wgpu描画）/ cad-core / gfp-program
 crates/estimate/     gfp-estimate-core / gfp-estimate（ローカル積算 MCP）
 crates/formats/      cad-pdf / cad-dxf / cad-gltf / gfp-case-format
 crates/integrations/ gfp-case-store
 crates/law/          gfp-law（法令検索 MCP）
-scripts/release/     macOS / Windows 配布パッケージ組立・スモーク検証
+scripts/             Bun + TypeScript 開発ランナー (dev.ts)・健全性検査 (health.ts)・配布パッケージ組立
 ```
 
 詳細な依存関係と保存構造は [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)、ローカル MCP 接続は [docs/MCP-SETUP.md](docs/MCP-SETUP.md)、仕様・設計文書一覧は [docs/README.md](docs/README.md) を参照してください。
 
 ---
 
-## クイックスタート (Build & Run)
+## クイックスタート (Build & Run — Windows / macOS)
+
+Windows で初めて試す・開発に参加する方は、ステップ別の丁寧な案内と **Agent にそのまま貼るだけでセットアップ〜起動まで進むプロンプト** をまとめた **[Windows はじめてガイド (`docs/guide/51-windows-getting-started.md`)](docs/guide/51-windows-getting-started.md)** もあわせてご覧ください。
+
+### Agent にコピペして始める（一番かんたん）
+
+手元の Claude Code / Codex / Gemini CLI に次をそのまま貼り付けるだけで、環境診断からビルド・起動まで進められます。
+
+```text
+https://github.com/chronista-club/go-fast-packing.git をクローンして（すでにリポジトリ内にいる場合はそのまま）、`git submodule update --init --recursive` を実行し、`bun scripts/dev.ts doctor` で不足ツールを診断・案内したうえで、`bun scripts/dev.ts app --build-only` のビルド確認から `bun scripts/dev.ts app` での GPUI 版起動まで進めてください。
+```
 
 ### 前提ツール (Prerequisites)
-- **Rust**（stable, edition 2024）
-- **Bun**（`apps/desktop/ui` のビルド・テスト用。`npm` は使用しません）
+- **Rust**（latest stable `1.100.1+`, edition 2024。Windows は Visual Studio C++ Build Tools + CMake を含む）
+- **Bun**（クロスプラットフォーム開発ランナー `scripts/dev.ts`・健全性検査 `scripts/health.ts`・UI 検証用。`npm` は使用しません）
 - **protoc**（Protocol Buffers コンパイラ）
-- **Python 3.11+**（または `uv` — リリースパッケージング・検証スクリプト用）
-- **Poppler**（`pdfinfo` / `pdftotext` / `pdftoppm` — macOS は `brew install poppler`、Windows 配布物には同梱）
+- **Poppler**（任意: `pdfinfo` / `pdftotext` / `pdftoppm` — 手元開発ビルドで PDF 読取を試す場合。macOS は `brew install poppler`、Windows は `scoop install main/poppler`。Windows 配布インストーラーには自動同梱）
 
-### ビルドと起動
+### ビルドと起動（Windows PowerShell / macOS 共通）
 
 ```bash
 git clone https://github.com/chronista-club/go-fast-packing.git
 cd go-fast-packing
 git submodule update --init --recursive
 
-# デスクトップ UI ビルド → gfp-app / gfp-estimate / gfp-plan ビルド → 開発起動
-mise run app
+# 1. 前提ツールの診断（不足があれば OS 別の導入コマンドを表示）
+bun scripts/dev.ts doctor     # または mise run doctor
 
-# ローカル検証（WebView 生成 + gfp-app Rust test/clippy + UI tsc/test）
-mise run check
+# 2. GPUI 本体 + 同梱 MCP 3 本 (gfp-estimate / gfp-plan / gfp-law) をビルドして起動
+bun scripts/dev.ts app        # または mise run app
 
-# CI 相当の一括検証（Rust 全対象クレート + UI + パッケージ検査）
-mise run ci-local
+# 3. ローカル検証（健全性チェック + gfp-gpui / gfp-app Rust test & clippy + UI tsc & test）
+bun scripts/health.ts         # または mise run health
+bun scripts/dev.ts check      # または mise run check
 ```
 
 `gfp-plan` や `gfp-estimate` は単体の stdio MCP サーバとして Claude Code / Codex / Claude Desktop 等に直接接続して使うこともできます（[docs/guide/16-cad-plan.md](docs/guide/16-cad-plan.md) 参照）。

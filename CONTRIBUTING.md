@@ -5,44 +5,45 @@
 
 ---
 
-## 開発環境のセットアップ
+## 開発環境のセットアップ（Windows / macOS）
+
+Windows で初めて環境を作る方は、PowerShell での手順と **Agent にコピペするだけで環境診断〜起動確認まで進むプロンプト** を掲載した **[Windows はじめてガイド (`docs/guide/51-windows-getting-started.md`)](docs/guide/51-windows-getting-started.md)** から入るのが一番スムーズです。
 
 ### 前提ツール
 
 | ツール | 用途 |
 |---|---|
-| **Rust** (latest stable, edition 2024) | ネイティブアプリ `gfp-app` および各 MCP / ドメインクレート |
-| **Bun** | `apps/desktop/ui` / `apps/portal` のビルド・型検査・単体テスト（`bun.lock` が正本、`npm` 不使用） |
+| **Rust** (latest stable `1.100.1+`, edition 2024) | GPUI ネイティブアプリ `gfp-gpui` および各 MCP / ドメインクレート（Windows は Visual Studio C++ Build Tools + CMake を含む） |
+| **Bun** | クロスプラットフォーム開発ランナー `scripts/dev.ts`・健全性検査 `scripts/health.ts`・`apps/portal` / `apps/desktop/ui` のビルドと単体テスト（`bun.lock` が正本、`npm` 不使用） |
 | **protoc** | Protocol Buffers コンパイラ（ビルド時に必要） |
-| **Python 3.11+** (または **`uv`**) | `scripts/release/` のパッケージング・単体テスト（`tomllib` 標準ライブラリを使用） |
-| **Poppler** (`pdfinfo`, `pdftotext`, `pdftoppm`) | PDF 図面の目次化・表抽出・ページ描画（macOS: `brew install poppler`） |
-| **mise** (任意) | `mise.toml` に定義された開発タスクの実行 |
+| **Poppler** (`pdfinfo`, `pdftotext`, `pdftoppm`) | PDF 図面の目次化・表抽出・ページ描画（macOS: `brew install poppler`、Windows: `scoop install main/poppler`。Windows 配布インストーラーには自動同梱） |
+| **mise** (任意) | `mise.toml` に定義された開発タスクのショートカット実行（未導入でも `bun scripts/*.ts` で同じ操作が可能） |
 
-### クローンと初期化
+### クローンと初期化（Windows PowerShell / macOS 共通）
 
 ```bash
 git clone https://github.com/chronista-club/go-fast-packing.git
 cd go-fast-packing
 git submodule update --init --recursive
+
+# 前提ツールが揃っているか診断（不足があれば導入コマンドを表示）
+bun scripts/dev.ts doctor
 ```
 
-### よく使うコマンド
+### よく使うコマンド（Windows PowerShell / macOS 共通）
 
 ```bash
-# デスクトップ UI 生成 + gfp-app (Rust) テスト・clippy + UI 型検査・単体テスト
-mise run check
+# デスクトップアプリ（GPUI 正本 + 同梱 MCP 3 本）の開発起動
+bun scripts/dev.ts app          # または mise run app
 
-# Rust ワークスペース主要クレートの検証
-mise run ci-rust
+# リポジトリ健全性セルフチェック（Markdown リンク・mise タスク参照・docs 索引点検、< 1 秒）
+bun scripts/health.ts           # または mise run health
 
-# Web / UI / リリーススクリプトの検証
-mise run ci-web
-
-# デスクトップアプリの開発起動
-mise run app
+# デスクトップ手元検証ゲート（gfp-gpui / gfp-app の Rust テスト・clippy + UI 型検査・単体テスト）
+bun scripts/dev.ts check        # または mise run check
 ```
 
-> **注意**: GitHub Actions の Linux CI では OS ネイティブ GUI を持つ `gfp-app` 本体のビルドは対象外のため、`apps/desktop/` に触れた変更では必ず手元で `mise run check` を通してください。
+> **注意**: GitHub Actions の Linux CI では OS ネイティブ GUI を持つ `gfp-gpui` / `gfp-app` 本体のビルドは対象外のため、`apps/desktop/` や `crates/desktop/` に触れた変更では必ず手元で `bun scripts/dev.ts check`（または `mise run check`）を通してください。
 
 ---
 
