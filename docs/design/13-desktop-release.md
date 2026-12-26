@@ -5,10 +5,11 @@
 ## 配布単位
 
 - 最初の対象: Mac Apple Silicon / Windows x64。Intel Mac / Windows ARM64は別途検証して追加する。
-- 1つのCargo workspace versionとGit commitから、`gfp-app`・`gfp-estimate`・`gfp-plan`（図面 MCP、`cad-plan` の bin）・`gfp-law`（法令 MCP）・埋込WebViewを構築する。
-  `gfp-app` は自分の隣の `gfp-estimate` / `gfp-plan` / `gfp-law` を注入する（design 16 / design 45）。
-- Mac: `works.gfp.app` を安定したbundle IDに使い、4本を`Contents/MacOS`へ配置する。Developer ID・hardened runtimeで内側から署名し、DMGを公証・stapleする。
-- Windows: Inno Setupによるユーザー単位インストール。4つのexeを同じ場所へ配置。初期候補は未署名であり、正式公開しない。
+- 1つのCargo workspace versionとGit commitから、GPUI ネイティブ正本 `gfp-gpui`・`gfp-estimate`・`gfp-plan`（図面 MCP、`cad-plan` の bin）・`gfp-law`（法令 MCP）の 4 本を構築する（Direct3D 11 / Metal ネイティブ描画のため埋込 WebView や WebView2 Runtime は不要）。
+  本体は自分の隣の `gfp-estimate` / `gfp-plan` / `gfp-law` を注入する（design 16 / design 45 / design 50）。
+- Mac: `works.gfp.app` を安定したbundle IDに使い、4本（`gfp-gpui` を `gfp-app` 名で配置 + MCP 3 本）を`Contents/MacOS`へ配置する。Developer ID・hardened runtimeで内側から署名し、DMGを公証・stapleする。
+- Windows: Inno Setup（日本語 `Japanese.isl` 既定・デスクトップアイコン選択・旧 `gfp-app.exe` 自動削除・`icon.ico` 適用）によるユーザー単位インストール。4つのexe（`gfp-gpui.exe` / `gfp-estimate.exe` / `gfp-plan.exe` / `gfp-law.exe`）を同じ場所へ配置。初期候補は未署名であり、正式公開しない。
+- パッケージ組立・検証スクリプト（`scripts/release/{desktop.ts,mac.ts,mac_poppler.ts}`）はすべて Bun + TypeScript で統一し、Python 実行環境を必要としない。
 - artifact manifestにversion/revision/target/sha256と署名・公証状態を記録する。
 
 ## ビルドと公開の分離
@@ -17,8 +18,8 @@
 2026-08-29 の「macOS runner はまだ使わない、手元でビルド」を引き継ぐ。PRごとにGitHubのmacOS / Windows runnerで回すと、
 private repo では課金枠を大きく使う（macOS 10x・Windows 2x、Mac 1回で約240分相当だった）。
 - `Desktop candidates` workflow は**手動実行だけ**。クリーンなrunnerで確かめたいときに使う。
-- Windowsのインストール検証は `scripts/release/smoke_windows.ps1` に切り出し、手元とworkflowが同じものを呼ぶ。
-- 組み立ての契約（`scripts/release/tests`）は通常のCI（Linux）が毎回見る。
+- Windowsのインストール検証は `scripts/release/smoke_windows.ps1` に切り出し、手元（`mise run bundle-win`）と workflow が同じものを呼ぶ。
+- 組み立ての契約（`scripts/release/*.test.ts`）は通常のCI（Linux `bun test`）が毎回見る。
 - 両OSが同じcommitからのビルドであることは、各manifestの `revision` で照合する。
 
 `Desktop candidates` workflowは2OSのビルドと候補artifact保存まで。タグ・GitHub Release・公開サイトへの配置は行わない。
@@ -60,28 +61,28 @@ Macは既存の手元Developer ID証明書を用い、秘密鍵のCI移送を必
 - PDFの実行時依存 `pdfinfo` / `pdftotext` / `pdftoppm` (Poppler) は**配布物に同梱する**（2026-10-20 ユーザー裁定）。
   pdf_oxide等への置換は、和文の描画脱落・文字化けを実証済み（`cad-pdf` の `render.rs` / `table.rs`）で精度が出ないため見送り。
   - アプリ側は対応済み: `cad-pdf::process::command` が `GFP_POPPLER_DIR` → 同梱 → PATH の順に実体を選ぶ。
-    同梱位置は実行ファイルからの相対で、Windows は `<インストール先>/poppler/bin/`、Macは `GFP.app/Contents/Resources/poppler/bin/`。
-  - Windowsは対応済み（2026-10-21）: `scripts/release/desktop.py` が `oschwartz10612/poppler-windows` の
-    Release zip（版・sha256を固定）を照合し、`poppler/bin`（exe + DLL）と `poppler/share/poppler`（poppler-data、和文CMap）に並べて
-    Inno Setupへ渡す。開発PCのscoopは `Library/` しか展開しないため和文CMapが欠けるが、同梱版は含む。
+    同梱位置は実行ファイルからの相対で、Windows は `<インストール先>/poppler/Library/bin/`（旧 `<インストール先>/poppler/bin/` も互換探索）、Mac は `GFP.app/Contents/Resources/poppler/bin/`。
+  - Windowsは対応済み（2026-10-21、`scripts/release/desktop.ts`）: `oschwartz10612/poppler-windows` の
+    Release zip（版・sha256を固定）を照合し、`poppler/Library/bin`（exe + DLL）と `poppler/share/poppler`（poppler-data、和文CMap）に並べて
+    Inno Setupへ渡す（conda-forge 由来の `poppler.dll` は DLL から 2 階層上 `../../share/poppler` を参照するため、`poppler/bin` に平坦化してはならない）。開発PCのscoopは `Library/` しか展開しないため和文CMapが欠けるが、同梱版は含む。
     Win11実機で、Popplerの無いPATHでも同梱版が起動し、和文PDFの `pdftotext -bbox` と `pdftoppm` が通ることを確認。
   - 配る bin は3本が読み込むDLLの閉包だけ（`POPPLER_BIN_FILES`、21 DLL + 3 exe。zipのbinは122 DLL / 86 MB）。
     GLib / Cairo / Kerberos 等は3本から辿れないので配らない。`poppler.dll` 自体が libcurl（→ OpenSSL / libssh2 / libpsl → ICU）に
-    依存するため、それらは残る。版を上げたら `scripts/release/poppler_closure.py` で出し直す。
+    依存するため、それらは残る。版を上げたら `scripts/release/poppler_closure.ts` で出し直す。
     絞った一式で `cad-pdf` のPoppler依存テストが全て通ること（PATHもその一式だけ）と、installerが39.6→31.5 MBになることを確認（2026-10-21）。
   - `api-ms-win-crt-*.dll`（UCRTのAPI set転送用、11個）は配らない。Windows 10以降はOSがAPI setを自前で解決する
     （conda-forgeの `ucrt` 自身が「Windows 10より前だけ必要」と明記）。**GFPのWindows版の対象はWindows 10以降**（WebView2の前提とも一致）。
     抜いた一式で `cad-pdf` のPoppler依存テストが全て通ることをWin11で確認。
   - ライセンス表示（2026-10-21）: 配る各ファイルの部品・版・ライセンス・上流を `desktop.POPPLER_COMPONENTS` に持ち、
     installerの `poppler/THIRD-PARTY-NOTICES.txt` と `poppler/licenses/<パッケージ>-<版>/` に出す。
-    本文は conda-forge の各パッケージの `info/licenses/` から `scripts/release/poppler_licenses.py` で取り出して
+    本文は conda-forge の各パッケージの `info/licenses/` から `scripts/release/poppler_licenses.ts` で取り出して
     `scripts/release/poppler-licenses/` に置いている（lcms2 2.19 は conda に未同梱のため上流タグから、libjpeg-turbo の
     IJG条文 `README.ijg` も上流から）。版情報の無いDLL（libdeflate / LERC / libpng / OpenJPEG / libpsl）はビルド日時点の
     conda-forge最新版と推定し、表示にも推定と書く。IJGが求める謝辞も表示に含める。
   - **公開前の要件（GPL-2.0-or-later の Poppler）**: 公開サイトで配るとき、対応する Poppler のソース
     （`poppler-26.07.0.tar.xz` と conda-forge recipe）を **installer と同じ R2 の版ディレクトリに置く**。
     上流URLの案内だけに頼らない（GPLv2 §3）。公開ジョブの実装時にここを満たす。
-  - Macは対応済み（2026-10-24、`scripts/release/mac_poppler.py`）: Homebrew の `poppler` keg から3本と、それらが読み込む
+  - Macは対応済み（2026-10-24、`scripts/release/mac_poppler.ts`）: Homebrew の `poppler` keg から3本と、それらが読み込む
     dylib の閉包（`otool -L` と LC_RPATH で辿る。OS のライブラリは除く。poppler 26.10 で 29 本・約 17 MB）を
     `Contents/Resources/poppler/{bin,lib}` に写し、`install_name_tool` で参照先を bundle の中へ書き換える
     （実行ファイルは `@executable_path/../lib/`、dylib は `@loader_path/` と自分の id）。`sign_mac` が dylib → 実行ファイル →
@@ -100,21 +101,11 @@ Macは既存の手元Developer ID証明書を用い、秘密鍵のCI移送を必
     library の API（`GlobalParams` の custom data dir）を使う道具に替える。クリーン環境の検収で影響を確かめる。
   - Macの公証（同梱 dylib を含む）とクリーン環境での起動は未確認。
   - 開発PCのHomebrew / scoop導入済み環境だけを検収根拠にしない。
-- Windows WebView2 Evergreen Runtimeの検出・インストール導線。
-  - アプリ側は対応済み（2026-10-21、`gfp-app::startup`）: 起動直後に `wry::webview_version()` で確かめ、無ければ
-    理由と入手先（Microsoftの配布ページ）をダイアログで案内して終える。以前はWebViewの生成で失敗し、コンソールの無い
-    GUIアプリとして**何も表示せずに終了**していた。あわせて起動時の致命的なエラー全般もダイアログで見せる。
-    Win11で `WEBVIEW2_BROWSER_EXECUTABLE_FOLDER` を存在しないフォルダにして、案内が出ることを確認。
-  - installer側も対応済み（2026-10-21）: `desktop.py` が Evergreen Bootstrapper を取得し、**Microsoft Corporation の
-    Authenticode署名**を確かめて同梱する（随時更新されるファイルなので sha256 は固定せず、manifestに記録だけする）。
-    installerの `[Code]` はレジストリの `pv` で判定し、無ければ `{tmp}` に取り出して `/silent /install` で導入する。
-    Bootstrapperは導入済みでもエラー扱いの終了コード（`0x80040C28`）を返すので、成否は実行後のレジストリで決める。
-    導入できなくてもインストールは止めない（gfp-appが起動時に案内する）。`/gfpforcewebview2=1` で導入済みでも分岐を通せる（CIで使用）。
-    Win11で強制・通常の両経路をログで確認。Runtimeが無い環境での実導入はCIのランナー次第で、クリーン環境の検収で確かめる。
-  - インストーラーの画面は英語（Inno Setupの既定）。日本語化は別途。
+- Windows WebView2 Runtime 同梱の廃止（2026-12-26、design 50）:
+  - GPUI ネイティブ版（`gfp-gpui.exe`、Direct3D 11 描画）への正本切替により、Windows 配布インストーラーから WebView2 Evergreen Bootstrapper の取得・署名検証・導入処理を撤去した。あわせて Inno Setup 標準の `Japanese.isl` による日本語ウィザード、デスクトップショートカット作成オプション（`desktopicon`）、および旧 WebView 版 `gfp-app.exe` の上書き時自動削除（`[InstallDelete]`）を導入した。
 - BYO Claude / Codex / Gemini CLI の導入・認証案内（ユーザーの認証情報は配布物へ入れない）。
 - WindowsのCLI検出は2026-10-20に対応（`echoes/cli_locate`）。`which` を起こさずPATHを自前で走査し（WindowsはPATHEXT）、既知パスにWindowsの公式インストーラー / npm / Codexアプリ同梱CLIを足した。Win11実機で claude（`%USERPROFILE%\.local\bin\claude.exe`）と codex（Codexアプリ同梱）の検出を確認。クリーン環境での検収は残る。
-- Macの最小OSは暫定12.0。リンクしたbinaryの実際のminimum OSとクリーン環境で照合する。
+- Macの最小OSは暫定13.0（GPUI Metal 要件と一致）。リンクしたbinaryの実際のminimum OSとクリーン環境で照合する。
 
 ## 参照
 
@@ -126,14 +117,14 @@ Macは既存の手元Developer ID証明書を用い、秘密鍵のCI移送を必
 
 ユーザー裁定: 生成と配置を分け、公証は `--notary-profile` 指定時だけ実行する。
 
-- `mise run bundle-mac` → `scripts/release/mac.py bundle`。埋込UIを再生成し、4本（`gfp-app` / `gfp-estimate` /
-  `cad-plan --bin gfp-plan` / `gfp-law --bin gfp-law`）を個別に `cargo build --locked` する。Cargo metadata の target_directory を使い、既定は release、
+- `mise run bundle-mac` → `bun scripts/release/mac.ts bundle`。既定で GPUI 版 4 本（`gfp-gpui` / `gfp-estimate` /
+  `cad-plan --bin gfp-plan` / `gfp-law --bin gfp-law`）を個別に `cargo build --locked` する（`--legacy-webview` 指定時のみ旧 `gfp-app` + `build-ui`）。Cargo metadata の target_directory を使い、既定は release、
   `--debug` で debug。Homebrew の Poppler を同梱する（上記。無ければ止めて `brew install poppler` を案内する）。
-- `.app` の組立と署名は `desktop.py` の `assemble_mac` / `sign_mac` を共有する。
+- `.app` の組立と署名は `desktop.ts` の `assembleMac` / `signMac` を共有する。
   旧タスクの独自 Info.plist・署名env・entitlements は撤去し、`works.gfp.app` と
   `GFP_CODESIGN_IDENTITY` に統一する。
 - 通常は一時ディレクトリで組立・署名検証が済んでから `dist/GFP.app` へ移す。
-  公証指定時は `desktop.py` にDMG作成・公証・staple・manifest生成を委譲し、成功後に `.app` を更新する。
+  公証指定時は `desktop.ts` にDMG作成・公証・staple・manifest生成を委譲し、成功後に `.app` を更新する。
 - `mise run install-mac` は生成済み `.app` の契約・署名を検証し、配置先と同じ filesystem にコピーして
   再検証する。起動中の配置先は置換しない。旧版を `GFP.backup-*.app` に退避してから新しい版を移動し、起動する。
   新版の移動が失敗した場合は旧版を戻す。案件データ・設定には触れない。

@@ -4,7 +4,7 @@
 > **Related**: spec 45、design 16、design 44、設計記録
 > **対象**: `crates/law/{Cargo.toml,src/lib.rs,src/frontmatter.rs,src/tree.rs,src/corpus.rs,src/mcp.rs,src/bin/gfp-law.rs}`、
 > `apps/desktop/native/src/echoes/{mcp_local.rs,mcp_auth.rs,codex_launch.rs,agy_host.rs}`、
-> `scripts/release/{desktop.py,mac.py,windows.iss}`
+> `scripts/release/{desktop.ts,mac.ts,windows.iss}`
 
 ## 構成
 

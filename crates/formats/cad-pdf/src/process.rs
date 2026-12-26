@@ -56,7 +56,12 @@ fn bundled_candidates(exe: &Path, file: &str) -> Vec<PathBuf> {
     let Some(dir) = exe.parent() else {
         return Vec::new();
     };
-    let mut v = vec![dir.join("poppler").join("bin").join(file)];
+    let mut v = vec![
+        // Windows 同梱版 (conda-forge 由来): poppler.dll が ../../share/poppler に和文 CMap を探すため
+        // Library/bin と share/poppler の階層関係を保つ配置を最優先する。
+        dir.join("poppler").join("Library").join("bin").join(file),
+        dir.join("poppler").join("bin").join(file),
+    ];
     if let Some(contents) = dir.parent() {
         v.push(
             contents
@@ -225,6 +230,23 @@ mod tests {
         assert_eq!(
             resolve_program("pdftotext", None, Some(&exe)),
             bundled.into_os_string()
+        );
+    }
+
+    #[test]
+    fn prefers_conda_library_bin_layout_so_poppler_dll_finds_cjk_share() {
+        let tmp = tempfile::tempdir().unwrap();
+        let exe = tmp.path().join(exe_name("gfp-gpui"));
+        let conda_bin = tmp
+            .path()
+            .join("poppler")
+            .join("Library")
+            .join("bin")
+            .join(exe_name("pdftotext"));
+        touch(&conda_bin);
+        assert_eq!(
+            resolve_program("pdftotext", None, Some(&exe)),
+            conda_bin.into_os_string()
         );
     }
 

@@ -12,6 +12,7 @@ import {
   parseRustcVersion,
   runApp,
   runAppWebview,
+  runBundleWin,
 } from "./dev";
 
 function withTempDir(fn: (dir: string) => void): void {
@@ -285,5 +286,53 @@ describe("app build & launch orchestration", () => {
       expectedBin,
     ]);
     expect(calls[calls.length - 1]).toEqual([expectedBin]);
+  });
+
+  test("bundle-win builds 4 locked binaries, runs desktop.ts packager, and runs smoke_windows.ps1", () => {
+    withTempDir((repo) => {
+      const calls: string[][] = [];
+      const rc = runBundleWin({
+        repo,
+        platform: "win32",
+        debug: false,
+        skipSmoke: false,
+        targetDir: join(repo, "target"),
+        baseEnv: { Path: "C:\\Windows\\System32" },
+        searchRoots: [],
+        runner: (cmd) => {
+          calls.push(cmd);
+          return 0;
+        },
+      });
+      expect(rc).toBe(0);
+      expect(calls[0]).toEqual(["cargo", "build", "--locked", "--release", "-p", "gfp-gpui"]);
+      expect(calls[1]).toEqual(["cargo", "build", "--locked", "--release", "-p", "gfp-estimate"]);
+      expect(calls[2]).toEqual([
+        "cargo",
+        "build",
+        "--locked",
+        "--release",
+        "-p",
+        "cad-plan",
+        "--bin",
+        "gfp-plan",
+      ]);
+      expect(calls[3]).toEqual([
+        "cargo",
+        "build",
+        "--locked",
+        "--release",
+        "-p",
+        "gfp-law",
+        "--bin",
+        "gfp-law",
+      ]);
+      expect(calls[4][0]).toBe("bun");
+      expect(calls[4][1]).toBe(join(repo, "scripts", "release", "desktop.ts"));
+      expect(calls[5][0]).toBe("powershell");
+      expect(calls[5][calls[5].length - 1]).toBe(
+        join(repo, "scripts", "release", "smoke_windows.ps1"),
+      );
+    });
   });
 });
