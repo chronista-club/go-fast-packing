@@ -49,23 +49,8 @@ pub fn open_url(url: &str) -> std::io::Result<()> {
     crate::proc::command(program).args(args).spawn().map(|_| ())
 }
 
-fn reveal_command(path: &std::path::Path, os: &str) -> (&'static str, Vec<std::ffi::OsString>) {
-    match os {
-        "windows" => (
-            "explorer.exe",
-            vec!["/select,".into(), path.as_os_str().to_owned()],
-        ),
-        "macos" => ("open", vec!["-R".into(), path.as_os_str().to_owned()]),
-        _ => (
-            "xdg-open",
-            vec![path.parent().unwrap_or(path).as_os_str().to_owned()],
-        ),
-    }
-}
-
 pub fn reveal(path: &std::path::Path) -> std::io::Result<()> {
-    let (program, args) = reveal_command(path, std::env::consts::OS);
-    crate::proc::command(program).args(args).spawn().map(|_| ())
+    gfp_desktop_core::file_manager::reveal(path)
 }
 
 /// WebView2 Runtime を確かめる（Windows のみ）。欠けていれば案内を出して `true`（= 起動をやめる）。
@@ -140,16 +125,16 @@ mod tests {
     #[test]
     fn reveal_uses_file_manager_and_preserves_the_path_as_one_argument() {
         let path = std::path::Path::new("/Box/案件 A/図面.pdf");
-        let (program, args) = reveal_command(path, "windows");
+        let (program, args) = gfp_desktop_core::file_manager::reveal_command(path, true, "windows");
         assert_eq!(program, "explorer.exe");
         assert_eq!(
             args,
             vec![
                 std::ffi::OsString::from("/select,"),
-                path.as_os_str().to_owned()
+                std::ffi::OsString::from(r"\Box\案件 A\図面.pdf"),
             ]
         );
-        let (program, args) = reveal_command(path, "macos");
+        let (program, args) = gfp_desktop_core::file_manager::reveal_command(path, true, "macos");
         assert_eq!(program, "open");
         assert_eq!(
             args,

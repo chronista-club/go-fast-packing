@@ -50,13 +50,15 @@ fn copy_pdf_checked(
         crate::sources::resolve::resolve_in_case(root, relative).map_err(anyhow::Error::msg)?;
     ensure!(
         !is_placeholder(&std::fs::symlink_metadata(path)?),
-        "未取得のPDFです。Finderでダウンロードしてください"
+        "未取得のPDFです。{}でダウンロードしてください",
+        crate::file_manager::name()
     );
     let mut input = gfp_case_store::boundary::open_read(root, Path::new(relative))?;
     let metadata = input.metadata()?;
     ensure!(
         !is_placeholder(&metadata),
-        "未取得のPDFです。Finderでダウンロードしてください"
+        "未取得のPDFです。{}でダウンロードしてください",
+        crate::file_manager::name()
     );
     ensure!(metadata.len() <= MAX_PDF, "PDFが256MiBを超えています");
     let mut output = tempfile::Builder::new()

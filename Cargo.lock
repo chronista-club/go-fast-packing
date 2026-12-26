@@ -2978,6 +2978,7 @@ dependencies = [
  "creo-ui",
  "creo-ui-gpui",
  "creo-ui-inspector",
+ "embed-resource",
  "gfp-case-store",
  "gfp-desktop-core",
  "gfp-estimate-core",

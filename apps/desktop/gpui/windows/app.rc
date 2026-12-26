@@ -1,0 +1,3 @@
+// gpui_platform_windows::platform::load_icon() はリソース ID 1 の ICON を読み込み、
+// ウィンドウクラス（タイトルバー・タスクバー・Alt+Tab）と実行ファイルアイコンに設定する。
+1 ICON "../../native/assets/icon.ico"

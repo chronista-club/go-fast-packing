@@ -127,9 +127,10 @@ mod tests {
             server["env"]["GFP_CASE_DIR"].as_str(),
             Some("/資料/案件 \"A\"")
         );
+        let expected_store = case.join("GFP").join("estimate").join("sessions.kdl");
         assert_eq!(
             server["env"]["GFP_ESTIMATE_STORE_PATH"].as_str(),
-            Some("/資料/案件 \"A\"/GFP/estimate/sessions.kdl")
+            Some(expected_store.to_string_lossy().as_ref())
         );
         assert_eq!(server["required"].as_bool(), Some(true));
         assert_eq!(server["tool_timeout_sec"].as_integer(), Some(180));

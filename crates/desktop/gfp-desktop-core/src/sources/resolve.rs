@@ -18,7 +18,8 @@ impl std::fmt::Display for ResolveError {
             Self::NotFound(p) => write!(f, "図面が見つかりません（移動 / 削除された可能性）: {p}"),
             Self::CloudPlaceholder(p) => write!(
                 f,
-                "未ダウンロードの図面です。Finder で開く（ダウンロード）と表示できます: {p}"
+                "未ダウンロードの図面です。{}（ダウンロード）と表示できます: {p}",
+                crate::file_manager::open_label()
             ),
             Self::Io(p) => write!(f, "図面を読めません: {p}"),
         }
@@ -149,7 +150,7 @@ mod tests {
         assert!(
             ResolveError::CloudPlaceholder("a.pdf".into())
                 .to_string()
-                .contains("Finder")
+                .contains(crate::file_manager::open_label())
         );
         assert!(
             ResolveError::Escapes("x".into())

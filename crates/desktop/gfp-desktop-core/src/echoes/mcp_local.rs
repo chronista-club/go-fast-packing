@@ -230,12 +230,12 @@ pub fn mcp_config_json(
             .unwrap_or_else(|_| store_dir.to_path_buf()),
         _ => store_dir.to_path_buf(),
     };
-    let temporary = support_root.join("estimate/mcp-tmp");
+    let temporary = support_root.join("estimate").join("mcp-tmp");
     // 子プロセスが継承した親シェルの GFP_ESTIMATE_* で別パスへ誤保存されないよう、各保存先を明示上書きする。
     let mut env = serde_json::json!({
         "GFP_APP_SUPPORT_DIR": support_root.to_string_lossy(),
         "GFP_ESTIMATE_STORE_PATH": store_dir.join("sessions.kdl").to_string_lossy(),
-        "GFP_ESTIMATE_DOCS_PATH": support_root.join("estimate/docs").to_string_lossy(),
+        "GFP_ESTIMATE_DOCS_PATH": support_root.join("estimate").join("docs").to_string_lossy(),
         "GFP_DELIVERY_STORE_PATH": store_dir.join("deliveries.jsonl").to_string_lossy(),
         "GFP_CASE_DIR": canonical_case.as_deref().map(|c| c.to_string_lossy()).unwrap_or_default(),
     });
@@ -659,7 +659,10 @@ mod tests {
         assert_eq!(law["type"], "stdio");
         assert_eq!(law["command"], "/b/gfp-law");
         assert_eq!(law["args"], serde_json::json!(["--mcp-stdio"]));
-        assert_eq!(law["env"]["GFP_HOURITSU_DIR"], "/s/houritsu");
+        assert_eq!(
+            law["env"]["GFP_HOURITSU_DIR"],
+            support.join("houritsu").to_string_lossy().as_ref()
+        );
     }
 
     #[test]

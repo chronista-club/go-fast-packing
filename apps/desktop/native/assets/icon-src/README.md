@@ -35,3 +35,13 @@ iconutil -c icns "$icon_tmp/icon.iconset" -o apps/desktop/native/assets/icon.icn
 
 パッケージ処理 `scripts/release/desktop.py` がこの ICNS を `.app` に同梱する。
 インストール済みアプリへ反映する場合は、アイコン更新後にアプリを再署名して再起動する。
+
+## ICO の再生成（Windows / OS 非依存）
+
+`icon.icns` を更新したら、リポジトリのルートで次を実行して Windows 用のマルチ解像度 `../icon.ico`（16 / 32 / 48 / 64 px 32-bit DIB + 256 px PNG）を再生成する。
+
+```sh
+bun scripts/brand/build-ico.ts
+```
+
+`apps/desktop/gpui/build.rs`（`windows/app.rc` のリソース ID `1`）がこの `icon.ico` を `gfp-gpui.exe` に埋め込み、エクスプローラー・タスクバー・Alt+Tab・インストーラーのアイコンとして使われる。
