@@ -27,6 +27,7 @@ use gfp_desktop_core::estimate::SessionView;
 use gfp_desktop_core::phases::PhaseFacts;
 use gfp_desktop_core::plan_view::PlanView;
 use gfp_desktop_core::sources::{FileStatus, SourcesLedger};
+use gfp_estimate_core::session::review_version::ReviewInput;
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AppContext, Bounds, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement,
@@ -36,6 +37,7 @@ use gpui::{
     div, img, point, px,
 };
 use serde_json::Value;
+use uuid::Uuid;
 
 use crate::cad_viewport::{
     CadDocumentBundle, CadFloorScene, CadGpuRenderer, CadPeekTab, CadRender3dRequest,
@@ -57,10 +59,12 @@ use crate::editor_link::{
     gfp_editor_link_config, snapshot_field_values,
 };
 use crate::estimate_model::{
-    EstimateSessionRow, EstimateTab, EstimateVersionRow, calculation_needs_review,
-    confidence_badge, estimate_new_chat_prompt, estimate_step_chat_prompt,
-    format_calculation_summary, format_jpy, format_qty, quantity_confidence_badge, short_timestamp,
-    summarize_session, summarize_takeoff,
+    EstimateSessionRow, EstimateTab, EstimateVersionRow, RestorePreviewView, ReviewPreviewView,
+    ReviewReadView, build_review_create_request, build_review_restore_request,
+    calculation_needs_review, confidence_badge, estimate_new_chat_prompt,
+    estimate_step_chat_prompt, format_calculation_summary, format_jpy, format_qty,
+    format_signed_jpy, quantity_confidence_badge, short_timestamp, summarize_session,
+    summarize_takeoff,
 };
 use crate::rack_host::{GfpRackHost, SharedGearShutdownSlot};
 use crate::runtime::{
@@ -158,6 +162,20 @@ pub struct GfpShell {
     estimate_gens: HashMap<String, u64>,
     estimate_errors: HashMap<String, String>,
     estimate_tab: EstimateTab,
+    review_states: HashMap<(String, String), ReviewReadView>,
+    review_errors: HashMap<(String, String), String>,
+    review_read_gens: HashMap<(String, String), u64>,
+    review_op_gen: u64,
+    review_busy: bool,
+    review_preview: Option<(String, String, ReviewPreviewView, Uuid)>,
+    restore_preview: Option<(String, String, RestorePreviewView, Uuid)>,
+    review_notice: Option<(bool, String, Option<String>)>,
+    review_ack_unresolved: bool,
+    review_name_input: Entity<CreoTextarea>,
+    review_reviewer_input: Entity<CreoTextarea>,
+    review_scope_input: Entity<CreoTextarea>,
+    review_comment_input: Entity<CreoTextarea>,
+    restore_reason_input: Entity<CreoTextarea>,
     cad_mode: CadViewMode,
     cad_floor: Option<String>,
     cad_label_mode: RoomLabelMode,
@@ -231,6 +249,23 @@ impl GfpShell {
                         });
                     });
                 })
+        });
+
+        let review_name_input = cx.new(|cx| {
+            CreoTextarea::new("確認版名（例: 第1回 試算確認版）", cx).with_rows(1, Some(2))
+        });
+        let review_reviewer_input = cx.new(|cx| {
+            CreoTextarea::new("確認者（本人認証ではなく入力記録）", cx).with_rows(1, Some(2))
+        });
+        let review_scope_input = cx.new(|cx| {
+            CreoTextarea::new("確認範囲（例: 1F土間コンクリート・内装概算）", cx)
+                .with_rows(1, Some(3))
+        });
+        let review_comment_input =
+            cx.new(|cx| CreoTextarea::new("コメント・条件メモ（任意）", cx).with_rows(2, Some(4)));
+        let restore_reason_input = cx.new(|cx| {
+            CreoTextarea::new("復元理由を入力（必須・新版の履歴に記録されます）", cx)
+                .with_rows(2, Some(4))
         });
 
         // バックグラウンド Tokio ランタイムからのイベントを GPUI スレッドで受信
@@ -330,6 +365,20 @@ impl GfpShell {
             estimate_gens: HashMap::new(),
             estimate_errors: HashMap::new(),
             estimate_tab: EstimateTab::Takeoff,
+            review_states: HashMap::new(),
+            review_errors: HashMap::new(),
+            review_read_gens: HashMap::new(),
+            review_op_gen: 0,
+            review_busy: false,
+            review_preview: None,
+            restore_preview: None,
+            review_notice: None,
+            review_ack_unresolved: false,
+            review_name_input,
+            review_reviewer_input,
+            review_scope_input,
+            review_comment_input,
+            restore_reason_input,
             cad_mode: CadViewMode::Plan2d,
             cad_floor: None,
             cad_label_mode: RoomLabelMode::Hybrid,
@@ -378,7 +427,7 @@ impl GfpShell {
     fn apply_runtime_event(
         &mut self,
         event: RuntimeEvent,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         match event {
@@ -413,6 +462,9 @@ impl GfpShell {
                 self.conversations = conversations;
                 if let Some(pid) = active_project_id {
                     self.expanded_projects.insert(pid.clone());
+                    if self.active_project_id.as_deref() != Some(pid.as_str()) {
+                        self.reset_review_drafts(window, cx);
+                    }
                     self.active_project_id = Some(pid);
                 }
             }
@@ -515,8 +567,26 @@ impl GfpShell {
                 self.estimate_archived.insert(project_id.clone(), archived);
                 self.estimate_historical
                     .insert(project_id.clone(), historical);
+                if historical {
+                    self.review_preview = None;
+                    self.restore_preview = None;
+                }
                 if let Some(s) = session {
+                    let sid = s.id.clone();
                     self.estimate_active.insert(project_id.clone(), *s);
+                    let key = (project_id.clone(), sid.clone());
+                    let next_gen = self
+                        .review_read_gens
+                        .get(&key)
+                        .copied()
+                        .unwrap_or(0)
+                        .saturating_add(1);
+                    self.review_read_gens.insert(key, next_gen);
+                    self.runtime.send(RuntimeCmd::LoadReviewState {
+                        project_id: project_id.clone(),
+                        session_id: sid,
+                        generation: next_gen,
+                    });
                 } else {
                     self.estimate_active.remove(&project_id);
                 }
@@ -524,6 +594,118 @@ impl GfpShell {
                     self.estimate_errors.insert(project_id, err);
                 } else {
                     self.estimate_errors.remove(&project_id);
+                }
+            }
+            RuntimeEvent::ReviewStateLoaded {
+                project_id,
+                session_id,
+                generation,
+                state,
+                error,
+            } => {
+                let key = (project_id, session_id);
+                if generation < self.review_read_gens.get(&key).copied().unwrap_or(0) {
+                    return;
+                }
+                if let Some(s) = state {
+                    let cur_rev = s.current.revision;
+                    if self
+                        .review_preview
+                        .as_ref()
+                        .is_some_and(|(p, sid, prev, _)| {
+                            p == &key.0 && sid == &key.1 && prev.current.revision != cur_rev
+                        })
+                    {
+                        self.review_preview = None;
+                    }
+                    if self
+                        .restore_preview
+                        .as_ref()
+                        .is_some_and(|(p, sid, prev, _)| {
+                            p == &key.0 && sid == &key.1 && prev.current.revision != cur_rev
+                        })
+                    {
+                        self.restore_preview = None;
+                    }
+                    self.review_states.insert(key.clone(), *s);
+                } else {
+                    self.review_states.remove(&key);
+                }
+                if let Some(err) = error {
+                    self.review_errors.insert(key, err);
+                } else {
+                    self.review_errors.remove(&key);
+                }
+            }
+            RuntimeEvent::ReviewPreviewLoaded {
+                project_id,
+                session_id,
+                generation,
+                preview,
+                error,
+            } => {
+                if generation != self.review_op_gen {
+                    return;
+                }
+                self.review_busy = false;
+                if let Some(p) = preview {
+                    self.review_preview = Some((project_id, session_id, *p, Uuid::now_v7()));
+                    self.review_notice = None;
+                } else if let Some(err) = error {
+                    self.review_preview = None;
+                    self.review_notice = Some((true, err, None));
+                }
+            }
+            RuntimeEvent::RestorePreviewLoaded {
+                project_id,
+                session_id,
+                generation,
+                preview,
+                error,
+            } => {
+                if generation != self.review_op_gen {
+                    return;
+                }
+                self.review_busy = false;
+                if let Some(p) = preview {
+                    self.restore_preview = Some((project_id, session_id, *p, Uuid::now_v7()));
+                    self.review_notice = None;
+                } else if let Some(err) = error {
+                    self.restore_preview = None;
+                    self.review_notice = Some((true, err, None));
+                }
+            }
+            RuntimeEvent::ReviewActionCompleted {
+                project_id: _,
+                session_id: _,
+                generation,
+                ok,
+                message,
+                exported_path,
+            } => {
+                if generation != self.review_op_gen {
+                    return;
+                }
+                self.review_busy = false;
+                if ok {
+                    if exported_path.is_none() {
+                        // 保存・復元成功時のみプレビューと入力欄をクリア（失敗時は同一 operation_id で再送可能に保持）
+                        self.review_preview = None;
+                        self.restore_preview = None;
+                        self.review_ack_unresolved = false;
+                        for input in [
+                            &self.review_name_input,
+                            &self.review_reviewer_input,
+                            &self.review_scope_input,
+                            &self.review_comment_input,
+                            &self.restore_reason_input,
+                        ] {
+                            input.update(cx, |ta, cx| ta.set_text("", window, cx));
+                        }
+                    }
+                    self.review_notice = Some((false, message, exported_path));
+                } else {
+                    self.review_notice = Some((true, message, None));
                 }
             }
             RuntimeEvent::DriveStatusLoaded { status } => {
@@ -633,22 +815,30 @@ impl GfpShell {
         composer_mode_of(busy, self.active_engine(), stopping)
     }
 
-    fn select_project(&mut self, project_id: String, cx: &mut Context<Self>) {
+    fn select_project(&mut self, project_id: String, window: &mut Window, cx: &mut Context<Self>) {
         self.expanded_projects.insert(project_id.clone());
         if self.active_project_id.as_deref() == Some(project_id.as_str()) {
             cx.notify();
             return;
         }
         self.expanded_action_trees.clear();
+        self.reset_review_drafts(window, cx);
         self.reset_cad_for_project(&project_id, cx);
         self.active_project_id = Some(project_id.clone());
         self.runtime.send(RuntimeCmd::AttachProject { project_id });
         cx.notify();
     }
 
-    fn select_conversation(&mut self, project_id: String, key: String, cx: &mut Context<Self>) {
+    fn select_conversation(
+        &mut self,
+        project_id: String,
+        key: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.expanded_projects.insert(project_id.clone());
         if self.active_project_id.as_deref() != Some(project_id.as_str()) {
+            self.reset_review_drafts(window, cx);
             self.reset_cad_for_project(&project_id, cx);
             self.active_project_id = Some(project_id.clone());
         }
@@ -2172,8 +2362,8 @@ impl GfpShell {
                                     .rounded(px(5.0))
                                     .when(selected, |el| el.bg(to_rgba(theme.surface_bg_emphasis)))
                                     .cursor_pointer()
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.select_project(pid.clone(), cx);
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.select_project(pid.clone(), window, cx);
                                     }))
                                     .child(
                                         div()
@@ -2273,13 +2463,16 @@ impl GfpShell {
                                                         row.bg(to_rgba(theme.brand_primary_subtle))
                                                     })
                                                     .cursor_pointer()
-                                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                                        this.select_conversation(
-                                                            c_pid.clone(),
-                                                            c_key.clone(),
-                                                            cx,
-                                                        );
-                                                    }))
+                                                    .on_click(cx.listener(
+                                                        move |this, _, window, cx| {
+                                                            this.select_conversation(
+                                                                c_pid.clone(),
+                                                                c_key.clone(),
+                                                                window,
+                                                                cx,
+                                                            );
+                                                        },
+                                                    ))
                                                     .child(
                                                         div()
                                                             .flex_shrink_0()
@@ -2886,8 +3079,9 @@ impl GfpShell {
                                     CreoButtonVariant::Ghost
                                 })
                                 .size(CreoButtonSize::S)
-                                .on_click(cx.listener(move |this, _, _, _| {
+                                .on_click(cx.listener(move |this, _, window, cx| {
                                     if let Some(pid) = pid_sel.clone() {
+                                        this.reset_review_drafts(window, cx);
                                         this.runtime.send(RuntimeCmd::LoadEstimate {
                                             project_id: pid,
                                             session_id: Some(sid.clone()),
@@ -2938,8 +3132,9 @@ impl GfpShell {
                                     CreoButtonVariant::Ghost
                                 })
                                 .size(CreoButtonSize::S)
-                                .on_click(cx.listener(move |this, _, _, _| {
+                                .on_click(cx.listener(move |this, _, window, cx| {
                                     if let Some(pid) = pid_ver.clone() {
+                                        this.reset_review_drafts(window, cx);
                                         this.runtime.send(RuntimeCmd::LoadEstimate {
                                             project_id: pid,
                                             session_id: sid_ver.clone(),
@@ -2954,10 +3149,20 @@ impl GfpShell {
             .when(active_session.is_some(), |el| {
                 let sum = summary.clone().unwrap_or_default();
                 let takeoff = takeoff_summary.clone().unwrap_or_default();
+                let review_count = project_id
+                    .as_deref()
+                    .zip(active_session.as_ref().map(|s| s.id.as_str()))
+                    .and_then(|(pid, sid)| {
+                        self.review_states
+                            .get(&(pid.to_string(), sid.to_string()))
+                            .map(|r| r.versions.len())
+                    })
+                    .unwrap_or(0);
                 el.child(
                     div()
                         .flex()
                         .items_center()
+                        .flex_wrap()
                         .gap(logical_px(6.0))
                         .px(logical_px(16.0))
                         .py(logical_px(8.0))
@@ -2970,6 +3175,7 @@ impl GfpShell {
                                 EstimateTab::Confirmations => sum.pending_confirmations,
                                 EstimateTab::Flags => sum.flag_count,
                                 EstimateTab::Premises => sum.premise_count,
+                                EstimateTab::Reviews => review_count,
                             };
                             let active = active_tab == tab;
                             CreoButton::new(
@@ -3589,9 +3795,823 @@ impl GfpShell {
                                                 }),
                                         )
                                 })),
+                            EstimateTab::Reviews => {
+                                let pid = project_id.clone().unwrap_or_default();
+                                el.child(self.render_estimate_reviews_tab(
+                                    &pid,
+                                    &session.id,
+                                    historical,
+                                    theme,
+                                    cx,
+                                ))
+                            }
                         }
                     }),
             )
+    }
+
+    fn reset_review_drafts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.review_op_gen = self.review_op_gen.saturating_add(1);
+        self.review_busy = false;
+        self.review_preview = None;
+        self.restore_preview = None;
+        self.review_notice = None;
+        self.review_ack_unresolved = false;
+        for input in [
+            &self.review_name_input,
+            &self.review_reviewer_input,
+            &self.review_scope_input,
+            &self.review_comment_input,
+            &self.restore_reason_input,
+        ] {
+            input.update(cx, |ta, cx| ta.set_text("", window, cx));
+        }
+    }
+
+    fn current_review_input(&self, cx: &Context<Self>) -> ReviewInput {
+        ReviewInput {
+            name: self.review_name_input.read(cx).text().trim().into(),
+            reviewer: self.review_reviewer_input.read(cx).text().trim().into(),
+            scope: self.review_scope_input.read(cx).text().trim().into(),
+            comment: self.review_comment_input.read(cx).text().trim().into(),
+            acknowledged_unresolved: self.review_ack_unresolved,
+        }
+    }
+
+    fn render_estimate_reviews_tab(
+        &mut self,
+        project_id: &str,
+        session_id: &str,
+        historical: bool,
+        theme: &CreoTheme,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let key = (project_id.to_string(), session_id.to_string());
+        let state = self.review_states.get(&key).cloned();
+        let read_err = self.review_errors.get(&key).cloned();
+        let busy = self.review_busy;
+        let ack = self.review_ack_unresolved;
+        let notice = self.review_notice.clone();
+
+        let active_review_preview = (!historical)
+            .then(|| {
+                self.review_preview
+                    .as_ref()
+                    .filter(|(p, s, _, _)| p == project_id && s == session_id)
+                    .cloned()
+            })
+            .flatten();
+        let active_restore_preview = (!historical)
+            .then(|| {
+                self.restore_preview
+                    .as_ref()
+                    .filter(|(p, s, _, _)| p == project_id && s == session_id)
+                    .cloned()
+            })
+            .flatten();
+        let current_input = self.current_review_input(cx);
+
+        let pid_str = project_id.to_string();
+        let sid_str = session_id.to_string();
+        let pid_prev = pid_str.clone();
+        let sid_prev = sid_str.clone();
+        let pid_finder = pid_str.clone();
+
+        let has_history = state.as_ref().is_some_and(|s| !s.history.is_empty());
+
+        div()
+            .flex()
+            .flex_col()
+            .gap(logical_px(16.0))
+            // U10 免責注記
+            .child(
+                div()
+                    .px(logical_px(12.0))
+                    .py(logical_px(8.0))
+                    .rounded(logical_px(6.0))
+                    .border_1()
+                    .border_color(to_rgba(theme.surface_border_subtle))
+                    .bg(to_rgba(theme.surface_bg_subtle))
+                    .text_size(logical_px(11.0))
+                    .text_color(to_rgba(theme.text_secondary))
+                    .child(
+                        "確認版の記録は「確認者の入力記録・条件付きスナップショット」であり、未解決事項の解消・数量確定・金額確定・有資格者の設計承認を意味しません。復元は旧履歴や採用 PDF を消さず、新しい保存版として記録します。",
+                    ),
+            )
+            // 読取エラー
+            .when_some(read_err, |d, err| {
+                d.child(
+                    div()
+                        .px(logical_px(12.0))
+                        .py(logical_px(8.0))
+                        .rounded(logical_px(6.0))
+                        .bg(to_rgba(theme.semantic_error_subtle))
+                        .text_size(logical_px(12.0))
+                        .text_color(to_rgba(theme.semantic_error_text))
+                        .child(err),
+                )
+            })
+            // アクション通知（保存・復元・CSV出力）
+            .when_some(notice, |d, (is_err, msg, exported_path)| {
+                let pid_f = pid_finder.clone();
+                d.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(logical_px(8.0))
+                        .px(logical_px(12.0))
+                        .py(logical_px(8.0))
+                        .rounded(logical_px(6.0))
+                        .border_1()
+                        .border_color(to_rgba(theme.surface_border_subtle))
+                        .bg(if is_err {
+                            to_rgba(theme.semantic_error_subtle)
+                        } else {
+                            to_rgba(theme.surface_bg_subtle)
+                        })
+                        .child(
+                            div()
+                                .text_size(logical_px(12.0))
+                                .text_color(if is_err {
+                                    to_rgba(theme.semantic_error_text)
+                                } else {
+                                    to_rgba(theme.text_primary)
+                                })
+                                .child(msg),
+                        )
+                        .when_some(exported_path, |row, rel| {
+                            row.child(
+                                CreoButton::new("review-open-csv-finder", "Finder で開く")
+                                    .variant(CreoButtonVariant::Ghost)
+                                    .size(CreoButtonSize::S)
+                                    .on_click(cx.listener(move |this, _, _, _| {
+                                        this.runtime.send(RuntimeCmd::RevealInFinder {
+                                            project_id: pid_f.clone(),
+                                            rel_path: rel.clone(),
+                                        });
+                                    })),
+                            )
+                        }),
+                )
+            })
+            // セクション 1: 新しい確認版を保存（2 ステップ: プレビュー → 確定保存）
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(logical_px(8.0))
+                    .child(
+                        div()
+                            .pb(logical_px(4.0))
+                            .border_b_1()
+                            .border_color(to_rgba(theme.surface_border_subtle))
+                            .text_size(logical_px(12.0))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(to_rgba(theme.text_secondary))
+                            .child("新しい確認版を保存（条件付きスナップショット）"),
+                    )
+                    .when(historical, |d| {
+                        d.child(
+                            div()
+                                .text_size(logical_px(11.0))
+                                .text_color(to_rgba(theme.semantic_error_text))
+                                .child(
+                                    "過去版を閲覧中（読取専用）のため、確認版の保存と復元は実行できません。上部の「最新版へ戻る」から最新版へ戻ってください。",
+                                ),
+                        )
+                    })
+                    .when(!historical && !has_history, |d| {
+                        d.child(
+                            div()
+                                .text_size(logical_px(11.0))
+                                .text_color(to_rgba(theme.text_tertiary))
+                                .child(
+                                    "※ この積算案はまだ保存履歴が記録されていないため、確認版の保存・過去版復元を行うには先に積算案を 1 回以上更新・保存してください。",
+                                ),
+                        )
+                    })
+                    .when(!historical, |sec| {
+                        sec.child(self.review_name_input.clone())
+                            .child(self.review_reviewer_input.clone())
+                            .child(self.review_scope_input.clone())
+                            .child(self.review_comment_input.clone())
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .flex_wrap()
+                                    .gap(logical_px(8.0))
+                                    .child(
+                                        CreoButton::new(
+                                            "review-ack-toggle",
+                                            if ack {
+                                                "[✓] 未解決事項を含む条件付き確認であることを承知する"
+                                            } else {
+                                                "[ ] 未解決事項を含む条件付き確認であることを承知する"
+                                            },
+                                        )
+                                        .variant(CreoButtonVariant::Ghost)
+                                        .size(CreoButtonSize::S)
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.review_ack_unresolved = !this.review_ack_unresolved;
+                                            this.review_preview = None;
+                                            cx.notify();
+                                        })),
+                                    )
+                                    .child(
+                                        CreoButton::new(
+                                            "review-preview-btn",
+                                            if busy {
+                                                "処理中…"
+                                            } else {
+                                                "保存前プレビューを確認"
+                                            },
+                                        )
+                                        .variant(if busy || !has_history {
+                                            CreoButtonVariant::Ghost
+                                        } else {
+                                            CreoButtonVariant::Primary
+                                        })
+                                        .size(CreoButtonSize::S)
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            if this.review_busy
+                                                || !has_history
+                                                || this
+                                                    .estimate_historical
+                                                    .get(&pid_prev)
+                                                    .copied()
+                                                    .unwrap_or(false)
+                                            {
+                                                return;
+                                            }
+                                            let input = this.current_review_input(cx);
+                                            this.review_op_gen =
+                                                this.review_op_gen.saturating_add(1);
+                                            this.review_busy = true;
+                                            this.review_notice = None;
+                                            this.runtime.send(RuntimeCmd::PreviewReviewVersion {
+                                                project_id: pid_prev.clone(),
+                                                session_id: sid_prev.clone(),
+                                                input,
+                                                generation: this.review_op_gen,
+                                            });
+                                            cx.notify();
+                                        })),
+                                    ),
+                            )
+                    })
+                    // 確認版プレビュー確認ボックス
+                    .when_some(active_review_preview, |d, (p_pid, p_sid, preview, op_id)| {
+                        let short_digest: String = preview.digest.chars().take(12).collect();
+                        let input_diverged = current_input != preview.input;
+                        let unresolved_items: Vec<String> = preview
+                            .summary
+                            .issues
+                            .iter()
+                            .take(5)
+                            .map(|iss| format!("・[{}] {}", iss.kind, iss.message))
+                            .collect();
+                        let extra_issues = preview.summary.issues.len().saturating_sub(5);
+                        let preview_for_commit = preview.clone();
+                        d.child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(logical_px(6.0))
+                                .p(logical_px(12.0))
+                                .rounded(logical_px(6.0))
+                                .border_1()
+                                .border_color(to_rgba(theme.surface_border_subtle))
+                                .bg(to_rgba(theme.surface_bg_subtle))
+                                .child(
+                                    div()
+                                        .text_size(logical_px(12.0))
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_color(to_rgba(theme.text_primary))
+                                        .child(format!(
+                                            "保存前プレビュー: {}（元保存版 v{} / 合計 {}）",
+                                            preview.input.name,
+                                            preview.source.revision,
+                                            format_jpy(preview.summary.total),
+                                        )),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(logical_px(11.0))
+                                        .text_color(to_rgba(theme.text_secondary))
+                                        .child(format!(
+                                            "確認者: {} · 範囲: {} · 明細 {} 件 · 未解決事項 {} 件 · digest {short_digest}…",
+                                            preview.input.reviewer,
+                                            preview.input.scope,
+                                            preview.summary.rows.len(),
+                                            preview.summary.issues.len(),
+                                        )),
+                                )
+                                .when(!unresolved_items.is_empty(), |box_el| {
+                                    box_el.child(
+                                        div()
+                                            .flex()
+                                            .flex_col()
+                                            .gap(logical_px(2.0))
+                                            .text_size(logical_px(11.0))
+                                            .text_color(to_rgba(theme.text_tertiary))
+                                            .children(unresolved_items)
+                                            .when(extra_issues > 0, |l| {
+                                                l.child(format!("…ほか {extra_issues} 件"))
+                                            }),
+                                    )
+                                })
+                                .when(input_diverged, |box_el| {
+                                    box_el.child(
+                                        div()
+                                            .text_size(logical_px(11.0))
+                                            .text_color(to_rgba(theme.semantic_error_text))
+                                            .child(
+                                                "入力内容がプレビュー取得時から変更されています。もう一度「保存前プレビューを確認」を押してください。",
+                                            ),
+                                    )
+                                })
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(logical_px(8.0))
+                                        .child(
+                                            CreoButton::new(
+                                                "review-commit-btn",
+                                                if busy {
+                                                    "保存中…"
+                                                } else {
+                                                    "この内容で確認版を保存"
+                                                },
+                                            )
+                                            .variant(if busy || input_diverged {
+                                                CreoButtonVariant::Ghost
+                                            } else {
+                                                CreoButtonVariant::Primary
+                                            })
+                                            .size(CreoButtonSize::S)
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                if this.review_busy
+                                                    || this
+                                                        .estimate_historical
+                                                        .get(&p_pid)
+                                                        .copied()
+                                                        .unwrap_or(false)
+                                                {
+                                                    return;
+                                                }
+                                                if this.current_review_input(cx)
+                                                    != preview_for_commit.input
+                                                {
+                                                    this.review_notice = Some((
+                                                        true,
+                                                        "入力内容が変更されています。もう一度「保存前プレビューを確認」を押してください。".into(),
+                                                        None,
+                                                    ));
+                                                    cx.notify();
+                                                    return;
+                                                }
+                                                match build_review_create_request(
+                                                    &preview_for_commit,
+                                                    op_id,
+                                                ) {
+                                                    Ok(req) => {
+                                                        this.review_op_gen =
+                                                            this.review_op_gen.saturating_add(1);
+                                                        this.review_busy = true;
+                                                        this.review_notice = None;
+                                                        this.runtime.send(
+                                                            RuntimeCmd::CommitReviewVersion {
+                                                                project_id: p_pid.clone(),
+                                                                session_id: p_sid.clone(),
+                                                                request: Box::new(req),
+                                                                generation: this.review_op_gen,
+                                                            },
+                                                        );
+                                                    }
+                                                    Err(err) => {
+                                                        this.review_notice =
+                                                            Some((true, err, None));
+                                                    }
+                                                }
+                                                cx.notify();
+                                            })),
+                                        )
+                                        .child(
+                                            CreoButton::new("review-cancel-btn", "キャンセル")
+                                                .variant(CreoButtonVariant::Ghost)
+                                                .size(CreoButtonSize::S)
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.review_preview = None;
+                                                    cx.notify();
+                                                })),
+                                        ),
+                                ),
+                        )
+                    }),
+            )
+            // セクション 2: 確認版一覧 & 確認版 CSV 出力
+            .child({
+                let versions = state
+                    .as_ref()
+                    .map(|s| s.versions.clone())
+                    .unwrap_or_default();
+                let pid_list = pid_str.clone();
+                let sid_list = sid_str.clone();
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(logical_px(4.0))
+                    .child(
+                        div()
+                            .pb(logical_px(4.0))
+                            .border_b_1()
+                            .border_color(to_rgba(theme.surface_border_subtle))
+                            .text_size(logical_px(12.0))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(to_rgba(theme.text_secondary))
+                            .child(format!("保存済みの確認版（{} 件）", versions.len())),
+                    )
+                    .when(versions.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .py(logical_px(6.0))
+                                .text_size(logical_px(12.0))
+                                .text_color(to_rgba(theme.text_tertiary))
+                                .child("保存済みの確認版はまだありません。"),
+                        )
+                    })
+                    .children(versions.into_iter().rev().enumerate().map(|(i, v)| {
+                        let ts = short_timestamp(&v.created_at.to_rfc3339());
+                        let pid_csv = pid_list.clone();
+                        let sid_csv = sid_list.clone();
+                        let pid_view = pid_list.clone();
+                        let sid_view = sid_list.clone();
+                        let vid = v.id;
+                        let src_rev = v.source.revision;
+                        div()
+                            .id(SharedString::from(format!("est-rev-ver-{i}")))
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(logical_px(8.0))
+                            .py(logical_px(8.0))
+                            .border_b_1()
+                            .border_color(to_rgba(theme.surface_border_subtle))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(logical_px(2.0))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap(logical_px(8.0))
+                                            .text_size(logical_px(12.0))
+                                            .child(
+                                                div()
+                                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                    .text_color(to_rgba(theme.text_primary))
+                                                    .child(v.input.name.clone()),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_size(logical_px(11.0))
+                                                    .text_color(to_rgba(theme.text_secondary))
+                                                    .child(format!(
+                                                        "元保存版 v{} · {} · {ts}",
+                                                        v.source.revision,
+                                                        format_jpy(v.summary.total),
+                                                    )),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(logical_px(11.0))
+                                            .text_color(to_rgba(theme.text_tertiary))
+                                            .child(format!(
+                                                "確認者: {} · 範囲: {} · 未解決 {} 件{}",
+                                                v.input.reviewer,
+                                                v.input.scope,
+                                                v.summary.issues.len(),
+                                                if v.input.comment.trim().is_empty() {
+                                                    String::new()
+                                                } else {
+                                                    format!(" · {}", v.input.comment.trim())
+                                                }
+                                            )),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(logical_px(6.0))
+                                    .child(
+                                        CreoButton::new(
+                                            SharedString::from(format!("est-rev-view-{i}")),
+                                            "元版を閲覧",
+                                        )
+                                        .variant(CreoButtonVariant::Ghost)
+                                        .size(CreoButtonSize::S)
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            this.reset_review_drafts(window, cx);
+                                            this.runtime.send(RuntimeCmd::LoadEstimate {
+                                                project_id: pid_view.clone(),
+                                                session_id: Some(sid_view.clone()),
+                                                revision: Some(src_rev),
+                                            });
+                                        })),
+                                    )
+                                    .child(
+                                        CreoButton::new(
+                                            SharedString::from(format!("est-rev-csv-{i}")),
+                                            "確認版 CSV 出力",
+                                        )
+                                        .variant(CreoButtonVariant::Ghost)
+                                        .size(CreoButtonSize::S)
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            if this.review_busy {
+                                                return;
+                                            }
+                                            this.review_op_gen =
+                                                this.review_op_gen.saturating_add(1);
+                                            this.review_busy = true;
+                                            this.review_notice = None;
+                                            this.runtime.send(RuntimeCmd::ExportReviewCsv {
+                                                project_id: pid_csv.clone(),
+                                                session_id: sid_csv.clone(),
+                                                version_id: vid,
+                                                generation: this.review_op_gen,
+                                            });
+                                            cx.notify();
+                                        })),
+                                    ),
+                            )
+                    }))
+            })
+            // セクション 3: 採用済み履歴 & 過去版からの復元（2 ステップ: 差分プレビュー → 理由入力・復元）
+            .child({
+                let cur_rev = state.as_ref().map_or(0, |s| s.current.revision);
+                let history = state
+                    .as_ref()
+                    .map(|s| s.history.clone())
+                    .unwrap_or_default();
+                let pid_hist = pid_str;
+                let sid_hist = sid_str;
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(logical_px(6.0))
+                    .child(
+                        div()
+                            .pb(logical_px(4.0))
+                            .border_b_1()
+                            .border_color(to_rgba(theme.surface_border_subtle))
+                            .text_size(logical_px(12.0))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(to_rgba(theme.text_secondary))
+                            .child(format!("採用済み履歴と過去版からの復元（{} 版）", history.len())),
+                    )
+                    .when(history.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .py(logical_px(6.0))
+                                .text_size(logical_px(12.0))
+                                .text_color(to_rgba(theme.text_tertiary))
+                                .child("採用済み履歴はまだありません。"),
+                        )
+                    })
+                    // 復元差分プレビューボックス
+                    .when_some(active_restore_preview, |d, (r_pid, r_sid, preview, op_id)| {
+                        let preview_for_commit = preview.clone();
+                        let changed = if preview.changed_fields.is_empty() {
+                            "差分なし".to_string()
+                        } else {
+                            preview.changed_fields.join(" / ")
+                        };
+                        let retained = preview.retained_fields.join(" / ");
+                        d.child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(logical_px(6.0))
+                                .p(logical_px(12.0))
+                                .rounded(logical_px(6.0))
+                                .border_1()
+                                .border_color(to_rgba(theme.surface_border_subtle))
+                                .bg(to_rgba(theme.surface_bg_subtle))
+                                .child(
+                                    div()
+                                        .text_size(logical_px(12.0))
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_color(to_rgba(theme.text_primary))
+                                        .child(format!(
+                                            "復元プレビュー: v{} → 新版（現在 v{} の次版として記録）",
+                                            preview.source.revision, preview.current.revision
+                                        )),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(logical_px(11.0))
+                                        .text_color(to_rgba(theme.text_secondary))
+                                        .child(format!(
+                                            "試算合計: {} → {}（差額 {}）",
+                                            format_jpy(preview.before.total),
+                                            format_jpy(preview.after.total),
+                                            format_signed_jpy(preview.difference),
+                                        )),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(logical_px(11.0))
+                                        .text_color(to_rgba(theme.text_secondary))
+                                        .child(format!("変わる項目: {changed}")),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(logical_px(11.0))
+                                        .text_color(to_rgba(theme.text_tertiary))
+                                        .child(format!("そのまま保持される項目: {retained}")),
+                                )
+                                .child(self.restore_reason_input.clone())
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(logical_px(8.0))
+                                        .child(
+                                            CreoButton::new(
+                                                "restore-commit-btn",
+                                                if busy {
+                                                    "復元中…"
+                                                } else {
+                                                    "理由を記録して新しい版として復元"
+                                                },
+                                            )
+                                            .variant(CreoButtonVariant::Primary)
+                                            .size(CreoButtonSize::S)
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                if this.review_busy
+                                                    || this
+                                                        .estimate_historical
+                                                        .get(&r_pid)
+                                                        .copied()
+                                                        .unwrap_or(false)
+                                                {
+                                                    return;
+                                                }
+                                                let reason = this
+                                                    .restore_reason_input
+                                                    .read(cx)
+                                                    .text()
+                                                    .to_string();
+                                                match build_review_restore_request(
+                                                    &preview_for_commit,
+                                                    &reason,
+                                                    op_id,
+                                                ) {
+                                                    Ok(req) => {
+                                                        this.review_op_gen =
+                                                            this.review_op_gen.saturating_add(1);
+                                                        this.review_busy = true;
+                                                        this.review_notice = None;
+                                                        this.runtime.send(
+                                                            RuntimeCmd::CommitRestoreVersion {
+                                                                project_id: r_pid.clone(),
+                                                                session_id: r_sid.clone(),
+                                                                request: Box::new(req),
+                                                                generation: this.review_op_gen,
+                                                            },
+                                                        );
+                                                    }
+                                                    Err(err) => {
+                                                        this.review_notice =
+                                                            Some((true, err, None));
+                                                    }
+                                                }
+                                                cx.notify();
+                                            })),
+                                        )
+                                        .child(
+                                            CreoButton::new("restore-cancel-btn", "キャンセル")
+                                                .variant(CreoButtonVariant::Ghost)
+                                                .size(CreoButtonSize::S)
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.restore_preview = None;
+                                                    cx.notify();
+                                                })),
+                                        ),
+                                ),
+                        )
+                    })
+                    .children(history.into_iter().enumerate().map(|(i, h)| {
+                        let rev = h.source.revision;
+                        let is_current = rev == cur_rev;
+                        let short_sha: String = h.source.sha256.chars().take(8).collect();
+                        let pid_v = pid_hist.clone();
+                        let sid_v = sid_hist.clone();
+                        let pid_r = pid_hist.clone();
+                        let sid_r = sid_hist.clone();
+                        let source_for_restore = h.source;
+                        div()
+                            .id(SharedString::from(format!("est-hist-row-{i}")))
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .py(logical_px(6.0))
+                            .border_b_1()
+                            .border_color(to_rgba(theme.surface_border_subtle))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(logical_px(8.0))
+                                    .text_size(logical_px(12.0))
+                                    .child(
+                                        div()
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .text_color(to_rgba(theme.text_primary))
+                                            .child(if is_current {
+                                                format!("v{rev}（現在版）")
+                                            } else {
+                                                format!("v{rev}")
+                                            }),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_color(to_rgba(theme.text_secondary))
+                                            .child(format_jpy(h.total)),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(logical_px(10.0))
+                                            .text_color(to_rgba(theme.text_tertiary))
+                                            .child(format!("sha256:{short_sha}")),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(logical_px(6.0))
+                                    .child(
+                                        CreoButton::new(
+                                            SharedString::from(format!("est-hist-view-{i}")),
+                                            if is_current { "現在版を表示" } else { "閲覧（読取専用）" },
+                                        )
+                                        .variant(CreoButtonVariant::Ghost)
+                                        .size(CreoButtonSize::S)
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            this.reset_review_drafts(window, cx);
+                                            this.runtime.send(RuntimeCmd::LoadEstimate {
+                                                project_id: pid_v.clone(),
+                                                session_id: Some(sid_v.clone()),
+                                                revision: if is_current { None } else { Some(rev) },
+                                            });
+                                        })),
+                                    )
+                                    .when(!historical && !is_current && rev < cur_rev, |row| {
+                                        row.child(
+                                            CreoButton::new(
+                                                SharedString::from(format!("est-hist-rest-{i}")),
+                                                "復元差分をプレビュー",
+                                            )
+                                            .variant(CreoButtonVariant::Ghost)
+                                            .size(CreoButtonSize::S)
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                if this.review_busy
+                                                    || this
+                                                        .estimate_historical
+                                                        .get(&pid_r)
+                                                        .copied()
+                                                        .unwrap_or(false)
+                                                {
+                                                    return;
+                                                }
+                                                this.review_op_gen =
+                                                    this.review_op_gen.saturating_add(1);
+                                                this.review_busy = true;
+                                                this.review_notice = None;
+                                                this.runtime.send(
+                                                    RuntimeCmd::PreviewRestoreVersion {
+                                                        project_id: pid_r.clone(),
+                                                        session_id: sid_r.clone(),
+                                                        source: source_for_restore.clone(),
+                                                        generation: this.review_op_gen,
+                                                    },
+                                                );
+                                                cx.notify();
+                                            })),
+                                        )
+                                    }),
+                            )
+                    }))
+            })
     }
 
     fn render_sources_stage(

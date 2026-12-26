@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use gfp_case_store::review_versions::Query as ReviewQuery;
 use gfp_desktop_core::box_case::Prepared as PreparedCase;
 use gfp_desktop_core::box_drive;
 use gfp_desktop_core::creo::{self, Atlas as CreoAtlas, connection::Service as CreoService};
@@ -28,11 +29,16 @@ use gfp_desktop_core::estimate_workspace;
 use gfp_desktop_core::phases::{self, PhaseFacts};
 use gfp_desktop_core::plan_view::{self, PlanView};
 use gfp_desktop_core::sources::{self, SourcesLedger};
+use gfp_estimate_core::session::review_version::{ReviewInput, SavedSource};
+use gfp_estimate_core::update::UpdateRequest;
 use tokio::sync::{Mutex, mpsc};
+use uuid::Uuid;
 
 use crate::cad_viewport::{self, CadDocumentBundle};
 use crate::chat_model::{ConversationSummary, GfpTheme, parse_engine_str};
-use crate::estimate_model::{EstimateSessionRow, EstimateVersionRow};
+use crate::estimate_model::{
+    EstimateSessionRow, EstimateVersionRow, RestorePreviewView, ReviewPreviewView, ReviewReadView,
+};
 
 #[derive(Debug, Clone, Default)]
 pub struct DriveRootStatus {
@@ -81,6 +87,41 @@ pub enum RuntimeCmd {
         project_id: String,
         session_id: Option<String>,
         revision: Option<u64>,
+    },
+    LoadReviewState {
+        project_id: String,
+        session_id: String,
+        generation: u64,
+    },
+    PreviewReviewVersion {
+        project_id: String,
+        session_id: String,
+        input: ReviewInput,
+        generation: u64,
+    },
+    CommitReviewVersion {
+        project_id: String,
+        session_id: String,
+        request: Box<UpdateRequest>,
+        generation: u64,
+    },
+    ExportReviewCsv {
+        project_id: String,
+        session_id: String,
+        version_id: Uuid,
+        generation: u64,
+    },
+    PreviewRestoreVersion {
+        project_id: String,
+        session_id: String,
+        source: SavedSource,
+        generation: u64,
+    },
+    CommitRestoreVersion {
+        project_id: String,
+        session_id: String,
+        request: Box<UpdateRequest>,
+        generation: u64,
     },
     ScanSources {
         project_id: String,
@@ -191,6 +232,35 @@ pub enum RuntimeEvent {
         archived: bool,
         historical: bool,
         error: Option<String>,
+    },
+    ReviewStateLoaded {
+        project_id: String,
+        session_id: String,
+        generation: u64,
+        state: Option<Box<ReviewReadView>>,
+        error: Option<String>,
+    },
+    ReviewPreviewLoaded {
+        project_id: String,
+        session_id: String,
+        generation: u64,
+        preview: Option<Box<ReviewPreviewView>>,
+        error: Option<String>,
+    },
+    RestorePreviewLoaded {
+        project_id: String,
+        session_id: String,
+        generation: u64,
+        preview: Option<Box<RestorePreviewView>>,
+        error: Option<String>,
+    },
+    ReviewActionCompleted {
+        project_id: String,
+        session_id: String,
+        generation: u64,
+        ok: bool,
+        message: String,
+        exported_path: Option<String>,
     },
     EngineChanged {
         engine: EngineKind,
@@ -510,6 +580,71 @@ async fn handle_cmd(
             revision,
         } => {
             spawn_estimate_reload(project_id, session_id, revision, &store, &ev_tx);
+        }
+        RuntimeCmd::LoadReviewState {
+            project_id,
+            session_id,
+            generation,
+        } => {
+            spawn_review_state_load(project_id, session_id, generation, &store, &ev_tx);
+        }
+        RuntimeCmd::PreviewReviewVersion {
+            project_id,
+            session_id,
+            input,
+            generation,
+        } => {
+            spawn_review_preview(project_id, session_id, input, generation, &store, &ev_tx);
+        }
+        RuntimeCmd::CommitReviewVersion {
+            project_id,
+            session_id,
+            request,
+            generation,
+        } => {
+            spawn_review_commit(
+                project_id,
+                session_id,
+                *request,
+                generation,
+                "確認版を保存しました",
+                &store,
+                &ev_tx,
+            );
+        }
+        RuntimeCmd::ExportReviewCsv {
+            project_id,
+            session_id,
+            version_id,
+            generation,
+        } => {
+            spawn_review_export_csv(
+                project_id, session_id, version_id, generation, &store, &ev_tx,
+            );
+        }
+        RuntimeCmd::PreviewRestoreVersion {
+            project_id,
+            session_id,
+            source,
+            generation,
+        } => {
+            spawn_restore_preview(project_id, session_id, source, generation, &store, &ev_tx);
+        }
+        RuntimeCmd::CommitRestoreVersion {
+            project_id,
+            session_id,
+            request,
+            generation,
+        } => {
+            spawn_review_commit(
+                project_id,
+                session_id,
+                *request,
+                generation,
+                "過去版から新しい保存版として復元しました",
+                &store,
+                &ev_tx,
+            );
         }
         RuntimeCmd::ScanSources { project_id } => {
             spawn_sources_scan(project_id, &store, &ev_tx);
@@ -1186,6 +1321,230 @@ fn spawn_estimate_reload(
             historical,
             error,
         });
+    });
+}
+
+fn resolve_case_dir(
+    store: &Arc<std::sync::Mutex<ProjectStore>>,
+    project_id: &str,
+) -> Option<PathBuf> {
+    store
+        .lock()
+        .ok()
+        .and_then(|s| s.view(project_id))
+        .and_then(|v| v.case_dir)
+}
+
+fn spawn_review_state_load(
+    project_id: String,
+    session_id: String,
+    generation: u64,
+    store: &Arc<std::sync::Mutex<ProjectStore>>,
+    ev_tx: &async_channel::Sender<RuntimeEvent>,
+) {
+    let Some(case_dir) = resolve_case_dir(store, &project_id) else {
+        let _ = ev_tx.try_send(RuntimeEvent::ReviewStateLoaded {
+            project_id,
+            session_id,
+            generation,
+            state: None,
+            error: Some("案件フォルダが見つかりません".into()),
+        });
+        return;
+    };
+    let tx = ev_tx.clone();
+    tokio::task::spawn_blocking(move || {
+        let res = estimate_workspace::query_review(&case_dir, &session_id, ReviewQuery::Current)
+            .and_then(|v| serde_json::from_value::<ReviewReadView>(v).map_err(anyhow::Error::from));
+        let (state, error) = match res {
+            Ok(s) => (Some(Box::new(s)), None),
+            Err(e) => (None, Some(e.to_string())),
+        };
+        let _ = tx.try_send(RuntimeEvent::ReviewStateLoaded {
+            project_id,
+            session_id,
+            generation,
+            state,
+            error,
+        });
+    });
+}
+
+fn spawn_review_preview(
+    project_id: String,
+    session_id: String,
+    input: ReviewInput,
+    generation: u64,
+    store: &Arc<std::sync::Mutex<ProjectStore>>,
+    ev_tx: &async_channel::Sender<RuntimeEvent>,
+) {
+    let Some(case_dir) = resolve_case_dir(store, &project_id) else {
+        let _ = ev_tx.try_send(RuntimeEvent::ReviewPreviewLoaded {
+            project_id,
+            session_id,
+            generation,
+            preview: None,
+            error: Some("案件フォルダが見つかりません".into()),
+        });
+        return;
+    };
+    let tx = ev_tx.clone();
+    tokio::task::spawn_blocking(move || {
+        let res = estimate_workspace::query_review(
+            &case_dir,
+            &session_id,
+            ReviewQuery::Preview { input },
+        )
+        .and_then(|v| serde_json::from_value::<ReviewPreviewView>(v).map_err(anyhow::Error::from));
+        let (preview, error) = match res {
+            Ok(p) => (Some(Box::new(p)), None),
+            Err(e) => (None, Some(e.to_string())),
+        };
+        let _ = tx.try_send(RuntimeEvent::ReviewPreviewLoaded {
+            project_id,
+            session_id,
+            generation,
+            preview,
+            error,
+        });
+    });
+}
+
+fn spawn_restore_preview(
+    project_id: String,
+    session_id: String,
+    source: SavedSource,
+    generation: u64,
+    store: &Arc<std::sync::Mutex<ProjectStore>>,
+    ev_tx: &async_channel::Sender<RuntimeEvent>,
+) {
+    let Some(case_dir) = resolve_case_dir(store, &project_id) else {
+        let _ = ev_tx.try_send(RuntimeEvent::RestorePreviewLoaded {
+            project_id,
+            session_id,
+            generation,
+            preview: None,
+            error: Some("案件フォルダが見つかりません".into()),
+        });
+        return;
+    };
+    let tx = ev_tx.clone();
+    tokio::task::spawn_blocking(move || {
+        let res = estimate_workspace::query_review(
+            &case_dir,
+            &session_id,
+            ReviewQuery::RestorePreview { source },
+        )
+        .and_then(|v| serde_json::from_value::<RestorePreviewView>(v).map_err(anyhow::Error::from));
+        let (preview, error) = match res {
+            Ok(p) => (Some(Box::new(p)), None),
+            Err(e) => (None, Some(e.to_string())),
+        };
+        let _ = tx.try_send(RuntimeEvent::RestorePreviewLoaded {
+            project_id,
+            session_id,
+            generation,
+            preview,
+            error,
+        });
+    });
+}
+
+fn spawn_review_commit(
+    project_id: String,
+    session_id: String,
+    request: UpdateRequest,
+    generation: u64,
+    ok_prefix: &'static str,
+    store: &Arc<std::sync::Mutex<ProjectStore>>,
+    ev_tx: &async_channel::Sender<RuntimeEvent>,
+) {
+    let Some(case_dir) = resolve_case_dir(store, &project_id) else {
+        let _ = ev_tx.try_send(RuntimeEvent::ReviewActionCompleted {
+            project_id,
+            session_id,
+            generation,
+            ok: false,
+            message: "案件フォルダが見つかりません".into(),
+            exported_path: None,
+        });
+        return;
+    };
+    let tx = ev_tx.clone();
+    let store_ref = Arc::clone(store);
+    tokio::task::spawn_blocking(move || {
+        match estimate_workspace::record_review(&case_dir, &request) {
+            Ok(receipt) => {
+                let msg = format!("{ok_prefix}（保存版 v{}）", receipt.applied.revision);
+                let _ = tx.try_send(RuntimeEvent::ReviewActionCompleted {
+                    project_id: project_id.clone(),
+                    session_id: session_id.clone(),
+                    generation,
+                    ok: true,
+                    message: msg,
+                    exported_path: None,
+                });
+                // 保存・復元成功後は最新版の積算データを自動再読込する（ReviewState は UI 側で追従再読込）
+                spawn_estimate_reload(project_id, Some(session_id), None, &store_ref, &tx);
+            }
+            Err(e) => {
+                let _ = tx.try_send(RuntimeEvent::ReviewActionCompleted {
+                    project_id,
+                    session_id,
+                    generation,
+                    ok: false,
+                    message: e.to_string(),
+                    exported_path: None,
+                });
+            }
+        }
+    });
+}
+
+fn spawn_review_export_csv(
+    project_id: String,
+    session_id: String,
+    version_id: Uuid,
+    generation: u64,
+    store: &Arc<std::sync::Mutex<ProjectStore>>,
+    ev_tx: &async_channel::Sender<RuntimeEvent>,
+) {
+    let Some(case_dir) = resolve_case_dir(store, &project_id) else {
+        let _ = ev_tx.try_send(RuntimeEvent::ReviewActionCompleted {
+            project_id,
+            session_id,
+            generation,
+            ok: false,
+            message: "案件フォルダが見つかりません".into(),
+            exported_path: None,
+        });
+        return;
+    };
+    let tx = ev_tx.clone();
+    tokio::task::spawn_blocking(move || {
+        match estimate_workspace::export_review(&case_dir, &session_id, version_id) {
+            Ok(receipt) => {
+                let rel = receipt.path.to_string_lossy().into_owned();
+                let _ = tx.try_send(RuntimeEvent::ReviewActionCompleted {
+                    project_id,
+                    session_id,
+                    generation,
+                    ok: true,
+                    message: format!("確認版 CSV を出力しました: {rel}"),
+                    exported_path: Some(rel),
+                });
+            }
+            Err(e) => {
+                let _ = tx.try_send(RuntimeEvent::ReviewActionCompleted {
+                    project_id,
+                    session_id,
+                    generation,
+                    ok: false,
+                    message: format!("確認版 CSV を出力できませんでした: {e}"),
+                    exported_path: None,
+                });
+            }
+        }
     });
 }
 
