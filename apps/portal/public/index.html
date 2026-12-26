@@ -1,93 +1,691 @@
 <!DOCTYPE html>
-<!-- GFP 公開トップ (gfp.works /)。シネマティック・ヒーロー。
-     実物 .glb を Three.js で直読みし、稜線だけの線画で描く (隠線処理、Wasm 非依存)。
-     3D が出ない環境でも 暗背景 + コピーで成立する (graceful degrade)。
-     モデルはこのサイト自身が配る (/models/)。他のコンテナのパスを参照しない (portal.test.ts)。 -->
+<!-- GFP 公開トップ (gfp.works /)。
+     山岳風景背景 (/backgrounds/) + 実物 .glb を CAD 清書と同原理の法線・平面距離後処理輪郭で線画描画。
+     3D が出ない環境でも 背景 + コピー + 5 レンズ切替で成立する (graceful degrade)。
+     すべてのアセットはこのサイト自身が配る (/backgrounds/, /models/)。他のコンテナのパスを参照しない (portal.test.ts)。 -->
 <html lang="ja">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
-<meta name="theme-color" content="#0a0b0e">
+<meta name="theme-color" content="#0b0e13">
 <meta name="robots" content="noindex, nofollow">
 <title>GFP — Go Fast Packing</title>
 <style>
-  :root { color-scheme: dark; }
+  :root {
+    color-scheme: dark;
+    --bg-base: #0b0e13;
+    --text-primary: #f3f6fb;
+    --text-secondary: #c5d0df;
+    --text-muted: #8b99ad;
+    --accent-mint: #c3dfcc;
+    --accent-forest: #6f9f7c;
+    --accent-gold: #ffd877;
+    --panel-bg: rgba(12, 16, 23, 0.72);
+    --panel-border: rgba(197, 208, 223, 0.18);
+    --panel-border-active: rgba(195, 223, 204, 0.62);
+  }
   * { margin: 0; padding: 0; box-sizing: border-box; }
-  html, body { height: 100%; background: #0a0b0e; overflow: hidden;
-    font-family: "Hiragino Sans", "Noto Sans JP", system-ui, sans-serif; }
-  #stage { position: fixed; inset: 0; }
-  canvas { display: block; }
-  /* 背景の薄明グラデ (canvas 透過の下に敷く) */
-  #bg { position: fixed; inset: 0; z-index: -1;
+  html, body {
+    height: 100%;
+    background: var(--bg-base);
+    color: var(--text-primary);
+    overflow: hidden;
+    font-family: "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", system-ui, -apple-system, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* ── 1. 背景写真レイヤー (vista-shelter クロスフェード) ── */
+  .backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 0;
+    background: radial-gradient(120% 90% at 72% 20%, #1a2230 0%, #0d1118 55%, #080a0e 100%);
+    pointer-events: none;
+  }
+  .backdrop img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: center 42%;
+    opacity: 0;
+    transform: scale(1.015);
+    transition: opacity 1.8s cubic-bezier(0.22, 1, 0.36, 1), transform 18s ease-out;
+  }
+  .backdrop img.is-active {
+    opacity: 1;
+    transform: scale(1);
+  }
+  /* 左のコピー可読性と、右の風景＋3D線画の抜けを両立する非対称スクリム */
+  .backdrop-scrim {
+    position: fixed;
+    inset: 0;
+    z-index: 1;
+    pointer-events: none;
     background:
-      radial-gradient(120% 90% at 72% 18%, #1b2230 0%, #0e1117 45%, #07080b 100%); }
-  /* ビネット */
-  #vignette { position: fixed; inset: 0; pointer-events: none;
-    box-shadow: inset 0 0 240px 60px rgba(0,0,0,.65); }
-  /* オーバーレイ コピー */
-  .overlay { position: fixed; inset: 0; pointer-events: none;
-    display: flex; flex-direction: column; justify-content: center;
-    padding: 0 8vw; }
-  .kicker { font-size: 12px; letter-spacing: .28em; color: #8aa0c0;
-    text-transform: uppercase; margin-bottom: 18px; }
-  h1 { font-size: clamp(30px, 5vw, 62px); font-weight: 600; line-height: 1.18;
-    color: #f2f5fa; letter-spacing: .01em; max-width: 16em;
-    text-shadow: 0 2px 40px rgba(0,0,0,.6); }
-  .sub { margin-top: 18px; font-size: clamp(13px,1.4vw,17px); color: #aab6c8;
-    max-width: 44em; line-height: 1.7; }
-  .ctas { margin-top: 34px; display: flex; gap: 14px; pointer-events: auto; }
-  /* 現在できること (実装・実証済みのみ、淡々と) */
-  .caps { margin-top: 30px; display: flex; flex-wrap: wrap; gap: 8px 10px;
-    max-width: 46em; pointer-events: auto; }
-  /* 背景は不透明寄りにする。後ろを通る 3D の線が透けると、小さな文字が読みにくくなる */
-  .cap { font-size: 12px; letter-spacing: .04em; color: #9fb0c6;
-    padding: 7px 14px; border-radius: 999px;
-    background: rgba(19,22,29,.9); border: 1px solid #263042;
-    white-space: nowrap; }
-  /* 提供形態の表示。押すものではないので、ボタンに見せない */
-  .availability { display: inline-flex; align-items: baseline; gap: 7px; flex-wrap: wrap;
-    font-size: 14px; padding: 12px 22px; border-radius: 10px;
-    color: #9aa6b8; background: rgba(18,21,27,.9);
-    border: 1px solid #283140; }
-  .availability .note { font-size: 12px; color: #6f7a8c; letter-spacing: .04em; }
-  .brand { position: fixed; top: 26px; left: 8vw; font-size: 15px;
-    letter-spacing: .18em; color: #cdd7e4; z-index: 2; }
-  .badge { position: fixed; top: 26px; right: 8vw; font-size: 11px;
-    letter-spacing: .12em; color: #7d8aa0; }
-  #hint { position: fixed; bottom: 22px; left: 50%; transform: translateX(-50%);
-    font-size: 11px; letter-spacing: .1em; color: #5a6678; }
+      linear-gradient(96deg,
+        rgba(8, 11, 16, 0.86) 0%,
+        rgba(10, 14, 20, 0.74) 38%,
+        rgba(11, 15, 22, 0.42) 66%,
+        rgba(10, 14, 20, 0.52) 100%),
+      linear-gradient(180deg,
+        rgba(7, 10, 15, 0.58) 0%,
+        rgba(7, 10, 15, 0.16) 24%,
+        rgba(7, 10, 15, 0.28) 72%,
+        rgba(7, 10, 15, 0.82) 100%);
+  }
+
+  /* ── 2. Three.js 建築モデルステージ ── */
+  #stage {
+    position: fixed;
+    inset: 0;
+    z-index: 2;
+  }
+  canvas { display: block; }
+
+  /* ── 3. ヘッダ (公式アイソメ G ロゴ + GFP + ナビ) ── */
+  .header {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    z-index: 10;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 22px 6vw;
+    pointer-events: none;
+  }
+  .brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 12px;
+    pointer-events: auto;
+    text-decoration: none;
+    color: var(--text-primary);
+  }
+  .brand-mark {
+    width: 30px;
+    height: 30px;
+    flex-shrink: 0;
+    filter: drop-shadow(0 2px 10px rgba(0, 0, 0, 0.45));
+  }
+  .brand-text {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+  }
+  .brand-short {
+    font-size: 18px;
+    font-weight: 700;
+    letter-spacing: 0.12em;
+  }
+  .brand-full {
+    font-size: 12px;
+    letter-spacing: 0.08em;
+    color: var(--text-secondary);
+    opacity: 0.82;
+  }
+  .nav {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    pointer-events: auto;
+  }
+  .nav-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 6.5px;
+    height: 32px;
+    font-size: 13px;
+    line-height: 1;
+    color: var(--text-secondary);
+    text-decoration: none;
+    padding: 0 14px;
+    border-radius: 999px;
+    background: rgba(12, 16, 23, 0.48);
+    border: 1px solid rgba(197, 208, 223, 0.16);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    transition: background 150ms ease, border-color 150ms ease, color 150ms ease;
+  }
+  .nav-icon {
+    width: 15px;
+    height: 15px;
+    fill: currentColor;
+    flex-shrink: 0;
+  }
+  .nav-icon--stroke {
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.5;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .nav-link:hover {
+    color: var(--text-primary);
+    background: rgba(20, 27, 38, 0.72);
+    border-color: rgba(195, 223, 204, 0.42);
+  }
+
+  /* ── 4. メインオーバーレイ (コピー + 順不同の 5 レンズ) ── */
+  .overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 5;
+    pointer-events: none;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    padding: 64px 6vw 52px;
+  }
+  .hero-col {
+    max-width: 640px;
+  }
+  .kicker {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12.5px;
+    font-weight: 500;
+    letter-spacing: 0.12em;
+    color: var(--accent-mint);
+    margin-bottom: 16px;
+    text-shadow: 0 1px 12px rgba(0, 0, 0, 0.6);
+  }
+  .kicker::before {
+    content: "";
+    width: 18px;
+    height: 1.5px;
+    background: var(--accent-mint);
+    opacity: 0.85;
+  }
+  h1 {
+    font-size: clamp(26px, 3.2vw, 44px);
+    font-weight: 600;
+    line-height: 1.3;
+    letter-spacing: 0.01em;
+    color: var(--text-primary);
+    text-shadow: 0 2px 32px rgba(0, 0, 0, 0.65);
+  }
+  .phrase {
+    display: inline-block;
+  }
+  .sub {
+    margin-top: 18px;
+    font-size: clamp(13.5px, 1.15vw, 15.5px);
+    line-height: 1.9;
+    color: var(--text-secondary);
+    text-shadow: 0 1px 16px rgba(0, 0, 0, 0.6);
+  }
+  .agent-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 8.5px 2px 7px;
+    margin: 0 1px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.065);
+    border: 1px solid rgba(197, 208, 223, 0.18);
+    color: var(--text-primary);
+    font-size: 0.92em;
+    font-weight: 500;
+    line-height: 1.45;
+    vertical-align: -1px;
+    white-space: nowrap;
+    text-shadow: none;
+  }
+  .agent-chip svg {
+    width: 13px;
+    height: 13px;
+    flex-shrink: 0;
+  }
+  .agent-chip--gemini svg { fill: #a8c7fa; }
+  .agent-chip--claude svg { fill: #e5a98b; }
+  .agent-chip--codex svg { fill: #dce5f2; }
+
+  /* ── 順不同の道具レンズ切替 (番号・矢印なし) ── */
+  .lens-panel {
+    margin-top: 28px;
+    pointer-events: auto;
+    background: var(--panel-bg);
+    border: 1px solid var(--panel-border);
+    border-radius: 16px;
+    padding: 14px;
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+    box-shadow: 0 16px 48px rgba(0, 0, 0, 0.36);
+  }
+  .lens-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .lens-tab {
+    appearance: none;
+    border: 1px solid rgba(197, 208, 223, 0.14);
+    background: rgba(255, 255, 255, 0.04);
+    color: var(--text-secondary);
+    font-family: inherit;
+    font-size: 12.5px;
+    font-weight: 500;
+    letter-spacing: 0.02em;
+    padding: 8px 12px;
+    border-radius: 10px;
+    cursor: pointer;
+    transition: all 160ms ease;
+  }
+  .lens-tab:hover {
+    color: var(--text-primary);
+    background: rgba(255, 255, 255, 0.09);
+  }
+  .lens-tab[aria-selected="true"] {
+    color: #0b130e;
+    background: var(--accent-mint);
+    border-color: var(--accent-mint);
+    font-weight: 600;
+  }
+  .lens-body {
+    margin-top: 13px;
+    padding: 4px 4px 2px;
+  }
+  .lens-headline {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--text-primary);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 4px 12px;
+  }
+  .lens-tag {
+    font-size: 11px;
+    font-weight: 500;
+    letter-spacing: 0.05em;
+    color: var(--accent-gold);
+    opacity: 0.92;
+    white-space: nowrap;
+  }
+  .lens-desc {
+    margin-top: 6px;
+    font-size: 13px;
+    line-height: 1.7;
+    color: var(--text-secondary);
+  }
+
+  /* ── 提供形態・導線フッター行 ── */
+  .meta-row {
+    margin-top: 18px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px 12px;
+    pointer-events: auto;
+  }
+  .dl-cta {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 13px;
+    font-weight: 600;
+    color: #0b130e;
+    text-decoration: none;
+    padding: 9px 16px;
+    border-radius: 10px;
+    background: var(--accent-mint);
+    border: 1px solid var(--accent-mint);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+    transition: background 150ms ease, border-color 150ms ease, transform 150ms ease;
+  }
+  .dl-cta:hover {
+    background: #d6ecdd;
+    border-color: #d6ecdd;
+  }
+  .dl-icon {
+    width: 14px;
+    height: 14px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    flex-shrink: 0;
+  }
+  .doc-cta {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--text-primary);
+    text-decoration: none;
+    padding: 9px 15px;
+    border-radius: 10px;
+    background: rgba(12, 16, 23, 0.68);
+    border: 1px solid rgba(195, 223, 204, 0.34);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    transition: background 150ms ease, border-color 150ms ease;
+  }
+  .doc-cta:hover {
+    background: rgba(195, 223, 204, 0.2);
+    border-color: rgba(195, 223, 204, 0.58);
+  }
+  .status-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 12px;
+    color: var(--text-secondary);
+    padding: 8px 13px;
+    border-radius: 10px;
+    background: rgba(12, 16, 23, 0.58);
+    border: 1px solid rgba(197, 208, 223, 0.15);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+  }
+  .status-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--accent-forest);
+    box-shadow: 0 0 8px var(--accent-mint);
+  }
+
+  /* ── 右側の建物ステータス HUD (実データ連動) ── */
+  .model-hud {
+    position: fixed;
+    right: 6vw;
+    bottom: 52px;
+    z-index: 6;
+    pointer-events: none;
+    text-align: right;
+    font-family: ui-monospace, "SF Mono", Menlo, monospace;
+    font-size: 11.5px;
+    color: rgba(215, 226, 240, 0.78);
+    text-shadow: 0 1px 10px rgba(0, 0, 0, 0.75);
+    line-height: 1.65;
+  }
+  .model-hud strong {
+    color: var(--accent-mint);
+    font-weight: 600;
+  }
+
+  /* ── 下部バー (操作ヒント + 写真クレジット) ── */
+  .bottom-bar {
+    position: fixed;
+    left: 6vw;
+    right: 6vw;
+    bottom: 16px;
+    z-index: 8;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11px;
+    letter-spacing: 0.05em;
+    color: rgba(180, 193, 210, 0.62);
+    pointer-events: none;
+  }
+  .credit {
+    pointer-events: auto;
+  }
+
+  @media (max-width: 860px) {
+    html, body { overflow-y: auto; }
+    .overlay {
+      position: relative;
+      min-height: 100vh;
+      justify-content: flex-end;
+      padding: 96px 6vw 68px;
+    }
+    .brand-full, .model-hud { display: none; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .backdrop img { transition: none; transform: none; }
+  }
 </style>
 </head>
 <body>
-<div id="bg"></div>
+
+<div class="backdrop" aria-hidden="true">
+  <img id="bg-a" class="is-active" src="/backgrounds/mountain-09.webp" alt="" fetchpriority="high">
+  <img id="bg-b" alt="">
+</div>
+<div class="backdrop-scrim" aria-hidden="true"></div>
 <div id="stage"></div>
-<div id="vignette"></div>
 
-<div class="brand">GO FAST PACKING</div>
-<div class="badge">Desktop · macOS</div>
+<header class="header">
+  <a class="brand" href="/">
+    <svg class="brand-mark" xmlns="http://www.w3.org/2000/svg" viewBox="160 120 960 1000" role="img" aria-label="GFP">
+      <g transform="matrix(1.7320508075688772 0 0 1 640 0)">
+        <polygon points="-60,840 80,700 80,603 210,733 210,850 -20,1080 -60,1040" fill="#ffd877"/>
+        <polygon points="-60,500 20,580 20,631 -60,551" fill="#96ac9d"/>
+        <polygon points="20,580 210,390 210,441 20,631" fill="#a6bead"/>
+        <polygon points="-210,350 -60,500 -60,1040 -210,890" fill="#6f9f7c"/>
+        <polygon points="-210,350 -20,160 210,390 20,580" fill="#c3dfcc"/>
+      </g>
+    </svg>
+    <span class="brand-text">
+      <span class="brand-short">GFP</span>
+      <span class="brand-full">Go Fast Packing</span>
+    </span>
+  </a>
+  <nav class="nav" aria-label="グローバルナビゲーション">
+    <a class="nav-link" href="/docs/">
+      <svg class="nav-icon nav-icon--stroke" viewBox="0 0 16 16" aria-hidden="true">
+        <path d="M8 3.6C6.7 2.7 4.8 2.4 2.3 2.5a.5.5 0 0 0-.47.5v9.1c0 .28.23.5.5.5 2.4-.1 4.2.2 5.67 1.1m0-10.1c1.3-.9 3.2-1.2 5.7-1.1a.5.5 0 0 1 .47.5v9.1a.5.5 0 0 1-.5.5c-2.4-.1-4.2.2-5.67 1.1m0-10.1v10.1"/>
+      </svg>
+      <span>使い方</span>
+    </a>
+    <a class="nav-link" href="https://github.com/chronista-club/go-fast-packing" target="_blank" rel="noopener">
+      <svg class="nav-icon" viewBox="0 0 16 16" aria-hidden="true">
+        <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/>
+      </svg>
+      <span>GitHub</span>
+    </a>
+  </nav>
+</header>
 
-<div class="overlay">
-  <div>
-    <div class="kicker">建築家のための AI 積算</div>
-    <h1>図面から、見積書のドラフトまで。</h1>
-    <p class="sub">AI が、積算書のドラフトを用意する。<br>
-      あなたは数量と単価を確認して、自分の名前で見積書を出す。</p>
-    <div class="ctas">
-      <span class="availability">macOS デスクトップアプリ<span class="note">（現在、一般配布はしていません）</span></span>
-    </div>
-    <div class="caps" aria-label="現在できること">
-      <span class="cap">案件フォルダの図面・資料を読む</span>
-      <span class="cap">AI 積算ドラフト</span>
-      <span class="cap">決定論クロスチェック（坪単価・面積整合）</span>
-      <span class="cap">明細の確認・修正 → 見積 CSV</span>
-      <span class="cap">AI 積算士 — 自分の Claude / Codex を使う</span>
-      <span class="cap">文字の壊れた図面 PDF も画像として読解</span>
-      <a class="cap" href="/docs/" style="color:#b9c8dd">使い方 →</a>
+<main class="overlay">
+  <div class="hero-col">
+    <div class="kicker">建築・土木のものつくりを支えるワークスペース</div>
+    <h1><span class="phrase">資料を整え、</span><span class="phrase">形をつくり、</span><br><span class="phrase">数量を拾い、</span><span class="phrase">見積もる。</span></h1>
+    <p class="sub">
+      データは外部に預けず、手元や Box Drive の案件フォルダをそのまま作業場に。<br>
+      自分の
+      <span class="agent-chip agent-chip--gemini"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11.04 19.32Q12 21.51 12 24q0-2.49.93-4.68.96-2.19 2.58-3.81t3.81-2.55Q21.51 12 24 12q-2.49 0-4.68-.93a12.3 12.3 0 0 1-3.81-2.58 12.3 12.3 0 0 1-2.58-3.81Q12 2.49 12 0q0 2.49-.96 4.68-.93 2.19-2.55 3.81a12.3 12.3 0 0 1-3.81 2.58Q2.49 12 0 12q2.49 0 4.68.96 2.19.93 3.81 2.55t2.55 3.81"/></svg>Gemini</span>
+      <span class="agent-chip agent-chip--claude"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4.7144 15.9555 4.7174-2.6471.079-.2307-.079-.1275h-.2307l-.7893-.0486-2.6956-.0729-2.3375-.0971-2.2646-.1214-.5707-.1215-.5343-.7042.0546-.3522.4797-.3218.686.0608 1.5179.1032 2.2767.1578 1.6514.0972 2.4468.255h.3886l.0546-.1579-.1336-.0971-.1032-.0972L6.973 9.8356l-2.55-1.6879-1.3356-.9714-.7225-.4918-.3643-.4614-.1578-1.0078.6557-.7225.8803.0607.2246.0607.8925.686 1.9064 1.4754 2.4893 1.8336.3643.3035.1457-.1032.0182-.0728-.164-.2733-1.3539-2.4467-1.445-2.4893-.6435-1.032-.17-.6194c-.0607-.255-.1032-.4674-.1032-.7285L6.287.1335 6.6997 0l.9957.1336.419.3642.6192 1.4147 1.0018 2.2282 1.5543 3.0296.4553.8985.2429.8318.091.255h.1579v-.1457l.1275-1.706.2368-2.0947.2307-2.6957.0789-.7589.3764-.9107.7468-.4918.5828.2793.4797.686-.0668.4433-.2853 1.8517-.5586 2.9021-.3643 1.9429h.2125l.2429-.2429.9835-1.3053 1.6514-2.0643.7286-.8196.85-.9046.5464-.4311h1.0321l.759 1.1293-.34 1.1657-1.0625 1.3478-.8804 1.1414-1.2628 1.7-.7893 1.36.0729.1093.1882-.0183 2.8535-.607 1.5421-.2794 1.8396-.3157.8318.3886.091.3946-.3278.8075-1.967.4857-2.3072.4614-3.4364.8136-.0425.0304.0486.0607 1.5482.1457.6618.0364h1.621l3.0175.2247.7892.522.4736.6376-.079.4857-1.2142.6193-1.6393-.3886-3.825-.9107-1.3113-.3279h-.1822v.1093l1.0929 1.0686 2.0035 1.8092 2.5075 2.3314.1275.5768-.3218.4554-.34-.0486-2.2039-1.6575-.85-.7468-1.9246-1.621h-.1275v.17l.4432.6496 2.3436 3.5214.1214 1.0807-.17.3521-.6071.2125-.6679-.1214-1.3721-1.9246L14.38 17.959l-1.1414-1.9428-.1397.079-.674 7.2552-.3156.3703-.7286.2793-.6071-.4614-.3218-.7468.3218-1.4753.3886-1.9246.3157-1.53.2853-1.9004.17-.6314-.0121-.0425-.1397.0182-1.4328 1.9672-2.1796 2.9446-1.7243 1.8456-.4128.164-.7164-.3704.0667-.6618.4008-.5889 2.386-3.0357 1.4389-1.882.929-1.0868-.0062-.1579h-.0546l-6.3385 4.1164-1.1293.1457-.4857-.4554.0608-.7467.2307-.2429 1.9064-1.3114Z"/></svg>Claude</span>
+      <span class="agent-chip agent-chip--codex"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M22.2819 9.8211a5.9847 5.9847 0 0 0-.5157-4.9108 6.0462 6.0462 0 0 0-6.5098-2.9A6.0651 6.0651 0 0 0 4.9807 4.1818a5.9847 5.9847 0 0 0-3.9977 2.9 6.0462 6.0462 0 0 0 .7427 7.0966 5.98 5.98 0 0 0 .511 4.9107 6.051 6.051 0 0 0 6.5146 2.9001A5.9847 5.9847 0 0 0 13.2599 24a6.0557 6.0557 0 0 0 5.7718-4.2058 5.9894 5.9894 0 0 0 3.9977-2.9001 6.0557 6.0557 0 0 0-.7475-7.0729zm-9.022 12.6081a4.4755 4.4755 0 0 1-2.8764-1.0408l.1419-.0804 4.7783-2.7582a.7948.7948 0 0 0 .3927-.6813v-6.7369l2.02 1.1686a.071.071 0 0 1 .038.052v5.5826a4.504 4.504 0 0 1-4.4945 4.4944zm-9.6607-4.1254a4.4708 4.4708 0 0 1-.5346-3.0137l.142.0852 4.783 2.7582a.7712.7712 0 0 0 .7806 0l5.8428-3.3685v2.3324a.0804.0804 0 0 1-.0332.0615L9.74 19.9502a4.4992 4.4992 0 0 1-6.1408-1.6464zM2.3408 7.8956a4.485 4.485 0 0 1 2.3655-1.9728V11.6a.7664.7664 0 0 0 .3879.6765l5.8144 3.3543-2.0201 1.1685a.0757.0757 0 0 1-.071 0l-4.8303-2.7865A4.504 4.504 0 0 1 2.3408 7.872zm16.5963 3.8558L13.1038 8.364 15.1192 7.2a.0757.0757 0 0 1 .071 0l4.8303 2.7913a4.4944 4.4944 0 0 1-.6765 8.1042v-5.6772a.79.79 0 0 0-.407-.667zm2.0107-3.0231l-.142-.0852-4.7735-2.7818a.7759.7759 0 0 0-.7854 0L9.409 9.2297V6.8974a.0662.0662 0 0 1 .0284-.0615l4.8303-2.7866a4.4992 4.4992 0 0 1 6.6802 4.66zM8.3065 12.863l-2.02-1.1638a.0804.0804 0 0 1-.038-.0567V6.0742a4.4992 4.4992 0 0 1 7.3757-3.4537l-.142.0805L8.704 5.459a.7948.7948 0 0 0-.3927.6813zm1.0976-2.3654l2.602-1.4998 2.6069 1.4998v2.9994l-2.5974 1.4997-2.6067-1.4997Z"/></svg>Codex</span>
+      と、<span class="phrase">今日必要な道具だけを</span><span class="phrase">取り出して進める。</span>
+    </p>
+
+    <section class="lens-panel" aria-label="GFP の道具">
+      <div class="lens-tabs" role="tablist">
+        <button class="lens-tab" role="tab" type="button" data-lens="organize" aria-selected="false">資料を整える</button>
+        <button class="lens-tab" role="tab" type="button" data-lens="cad" aria-selected="true">形をつくる</button>
+        <button class="lens-tab" role="tab" type="button" data-lens="takeoff" aria-selected="false">数量を拾う</button>
+        <button class="lens-tab" role="tab" type="button" data-lens="estimate" aria-selected="false">見積もる</button>
+        <button class="lens-tab" role="tab" type="button" data-lens="law" aria-selected="false">法令を照らす</button>
+      </div>
+      <div class="lens-body" id="lens-body">
+        <div class="lens-headline">
+          <span id="lens-title">スケッチや下図から、平面・立体・清書図面へ</span>
+          <span class="lens-tag" id="lens-tag">plan.gfp · PDF / DXF / GLB</span>
+        </div>
+        <p class="lens-desc" id="lens-desc">
+          通り芯と寸法を共有する図面文書から、幾何・面積整合を毎回検証。平面図・展開図・見回せる 3D・原寸縮尺 A3 清書 PDF・DXF を決定論で書き出します。
+        </p>
+      </div>
+    </section>
+
+    <div class="meta-row">
+      <a class="dl-cta" href="https://github.com/chronista-club/go-fast-packing/releases/latest" target="_blank" rel="noopener">
+        <svg class="dl-icon" viewBox="0 0 16 16" aria-hidden="true">
+          <path d="M8 2.2v7.8m0 0L4.8 6.8M8 10l3.2-3.2M2.5 12.8h11"/>
+        </svg>
+        <span>ダウンロード (macOS / Windows)</span>
+      </a>
+      <a class="doc-cta" href="/docs/">使い方を見る →</a>
+      <span class="status-pill">
+        <span class="status-dot"></span>
+        Apple Silicon (.dmg) · Windows x64 (.exe) · Apache-2.0
+      </span>
     </div>
   </div>
-</div>
-<div id="hint">drag to orbit · scroll to zoom</div>
+</main>
+
+<aside class="model-hud" id="model-hud" aria-hidden="true"></aside>
+
+<footer class="bottom-bar">
+  <span id="hint">drag to orbit · scroll to zoom</span>
+  <span class="credit" id="photo-credit">Photo: noraneko (Takanori Sato)</span>
+</footer>
+
+<script>
+// ── Three.js / CDN / WebGL 非依存の UI・背景クロスフェード層 (graceful degrade 保証) ──
+(function () {
+  const PALETTE_BASE = '/backgrounds/';
+  const LENSES = {
+    organize: {
+      title: '散らかった案件資料を、目次・台帳つきに整える',
+      tag: 'GFP/sources.kdl · PDF / 表抽出',
+      desc: '手元や Box Drive の案件フォルダにある図面 PDF の目次化、文字化け図面の画像読解、内訳書・建具表の構造化に対応。フォルダを綺麗に整えるだけでも使えます。',
+      photos: ['mountain-13.webp', 'mountain-n15.webp', 'mountain-n06.webp'],
+      hud: (m) => `<strong>SOURCES</strong> · ${m.spaces} spaces indexed · grid X1–X4 / Y1–Y4`,
+      camPolar: 0.72,
+      extScale: 0.001,
+      intScale: 0.001,
+      spaceFillOpacity: 0.10,
+      gridOpacity: 0.65,
+      envOpacity: 0.0,
+      wallLineColor: 0xd5e3f2,
+      wallLineOpacity: 0.25,
+    },
+    cad: {
+      title: 'スケッチや下図から、平面・立体・清書図面へ',
+      tag: 'plan.gfp · PDF / DXF / GLB',
+      desc: '通り芯と寸法を共有する図面文書から、幾何・面積整合を毎回検証。平面図・展開図・見回せる 3D・原寸縮尺 A3 清書 PDF・DXF を決定論で書き出します。',
+      photos: ['mountain-09.webp', 'mountain-n18.webp', 'mountain-22.webp', 'mountain-n17.webp'],
+      hud: (m) => `<strong>CAD</strong> · ${m.spanX} × ${m.spanZ} mm · H ${m.spanY} mm · ${m.walls} walls`,
+      camPolar: 1.06,
+      extScale: 1.0,
+      intScale: 1.0,
+      spaceFillOpacity: 0.0,
+      gridOpacity: 0.34,
+      envOpacity: 0.0,
+      wallLineColor: 0xe6effa,
+      wallLineOpacity: 0.88,
+    },
+    takeoff: {
+      title: '建物を建てるのに必要な数量を、根拠つきで正確に',
+      tag: 'plan_quantities · 出典つき数量拾い',
+      desc: '図面 PDF や CAD モデル（plan.gfp）から、部屋別・部位別の面積・長さ・開口数量を出典ページつきで拾い出します。数量拾いだけでも完結できます。',
+      photos: ['mountain-28.webp', 'mountain-22.webp', 'mountain-07.webp'],
+      hud: (m) => `<strong>TAKEOFF</strong> · floor ≈ ${m.areaSqm} m² · ${m.spaces} spaces · ${m.walls} wall segments`,
+      camPolar: 0.88,
+      extScale: 1.0,
+      intScale: 1.0,
+      spaceFillOpacity: 0.30,
+      gridOpacity: 0.48,
+      envOpacity: 0.0,
+      wallLineColor: 0xc3dfcc,
+      wallLineOpacity: 0.58,
+    },
+    estimate: {
+      title: '単価と条件を手元で調整し、自分の名前で見積書へ',
+      tag: 'sessions.kdl · クロスチェック / 見積 CSV',
+      desc: '正確な数量を土台に、単価や諸条件の判断は人が握る。坪単価レンジ・面積整合の決定論クロスチェックで抜けや乖離を見張り、確認済みの明細を見積 CSV に書き出します。',
+      photos: ['mountain-n11.webp', 'mountain-33.webp', 'mountain-n17.webp'],
+      hud: (m) => `<strong>ESTIMATE</strong> · cross-check ready · ${m.spaces} rooms · CSV export`,
+      camPolar: 1.02,
+      extScale: 1.0,
+      intScale: 1.0,
+      spaceFillOpacity: 0.14,
+      gridOpacity: 0.36,
+      envOpacity: 0.0,
+      wallLineColor: 0xffd877,
+      wallLineOpacity: 0.82,
+    },
+    law: {
+      title: '法令条文と外殻条件を照らし、検算へつなぐ',
+      tag: 'gfp-law · 条文ツリー探索',
+      desc: '建築関連法令の階層ツリーをローカルで探索し、根拠条文を参照。Agent の回答を自動確定せず、技術者・有資格者の判断と検算へ引き継ぎます。',
+      photos: ['mountain-43.webp', 'mountain-29.webp', 'mountain-42.webp'],
+      hud: (m) => `<strong>ENVELOPE & LAW</strong> · max H ${m.spanY} mm · footprint ${m.spanX} × ${m.spanZ} mm`,
+      camPolar: 1.12,
+      extScale: 1.0,
+      intScale: 0.32,
+      spaceFillOpacity: 0.06,
+      gridOpacity: 0.50,
+      envOpacity: 0.72,
+      wallLineColor: 0xffd877,
+      wallLineOpacity: 0.84,
+    },
+  };
+
+  const bgImgs = [document.getElementById('bg-a'), document.getElementById('bg-b')];
+  let activeBgSlot = 0;
+  let currentLensKey = 'cad';
+  let photoIndexInLens = 0;
+  let currentPhotoSrc = PALETTE_BASE + LENSES.cad.photos[0];
+
+  function showBackdrop(filename) {
+    const src = PALETTE_BASE + filename;
+    if (src === currentPhotoSrc) return;
+    currentPhotoSrc = src;
+    const nextSlot = 1 - activeBgSlot;
+    const nextImg = bgImgs[nextSlot];
+    const prevImg = bgImgs[activeBgSlot];
+    nextImg.onload = () => {
+      nextImg.classList.add('is-active');
+      prevImg.classList.remove('is-active');
+      activeBgSlot = nextSlot;
+    };
+    nextImg.src = src;
+  }
+
+  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+  setInterval(() => {
+    if (document.hidden || reducedMotion.matches) return;
+    const list = LENSES[currentLensKey].photos;
+    photoIndexInLens = (photoIndexInLens + 1) % list.length;
+    showBackdrop(list[photoIndexInLens]);
+  }, 18000);
+
+  const tabButtons = [...document.querySelectorAll('.lens-tab')];
+  const titleEl = document.getElementById('lens-title');
+  const tagEl = document.getElementById('lens-tag');
+  const descEl = document.getElementById('lens-desc');
+
+  function selectLens(key) {
+    const lens = LENSES[key];
+    if (!lens) return;
+    currentLensKey = key;
+    photoIndexInLens = 0;
+    for (const btn of tabButtons) {
+      btn.setAttribute('aria-selected', String(btn.dataset.lens === key));
+    }
+    titleEl.textContent = lens.title;
+    tagEl.textContent = lens.tag;
+    descEl.textContent = lens.desc;
+    showBackdrop(lens.photos[0]);
+    window.dispatchEvent(new CustomEvent('gfp:lens', { detail: key }));
+  }
+
+  for (const btn of tabButtons) {
+    btn.addEventListener('click', () => selectLens(btn.dataset.lens));
+  }
+
+  window.__GFP_PORTAL__ = {
+    LENSES,
+    reducedMotion,
+    getCurrentLensKey: () => currentLensKey,
+  };
+})();
+</script>
 
 <script type="importmap">
 { "imports": {
@@ -96,119 +694,645 @@
 }}
 </script>
 <script type="module">
-import * as THREE from 'three';
-import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
-import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
-import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
+const hideHint = (reason, err) => {
+  console.warn(reason, err);
+  const hint = document.getElementById('hint');
+  if (hint) hint.style.display = 'none';
+};
 
-const stage = document.getElementById('stage');
-const W = () => window.innerWidth, H = () => window.innerHeight;
+try {
+  const [
+    THREE,
+    { OrbitControls },
+    { GLTFLoader },
+    { LineSegments2 },
+    { LineSegmentsGeometry },
+    { LineMaterial },
+  ] = await Promise.all([
+    import('three'),
+    import('three/addons/controls/OrbitControls.js'),
+    import('three/addons/loaders/GLTFLoader.js'),
+    import('three/addons/lines/LineSegments2.js'),
+    import('three/addons/lines/LineSegmentsGeometry.js'),
+    import('three/addons/lines/LineMaterial.js'),
+  ]);
 
-const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
-renderer.setSize(W(), H());
-stage.appendChild(renderer.domElement);
+  const { LENSES, reducedMotion, getCurrentLensKey } = window.__GFP_PORTAL__;
 
-const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(38, W()/H(), 0.1, 1000);
+  // ── Three.js ステージ ──
+  const stage = document.getElementById('stage');
+  const W = () => window.innerWidth;
+  const H = () => window.innerHeight;
 
-const controls = new OrbitControls(camera, renderer.domElement);
-controls.enableDamping = true;
-controls.dampingFactor = 0.06;
-controls.enablePan = false;
-controls.autoRotate = true;
-controls.autoRotateSpeed = 0.55;
-controls.minPolarAngle = 0.6;
-controls.maxPolarAngle = 1.45;
-
-// ── 線画 ──
-// 面は塗らない。奥行きだけを書いて色を出さないので、背景がそのまま透け、上に載る文字が読める。
-// 稜線だけを描き、奥の線は手前の面に隠れる（隠線処理）。形は線で伝える。
-// cad-gltf の .glb は法線を持たないが、稜線は頂点の位置だけから求まるので光も法線も要らない。
-const faces = new THREE.MeshBasicMaterial({
-  colorWrite: false, side: THREE.DoubleSide, // 壁は薄板・屋根なしのため両面
-  polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1, // 面の上の稜線が面に負けないように
-});
-// 線の太さは画面の px で決める（WebGL の標準の線は機器の 1px 固定で、高精細の画面では細すぎる）
-const lines = new LineMaterial({ color: 0xb9c8dd, linewidth: 1.2, transparent: true, opacity: 0.8, fog: true });
-lines.resolution.set(W(), H());
-
-// 建物の全体が画面に収まる距離に置く。横に広い画面（aspect > 1.2）では右下へ寄せて、左の文字と重ねない。
-// それ以外の画面では文字の後ろに来るので、下へ寄せ、線を淡くして文字を優先する。
-let radius = 0;                 // 建物を包む球の半径（読み込み後に入る）
-const look = new THREE.Vector3(0.70, 0.52, 0.56).normalize(); // 見る向き（やや上から、3/4）
-function frame() {
-  camera.aspect = W()/H();
-  const wide = camera.aspect > 1.2;
-  camera.setViewOffset(W(), H(), wide ? -W()*0.22 : 0, wide ? -H()*0.05 : -H()*0.14, W(), H());
-  camera.updateProjectionMatrix();
-  lines.opacity = wide ? 0.8 : 0.38;
-  if (!radius) return;
-  const half = THREE.MathUtils.degToRad(camera.fov) / 2;
-  // 縦と横の狭い方に合わせる。横長でない画面は下へ寄せるので、縦は寄せた残り（1 - 2 × 0.14）に収める
-  const fit = Math.min(wide ? half : Math.atan(Math.tan(half) * 0.72), Math.atan(Math.tan(half) * camera.aspect));
-  const reach = radius / Math.sin(fit) / (wide ? 0.58 : 0.9);              // 画面に占める大きさ
-  // 回した向き（方位）は保ち、高さと距離だけ決め直す
-  const turn = Math.atan2(camera.position.x - controls.target.x, camera.position.z - controls.target.z);
-  const flat = Math.hypot(look.x, look.z);
-  camera.position.set(Math.sin(turn) * flat, look.y, Math.cos(turn) * flat).multiplyScalar(reach).add(controls.target);
-  controls.minDistance = reach * 0.5;
-  controls.maxDistance = reach * 1.6;
-  controls.update();
-}
-
-// 奥の線ほど背景に溶かして、手前と奥を見分けやすくする。範囲は今の距離から毎フレーム決める
-// （置いたときの距離で固定すると、引いたときに建物の全体が霧の向こうへ出て見えなくなる）。
-scene.fog = new THREE.Fog(0x0a0b0e, 1, 2);
-function depthCue() {
-  const distance = camera.position.distanceTo(controls.target);
-  scene.fog.near = distance - radius * 0.6;
-  scene.fog.far = distance + radius * 2.2;
-}
-
-const loader = new GLTFLoader();
-// モデルはこのサイト自身が配る (public/models/)。別のコンテナのパスにすると、そちらを止めたときに出なくなる
-loader.load('/models/residence14.glb', (gltf) => {
-  const model = gltf.scene;
-
-  // cad-gltf は Y-up・Y=高さ。回転は不要
-  const box = new THREE.Box3().setFromObject(model);
-  const size = box.getSize(new THREE.Vector3());
-  const center = box.getCenter(new THREE.Vector3());
-
-  // 基礎を y=0 に、x/z 中心を原点へ
-  model.position.x -= center.x;
-  model.position.z -= center.z;
-  model.position.y -= box.min.y;
-
-  const meshes = [];
-  model.traverse((o) => { if (o.isMesh) meshes.push(o); });
-  for (const mesh of meshes) {
-    mesh.material = faces;
-    const edges = new LineSegmentsGeometry().fromEdgesGeometry(new THREE.EdgesGeometry(mesh.geometry));
-    mesh.add(new LineSegments2(edges, lines));
-  }
-  scene.add(model);
-
-  radius = size.length() / 2;
-  controls.target.set(0, size.y * 0.5, 0);
-  camera.position.copy(controls.target).add(look); // 向きだけ決めておき、距離は frame() が決める
-  frame();
-}, undefined, (err) => {
-  console.error('glb load failed', err);
-  // 3D が出なくても 暗背景 + コピーで成立するため hint だけ消す
-  document.getElementById('hint').style.display = 'none';
-});
-
-addEventListener('resize', () => {
+  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
   renderer.setSize(W(), H());
-  lines.resolution.set(W(), H());
-  frame();
-});
+  stage.appendChild(renderer.domElement);
 
-renderer.setAnimationLoop(() => { controls.update(); depthCue(); renderer.render(scene, camera); });
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(36, W() / H(), 0.1, 1000);
+
+  const controls = new OrbitControls(camera, renderer.domElement);
+  controls.enableDamping = true;
+  controls.dampingFactor = 0.06;
+  controls.enablePan = false;
+  controls.autoRotate = !reducedMotion.matches;
+  controls.autoRotateSpeed = 0.42;
+  controls.minPolarAngle = 0.48;
+  controls.maxPolarAngle = 1.48;
+
+  // 隠線用マスクマテリアル (背景写真をそのまま透かすため colorWrite: false)
+  const depthMaskMat = new THREE.MeshBasicMaterial({
+    colorWrite: false,
+    side: THREE.FrontSide,
+  });
+
+  // ── GFP 図面後処理ワイヤーフレーム (axo.rs Frame::outline と同原理の法線+平面距離エッジ抽出) ──
+  // RGB: ワールド単位法線 N / A: 平面オフセット dot(worldPos, N) (同一平面上では視線角によらず完全定数)
+  const gl = renderer.getContext();
+  gl.getExtension('EXT_color_buffer_float');
+  gl.getExtension('EXT_color_buffer_half_float');
+
+  const wallGeomMat = new THREE.ShaderMaterial({
+    side: THREE.FrontSide,
+    vertexShader: `
+      varying vec3 vWorldPos;
+      varying vec3 vWorldNormal;
+      void main() {
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWorldPos = wp.xyz;
+        vWorldNormal = normalize(mat3(modelMatrix) * normal);
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: `
+      varying vec3 vWorldPos;
+      varying vec3 vWorldNormal;
+      void main() {
+        vec3 n = normalize(vWorldNormal);
+        gl_FragColor = vec4(n, dot(vWorldPos, n));
+      }
+    `,
+  });
+
+  function makeGeomTarget() {
+    const pr = Math.min(window.devicePixelRatio, 2);
+    return new THREE.WebGLRenderTarget(Math.max(1, Math.floor(W() * pr)), Math.max(1, Math.floor(H() * pr)), {
+      minFilter: THREE.NearestFilter,
+      magFilter: THREE.NearestFilter,
+      type: THREE.HalfFloatType,
+      depthBuffer: true,
+    });
+  }
+  let geomTarget = makeGeomTarget();
+
+  const outlineScene = new THREE.Scene();
+  const outlineCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+  const outlineUniforms = {
+    tGeom: { value: geomTarget.texture },
+    uTexel: { value: new THREE.Vector2(1 / geomTarget.width, 1 / geomTarget.height) },
+    uColor: { value: new THREE.Color(0xe6effa) },
+    uOpacity: { value: 0.90 },
+  };
+  const outlineQuad = new THREE.Mesh(
+    new THREE.PlaneGeometry(2, 2),
+    new THREE.ShaderMaterial({
+      uniforms: outlineUniforms,
+      transparent: true,
+      depthTest: false,
+      depthWrite: false,
+      vertexShader: `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = vec4(position.xy, 0.0, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform sampler2D tGeom;
+        uniform vec2 uTexel;
+        uniform vec3 uColor;
+        uniform float uOpacity;
+        varying vec2 vUv;
+
+        float pairEdge(vec4 sa, vec4 sb) {
+          bool ha = dot(sa.rgb, sa.rgb) > 0.25;
+          bool hb = dot(sb.rgb, sb.rgb) > 0.25;
+          if (ha != hb) return 1.0;
+          if (!ha) return 0.0;
+          vec3 na = normalize(sa.rgb);
+          vec3 nb = normalize(sb.rgb);
+          if (dot(na, nb) < 0.92) return 1.0;
+          if (abs(sa.a - sb.a) > 0.025) return 1.0;
+          return 0.0;
+        }
+
+        void main() {
+          vec4 c  = texture2D(tGeom, vUv);
+          vec4 r1 = texture2D(tGeom, vUv + vec2( uTexel.x, 0.0));
+          vec4 u1 = texture2D(tGeom, vUv + vec2(0.0,  uTexel.y));
+          vec4 l1 = texture2D(tGeom, vUv + vec2(-uTexel.x, 0.0));
+          vec4 d1 = texture2D(tGeom, vUv + vec2(0.0, -uTexel.y));
+          vec4 tr = texture2D(tGeom, vUv + vec2( uTexel.x,  uTexel.y));
+
+          // axo.rs Frame::outline と同じ右・上の隣接比較を主軸にし、階段のコブを出さずに 1.3px 相当の品位を保つ
+          float eMain = max(pairEdge(c, r1), pairEdge(c, u1));
+          float eSoft = max(max(pairEdge(c, l1), pairEdge(c, d1)), pairEdge(c, tr));
+
+          float alpha = clamp(eMain * 0.88 + eSoft * 0.36, 0.0, 1.0) * uOpacity;
+          if (alpha < 0.01) discard;
+          gl_FragColor = vec4(uColor, alpha);
+        }
+      `,
+    })
+  );
+  outlineScene.add(outlineQuad);
+
+  // オフスクリーン法線+平面距離レンダリング用の壁クローンシーン
+  const wallGeomScene = new THREE.Scene();
+
+  const spaceLineMat = new LineMaterial({
+    color: 0xc3dfcc,
+    linewidth: 1.15,
+    transparent: true,
+    opacity: 0.16,
+  });
+  const gridLineMat = new LineMaterial({
+    color: 0x9ab4cf,
+    linewidth: 0.9,
+    transparent: true,
+    opacity: 0.34,
+  });
+  const envLineMat = new LineMaterial({
+    color: 0xffd877,
+    linewidth: 1.15,
+    transparent: true,
+    opacity: 0.0,
+  });
+
+  function syncLineResolutions() {
+    const w = W(), h = H();
+    spaceLineMat.resolution.set(w, h);
+    gridLineMat.resolution.set(w, h);
+    envLineMat.resolution.set(w, h);
+  }
+  syncLineResolutions();
+
+  const extWalls = [];
+  const intWalls = [];
+  const geomExtWalls = [];
+  const geomIntWalls = [];
+  const spaceMeshes = [];
+  const spaceFillMats = [];
+
+  const animTarget = {
+    extScale: 1.0,
+    intScale: 1.0,
+    spaceFillOpacity: 0.0,
+    spaceLineOpacity: 0.0,
+    gridOpacity: 0.34,
+    envOpacity: 0.0,
+    wallLineOpacity: 0.90,
+    wallColor: new THREE.Color(0xe6effa),
+    camPolar: 1.06,
+  };
+  const animState = {
+    extScale: 0.001, // 初回ロード時に地面からスッと立ち上がる
+    intScale: 0.001,
+    spaceFillOpacity: 0.0,
+    spaceLineOpacity: 0.0,
+    gridOpacity: 0.5,
+    envOpacity: 0.0,
+    wallLineOpacity: 0.90,
+    wallColor: new THREE.Color(0xe6effa),
+    camPolar: 0.88,
+  };
+  let userOrbiting = false;
+  controls.addEventListener('start', () => { userOrbiting = true; });
+
+  let radius = 0;
+  let reachDist = 18;
+  let modelMetrics = { spanX: 0, spanY: 0, spanZ: 0, spaces: 0, walls: 0, areaSqm: '0.0' };
+
+  function frameCamera() {
+    camera.aspect = W() / H();
+    const wide = camera.aspect > 1.15;
+    // 左にコピーパネルがあるため、広い画面では建物を右半分の中央へフレーミングする
+    camera.setViewOffset(W(), H(), wide ? -W() * 0.23 : 0, wide ? -H() * 0.03 : -H() * 0.16, W(), H());
+    camera.updateProjectionMatrix();
+    if (!radius) return;
+    const half = THREE.MathUtils.degToRad(camera.fov) / 2;
+    const fit = Math.min(wide ? half : Math.atan(Math.tan(half) * 0.72), Math.atan(Math.tan(half) * camera.aspect));
+    reachDist = radius / Math.sin(fit) / (wide ? 0.56 : 0.85);
+    controls.minDistance = reachDist * 0.55;
+    controls.maxDistance = reachDist * 1.65;
+  }
+
+  function buildReferenceGridAndEnvelope(size) {
+    const group = new THREE.Group();
+    const pad = Math.max(size.x, size.z) * 0.18;
+    const hx = size.x / 2 + pad;
+    const hz = size.z / 2 + pad;
+    const pts = [];
+    // X1..X4 / Y1..Y4 通り芯ライン (地面 y = 0.002)
+    for (let i = 0; i <= 3; i++) {
+      const t = -0.5 + i / 3;
+      const x = t * size.x;
+      const z = t * size.z;
+      pts.push(x, 0.002, -hz, x, 0.002, hz);
+      pts.push(-hx, 0.002, z, hx, 0.002, z);
+    }
+    const gGeo = new LineSegmentsGeometry();
+    gGeo.setPositions(pts);
+    group.add(new LineSegments2(gGeo, gridLineMat));
+
+    // 法規・外殻ボリューム包絡線ボックス
+    const ex = size.x / 2 + pad * 0.45;
+    const ez = size.z / 2 + pad * 0.45;
+    const ey = size.y * 1.06;
+    const c = [
+      [-ex, 0, -ez], [ex, 0, -ez], [ex, 0, ez], [-ex, 0, ez],
+      [-ex, ey, -ez], [ex, ey, -ez], [ex, ey, ez], [-ex, ey, ez],
+    ];
+    const edgesIdx = [
+      [0,1],[1,2],[2,3],[3,0],
+      [4,5],[5,6],[6,7],[7,4],
+      [0,4],[1,5],[2,6],[3,7],
+    ];
+    const ePts = [];
+    for (const [a, b] of edgesIdx) ePts.push(...c[a], ...c[b]);
+    const eGeo = new LineSegmentsGeometry();
+    eGeo.setPositions(ePts);
+    group.add(new LineSegments2(eGeo, envLineMat));
+
+    return group;
+  }
+
+  const hudEl = document.getElementById('model-hud');
+  function updateHud() {
+    if (!modelMetrics.walls) return;
+    hudEl.innerHTML = LENSES[getCurrentLensKey()].hud(modelMetrics);
+  }
+
+  function sync3dLens(key) {
+    const lens = LENSES[key];
+    if (!lens) return;
+    animTarget.extScale = lens.extScale;
+    animTarget.intScale = lens.intScale;
+    animTarget.spaceFillOpacity = lens.spaceFillOpacity;
+    animTarget.spaceLineOpacity = key === 'organize' ? 0.78 : (key === 'takeoff' ? 0.36 : 0.0);
+    animTarget.gridOpacity = lens.gridOpacity;
+    animTarget.envOpacity = lens.envOpacity;
+    animTarget.wallLineOpacity = lens.wallLineOpacity;
+    animTarget.wallColor.setHex(lens.wallLineColor);
+    animTarget.camPolar = lens.camPolar;
+    userOrbiting = false;
+    updateHud();
+  }
+
+  window.addEventListener('gfp:lens', (ev) => sync3dLens(ev.detail));
+  // 3D モジュール読込完了前にタブが切り替えられていた場合も現在レンズへ同期
+  sync3dLens(getCurrentLensKey());
+
+  const paletteTints = [0xc3dfcc, 0xffd877, 0x9ec5ab, 0xd9e8dc];
+
+  // ── 壁の平面包絡 (cad-render/adapter.rs wall_end_extension と同一の L字角埋め + T字トリム) ──
+  // 相手壁の内部へ差し込まれる突き当て端は小口 (cap) 面を省略し、内部端面の Z バッファ漏れを根絶する
+  function makeJoinedWallGeometry(a, b, u, half_t, y0, y1, extA, extB, capA, capB) {
+    const p0x = a[0] - u[0] * extA;
+    const p0z = a[1] - u[1] * extA;
+    const p1x = b[0] + u[0] * extB;
+    const p1z = b[1] + u[1] * extB;
+    const nx = -u[1], nz = u[0];
+    const hx = nx * half_t, hz = nz * half_t;
+
+    // 底面 4 頂点 (反時計回り) と 天端 4 頂点
+    const c0 = [p0x - hx, p0z - hz];
+    const c1 = [p1x - hx, p1z - hz];
+    const c2 = [p1x + hx, p1z + hz];
+    const c3 = [p0x + hx, p0z + hz];
+
+    const pos = [];
+    const norm = [];
+    const pushQuad = (v0, v1, v2, v3, fn) => {
+      const ax = v1[0] - v0[0], ay = v1[1] - v0[1], az = v1[2] - v0[2];
+      const bx = v2[0] - v0[0], by = v2[1] - v0[1], bz = v2[2] - v0[2];
+      const cx = ay * bz - az * by, cy = az * bx - ax * bz, cz = ax * by - ay * bx;
+      if (cx * fn[0] + cy * fn[1] + cz * fn[2] < 0) [v1, v3] = [v3, v1];
+      pos.push(...v0, ...v1, ...v2, ...v0, ...v2, ...v3);
+      for (let i = 0; i < 6; i++) norm.push(...fn);
+    };
+
+    // 天端 (+Y) と 底面 (-Y)
+    pushQuad([c0[0], y1, c0[1]], [c3[0], y1, c3[1]], [c2[0], y1, c2[1]], [c1[0], y1, c1[1]], [0, 1, 0]);
+    pushQuad([c0[0], y0, c0[1]], [c1[0], y0, c1[1]], [c2[0], y0, c2[1]], [c3[0], y0, c3[1]], [0, -1, 0]);
+    // 右側面 (-n) と 左側面 (+n)
+    pushQuad([c0[0], y0, c0[1]], [c0[0], y1, c0[1]], [c1[0], y1, c1[1]], [c1[0], y0, c1[1]], [-nx, 0, -nz]);
+    pushQuad([c2[0], y0, c2[1]], [c2[0], y1, c2[1]], [c3[0], y1, c3[1]], [c3[0], y0, c3[1]], [nx, 0, nz]);
+    // 自由端または角を埋める勝者端のみ小口 (cap) を張る
+    if (capA) {
+      pushQuad([c3[0], y0, c3[1]], [c3[0], y1, c3[1]], [c0[0], y1, c0[1]], [c0[0], y0, c0[1]], [-u[0], 0, -u[1]]);
+    }
+    if (capB) {
+      pushQuad([c1[0], y0, c1[1]], [c2[0], y0, c2[1]], [c2[0], y1, c2[1]], [c1[0], y1, c1[1]], [u[0], 0, u[1]]);
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('normal', new THREE.Float32BufferAttribute(norm, 3));
+    return geo;
+  }
+
+  function rebuildJoinedWalls(rawWallMeshes, offsetVec) {
+    const parsed = rawWallMeshes.map((mesh, index) => {
+      const name = mesh.name || mesh.parent?.name || '';
+      mesh.geometry.computeBoundingBox();
+      const bb = mesh.geometry.boundingBox;
+      const snap = (v) => Math.round(v * 1000) / 1000;
+      const x0 = snap(bb.min.x), x1 = snap(bb.max.x);
+      const y0 = snap(bb.min.y), y1 = snap(bb.max.y);
+      const z0 = snap(bb.min.z), z1 = snap(bb.max.z);
+      let a, b, half_t;
+      if ((x1 - x0) >= (z1 - z0)) {
+        const zc = 0.5 * (z0 + z1);
+        a = [x0, zc]; b = [x1, zc]; half_t = 0.5 * (z1 - z0);
+      } else {
+        const xc = 0.5 * (x0 + x1);
+        a = [xc, z0]; b = [xc, z1]; half_t = 0.5 * (x1 - x0);
+      }
+      const dx = b[0] - a[0], dz = b[1] - a[1];
+      const len = Math.hypot(dx, dz) || 1e-6;
+      return {
+        mesh,
+        index,
+        name,
+        a,
+        b,
+        len,
+        u: [dx / len, dz / len],
+        half_t,
+        y0,
+        y1,
+        height: y1 - y0,
+        exterior: name.startsWith('Wall_EW'),
+      };
+    });
+
+    const dist2 = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1]);
+    const onSegment = (p, a, b, eps = 0.005) => {
+      const L = dist2(a, b);
+      if (L < 1e-6) return false;
+      const ux = (b[0] - a[0]) / L, uz = (b[1] - a[1]) / L;
+      const s = (p[0] - a[0]) * ux + (p[1] - a[1]) * uz;
+      const perp = Math.abs(-(p[0] - a[0]) * uz + (p[1] - a[1]) * ux);
+      return s >= -eps && s <= L + eps && perp <= eps;
+    };
+
+    const endJoin = (w, p) => {
+      let bestRetreat = null;
+      let bestExtend = null;
+      let hasCollinear = false;
+      const tuck = 0.0; // 1mm スナップ済みのため同一頂点で隙間も重なりもゼロに繋がる
+      for (const other of parsed) {
+        if (other.index === w.index || !onSegment(p, other.a, other.b)) continue;
+        const cosA = Math.abs(w.u[0] * other.u[0] + w.u[1] * other.u[1]);
+        if (cosA > 0.99) {
+          hasCollinear = true;
+          if (other.index > w.index) {
+            bestExtend = bestExtend === null ? tuck : Math.max(bestExtend, tuck);
+          }
+          continue;
+        }
+        if (w.exterior && !other.exterior) continue;
+        if (!w.exterior && other.exterior) {
+          const r = -(other.half_t - tuck);
+          bestRetreat = bestRetreat === null ? r : Math.min(bestRetreat, r);
+          continue;
+        }
+        const atEnd = dist2(p, other.a) <= 0.005 || dist2(p, other.b) <= 0.005;
+        if (!atEnd) {
+          const r = -(other.half_t - tuck);
+          bestRetreat = bestRetreat === null ? r : Math.min(bestRetreat, r);
+        } else {
+          const otherWins = (other.height > w.height + 0.001) || (Math.abs(other.height - w.height) <= 0.001 && other.index < w.index);
+          if (otherWins) {
+            const r = -(other.half_t - tuck);
+            bestRetreat = bestRetreat === null ? r : Math.min(bestRetreat, r);
+          } else {
+            bestExtend = bestExtend === null ? other.half_t : Math.max(bestExtend, other.half_t);
+          }
+        }
+      }
+      if (bestRetreat !== null) return { ext: bestRetreat, cap: false };
+      if (hasCollinear) return { ext: bestExtend ?? 0.0, cap: false };
+      return { ext: bestExtend ?? 0.0, cap: true };
+    };
+
+    const geomRoot = new THREE.Group();
+    geomRoot.position.copy(offsetVec);
+    wallGeomScene.add(geomRoot);
+
+    for (const w of parsed) {
+      const ja = endJoin(w, w.a);
+      const jb = endJoin(w, w.b);
+      const joinedGeo = makeJoinedWallGeometry(w.a, w.b, w.u, w.half_t, w.y0, w.y1, ja.ext, jb.ext, ja.cap, jb.cap);
+      w.mesh.geometry.dispose();
+      w.mesh.geometry = joinedGeo;
+      w.mesh.material = depthMaskMat;
+
+      const geomClone = new THREE.Mesh(joinedGeo, wallGeomMat);
+      geomRoot.add(geomClone);
+
+      if (w.exterior) {
+        extWalls.push(w.mesh);
+        geomExtWalls.push(geomClone);
+      } else {
+        intWalls.push(w.mesh);
+        geomIntWalls.push(geomClone);
+      }
+    }
+  }
+
+  new GLTFLoader().load('/models/residence14.glb', (gltf) => {
+    const root = gltf.scene;
+    const box = new THREE.Box3().setFromObject(root);
+    const size = box.getSize(new THREE.Vector3());
+    const center = box.getCenter(new THREE.Vector3());
+
+    root.position.set(-center.x, -box.min.y, -center.z);
+
+    const meshes = [];
+    root.traverse((o) => { if (o.isMesh) meshes.push(o); });
+
+    let approxFloorArea = 0;
+    let spaceIdx = 0;
+    const rawWalls = [];
+
+    for (const mesh of meshes) {
+      const name = mesh.name || mesh.parent?.name || '';
+
+      if (name.startsWith('Space_')) {
+        mesh.geometry.computeBoundingBox();
+        const sb = mesh.geometry.boundingBox;
+        if (sb) {
+          approxFloorArea += (sb.max.x - sb.min.x) * (sb.max.z - sb.min.z);
+        }
+        // 床スラブの上面 (y ≈ 0) の輪郭だけ抽出して二重底の縦線を防ぐ
+        const topY = sb ? sb.max.y : 0;
+        const edgeGeoFull = new THREE.EdgesGeometry(mesh.geometry, 15);
+        const ep = edgeGeoFull.attributes.position.array;
+        const topPts = [];
+        for (let i = 0; i < ep.length; i += 6) {
+          if (Math.abs(ep[i + 1] - topY) < 0.02 && Math.abs(ep[i + 4] - topY) < 0.02) {
+            topPts.push(ep[i], ep[i + 1], ep[i + 2], ep[i + 3], ep[i + 4], ep[i + 5]);
+          }
+        }
+        edgeGeoFull.dispose();
+        if (topPts.length > 0) {
+          const edgeGeo = new LineSegmentsGeometry();
+          edgeGeo.setPositions(topPts);
+          mesh.add(new LineSegments2(edgeGeo, spaceLineMat));
+        }
+
+        const tint = paletteTints[spaceIdx++ % paletteTints.length];
+        const fillMat = new THREE.MeshBasicMaterial({
+          color: tint,
+          transparent: true,
+          opacity: 0.0,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        });
+        mesh.material = fillMat;
+        spaceMeshes.push(mesh);
+        spaceFillMats.push(fillMat);
+      } else {
+        rawWalls.push(mesh);
+      }
+    }
+
+    rebuildJoinedWalls(rawWalls, root.position);
+
+    // 単位系判定 (m か mm かを自動判定して mm 表示に揃える)
+    const toMm = size.x < 100 ? 1000 : 1;
+    const toSqm = size.x < 100 ? 1 : 1e-6;
+    modelMetrics = {
+      spanX: Math.round(size.x * toMm).toLocaleString(),
+      spanY: Math.round(size.y * toMm).toLocaleString(),
+      spanZ: Math.round(size.z * toMm).toLocaleString(),
+      spaces: spaceMeshes.length,
+      walls: extWalls.length + intWalls.length,
+      areaSqm: (approxFloorArea * toSqm * 0.82).toFixed(1),
+    };
+
+    scene.add(root);
+    scene.add(buildReferenceGridAndEnvelope(size));
+
+    radius = size.length() / 2;
+    controls.target.set(0, size.y * 0.42, 0);
+    frameCamera();
+
+    const az = 0.78;
+    camera.position.set(
+      Math.sin(az) * Math.sin(animState.camPolar) * reachDist,
+      controls.target.y + Math.cos(animState.camPolar) * reachDist * 0.85,
+      Math.cos(az) * Math.sin(animState.camPolar) * reachDist
+    );
+    controls.update();
+    updateHud();
+  }, undefined, (err) => hideHint('glb load failed', err));
+
+  addEventListener('resize', () => {
+    renderer.setSize(W(), H());
+    geomTarget.dispose();
+    geomTarget = makeGeomTarget();
+    outlineUniforms.tGeom.value = geomTarget.texture;
+    outlineUniforms.uTexel.value.set(1 / geomTarget.width, 1 / geomTarget.height);
+    syncLineResolutions();
+    frameCamera();
+    if (radius > 0) {
+      userOrbiting = false;
+      const offset = camera.position.clone().sub(controls.target);
+      const sph = new THREE.Spherical().setFromVector3(offset);
+      sph.phi = animTarget.camPolar;
+      sph.radius = reachDist;
+      offset.setFromSpherical(sph);
+      camera.position.copy(controls.target).add(offset);
+      controls.update();
+    }
+  });
+
+  // ── フレーム更新 (滑らかな立ち上がり補間 + GFP 図面後処理ワイヤーフレーム描画) ──
+  renderer.autoClear = false;
+  renderer.setAnimationLoop(() => {
+    const k = reducedMotion.matches ? 1.0 : 0.075;
+    animState.extScale += (animTarget.extScale - animState.extScale) * (k * 1.15);
+    animState.intScale += (animTarget.intScale - animState.intScale) * (k * 0.82);
+    animState.spaceFillOpacity += (animTarget.spaceFillOpacity - animState.spaceFillOpacity) * k;
+    animState.spaceLineOpacity += (animTarget.spaceLineOpacity - animState.spaceLineOpacity) * k;
+    animState.gridOpacity += (animTarget.gridOpacity - animState.gridOpacity) * k;
+    animState.envOpacity += (animTarget.envOpacity - animState.envOpacity) * k;
+    animState.wallLineOpacity += (animTarget.wallLineOpacity - animState.wallLineOpacity) * k;
+    animState.wallColor.lerp(animTarget.wallColor, k);
+
+    const extVis = animState.extScale > 0.015;
+    const intVis = animState.intScale > 0.015;
+    const extSy = Math.max(0.001, animState.extScale);
+    const intSy = Math.max(0.001, animState.intScale);
+
+    for (let i = 0; i < extWalls.length; i++) {
+      extWalls[i].visible = extVis;
+      extWalls[i].scale.y = extSy;
+      geomExtWalls[i].visible = extVis;
+      geomExtWalls[i].scale.y = extSy;
+    }
+    for (let i = 0; i < intWalls.length; i++) {
+      intWalls[i].visible = intVis;
+      intWalls[i].scale.y = intSy;
+      geomIntWalls[i].visible = intVis;
+      geomIntWalls[i].scale.y = intSy;
+    }
+    for (const m of spaceFillMats) {
+      m.opacity = animState.spaceFillOpacity;
+    }
+    spaceLineMat.opacity = animState.spaceLineOpacity;
+    gridLineMat.opacity = animState.gridOpacity;
+    envLineMat.opacity = animState.envOpacity;
+
+    if (!userOrbiting && radius > 0) {
+      animState.camPolar += (animTarget.camPolar - animState.camPolar) * 0.045;
+      const offset = camera.position.clone().sub(controls.target);
+      const sph = new THREE.Spherical().setFromVector3(offset);
+      sph.phi += (animState.camPolar - sph.phi) * 0.06;
+      sph.radius += (reachDist - sph.radius) * 0.06;
+      offset.setFromSpherical(sph);
+      camera.position.copy(controls.target).add(offset);
+    }
+
+    controls.update();
+
+    // Pass 1: 壁のワールド法線 + 平面距離をオフスクリーンバッファへラスタライズ
+    renderer.setRenderTarget(geomTarget);
+    renderer.setClearColor(0x000000, 0);
+    renderer.clear(true, true, false);
+    if (extVis || intVis) {
+      renderer.render(wallGeomScene, camera);
+    }
+
+    // Pass 2: メインシーン (通り芯・部屋スラブ・隠線深度マスク) + 後処理輪郭パスを合成
+    renderer.setRenderTarget(null);
+    renderer.setClearColor(0x000000, 0);
+    renderer.clear(true, true, false);
+    renderer.render(scene, camera);
+
+    if ((extVis || intVis) && animState.wallLineOpacity > 0.01) {
+      outlineUniforms.uColor.value.copy(animState.wallColor);
+      outlineUniforms.uOpacity.value = animState.wallLineOpacity;
+      renderer.render(outlineScene, outlineCamera);
+    }
+  });
+} catch (err) {
+  hideHint('3D stage unavailable', err);
+}
 </script>
 </body>
 </html>

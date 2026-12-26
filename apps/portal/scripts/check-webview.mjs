@@ -11,7 +11,7 @@ const snapshotDir = process.argv[3] ?? '';
 const sizes = (process.argv[4] ?? '1280x900,390x844').split(',');
 if (snapshotDir) mkdirSync(snapshotDir, { recursive: true });
 
-const types = { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 'text/javascript', '.glb': 'model/gltf-binary' };
+const types = { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 'text/javascript', '.glb': 'model/gltf-binary', '.webp': 'image/webp' };
 let server = null;
 let base = process.argv[2] ?? '';
 if (!base) {
@@ -84,7 +84,14 @@ const probe = `
       else if (/(^|\\.)gfp\\.works$/.test(u.host)) out.links[u.href] = -1;
     }
     out.assets = {};
-    for (const el of document.querySelectorAll('link[href], script[src]')) { const u = el.getAttribute('href') ?? el.getAttribute('src'); out.assets[u] = await fetch(u).then(r => r.status).catch(() => 0); }
+    for (const el of document.querySelectorAll('link[href], script[src], img[src]')) {
+      const u = el.getAttribute('href') ?? el.getAttribute('src');
+      if (u) out.assets[u] = await fetch(u).then(r => r.status).catch(() => 0);
+    }
+    for (const img of document.querySelectorAll('img[src]')) {
+      try { if (!img.complete) await img.decode(); } catch {}
+    }
+    await wait(250);
     out.themed = getComputedStyle(document.body).backgroundColor;
     out.text = document.querySelector('.container').innerText;
   }
