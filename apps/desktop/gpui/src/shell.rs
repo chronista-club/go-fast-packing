@@ -57,8 +57,10 @@ use crate::editor_link::{
     gfp_editor_link_config, snapshot_field_values,
 };
 use crate::estimate_model::{
-    EstimateSessionRow, EstimateTab, confidence_badge, estimate_new_chat_prompt,
-    estimate_step_chat_prompt, format_jpy, format_qty, summarize_session,
+    EstimateSessionRow, EstimateTab, EstimateVersionRow, calculation_needs_review,
+    confidence_badge, estimate_new_chat_prompt, estimate_step_chat_prompt,
+    format_calculation_summary, format_jpy, format_qty, quantity_confidence_badge, short_timestamp,
+    summarize_session, summarize_takeoff,
 };
 use crate::rack_host::{GfpRackHost, SharedGearShutdownSlot};
 use crate::runtime::{
@@ -150,6 +152,9 @@ pub struct GfpShell {
     selected_source_path: Option<String>,
     estimate_sessions: HashMap<String, Vec<EstimateSessionRow>>,
     estimate_active: HashMap<String, SessionView>,
+    estimate_versions: HashMap<String, Vec<EstimateVersionRow>>,
+    estimate_archived: HashMap<String, bool>,
+    estimate_historical: HashMap<String, bool>,
     estimate_gens: HashMap<String, u64>,
     estimate_errors: HashMap<String, String>,
     estimate_tab: EstimateTab,
@@ -319,9 +324,12 @@ impl GfpShell {
             selected_source_path: None,
             estimate_sessions: HashMap::new(),
             estimate_active: HashMap::new(),
+            estimate_versions: HashMap::new(),
+            estimate_archived: HashMap::new(),
+            estimate_historical: HashMap::new(),
             estimate_gens: HashMap::new(),
             estimate_errors: HashMap::new(),
-            estimate_tab: EstimateTab::Items,
+            estimate_tab: EstimateTab::Takeoff,
             cad_mode: CadViewMode::Plan2d,
             cad_floor: None,
             cad_label_mode: RoomLabelMode::Hybrid,
@@ -493,6 +501,9 @@ impl GfpShell {
                 generation,
                 sessions,
                 session,
+                versions,
+                archived,
+                historical,
                 error,
             } => {
                 if self.estimate_gens.get(&project_id).copied().unwrap_or(0) > generation {
@@ -500,6 +511,10 @@ impl GfpShell {
                 }
                 self.estimate_gens.insert(project_id.clone(), generation);
                 self.estimate_sessions.insert(project_id.clone(), sessions);
+                self.estimate_versions.insert(project_id.clone(), versions);
+                self.estimate_archived.insert(project_id.clone(), archived);
+                self.estimate_historical
+                    .insert(project_id.clone(), historical);
                 if let Some(s) = session {
                     self.estimate_active.insert(project_id.clone(), *s);
                 } else {
@@ -2343,6 +2358,12 @@ impl GfpShell {
         let cad_floors = bundle.map_or(0, |b| b.floors.len());
         let cad_warnings = bundle.map_or(0, |b| b.warnings.len());
         let cad_has_site = bundle.is_some_and(|b| b.site.is_some());
+        let (cad_rooms_total, cad_area_total_m2) = bundle.map_or((0usize, 0.0_f64), |b| {
+            b.floors.iter().fold((0usize, 0.0_f64), |(rc, area), f| {
+                let (rows, floor_m2) = room_summary_rows(&f.geometry);
+                (rc + rows.len(), area + floor_m2)
+            })
+        });
 
         let plan = project_id.as_deref().and_then(|id| self.plans.get(id));
         let phases = project_id
@@ -2350,10 +2371,22 @@ impl GfpShell {
             .and_then(|id| self.phase_facts.get(id));
         let (cad_exports, est_sessions, deliveries) = deliverables_counts(plan, phases);
 
-        let est_summary = project_id
+        let est_active = project_id
             .as_deref()
-            .and_then(|id| self.estimate_active.get(id))
-            .map(summarize_session);
+            .and_then(|id| self.estimate_active.get(id));
+        let est_summary = est_active.map(summarize_session);
+        let takeoff_summary = est_active.map(summarize_takeoff);
+        let est_archived = project_id
+            .as_deref()
+            .and_then(|id| self.estimate_archived.get(id))
+            .copied()
+            .unwrap_or(false);
+        let est_historical_note = project_id
+            .as_deref()
+            .and_then(|id| self.estimate_historical.get(id).copied())
+            .filter(|h| *h)
+            .and_then(|_| est_active.map(|s| format!(" · 過去版 v{} 閲覧中", s.revision)))
+            .unwrap_or_default();
 
         let pid_folder = project_id.clone();
         let pid_refresh = project_id.clone();
@@ -2364,6 +2397,7 @@ impl GfpShell {
                         summary: String,
                         btn_label: &'static str,
                         target: ScreenId,
+                        target_tab: Option<EstimateTab>,
                         cx: &mut Context<Self>| {
             div()
                 .id(id)
@@ -2412,6 +2446,9 @@ impl GfpShell {
                         .size(CreoButtonSize::S)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.active_screen = target;
+                            if let Some(tab) = target_tab {
+                                this.estimate_tab = tab;
+                            }
                             cx.notify();
                         })),
                 )
@@ -2430,17 +2467,36 @@ impl GfpShell {
         } else {
             "図面文書（GFP/plan.gfp）はまだありません".to_string()
         };
-        let s3 = match &est_summary {
+        let s3_takeoff = match (&takeoff_summary, cad_floors > 0) {
+            (Some(t), true) => format!(
+                "図面 {cad_rooms_total} 室（床面積計 {cad_area_total_m2:.2} m²） · 数量算定 {} 件 · 拾い明細 {} 件（数量確定 {}）{est_historical_note}",
+                t.calculation_count, t.item_count, t.quantity_confirmed_count
+            ),
+            (Some(t), false) => format!(
+                "数量算定 {} 件 · 拾い明細 {} 件（数量確定 {} · 出典あり {}）{est_historical_note}",
+                t.calculation_count, t.item_count, t.quantity_confirmed_count, t.sourced_item_count
+            ),
+            (None, true) => format!(
+                "図面 {cad_rooms_total} 室（床面積計 {cad_area_total_m2:.2} m²） · 積算側の数量台帳は未作成"
+            ),
+            (None, false) => "図面・数量台帳はまだありません".to_string(),
+        };
+        let s4_estimate = match &est_summary {
             Some(sum) => format!(
-                "積算案 {est_sessions} 件 · 試算合計 {} · 明細 {} 件 · 未確定確認 {} 件",
+                "積算案 {est_sessions} 件 · 試算合計 {} · 未確定確認 {} 件{}{est_historical_note}",
                 format_jpy(sum.total_jpy),
-                sum.item_count,
                 sum.pending_confirmations,
+                if est_archived {
+                    " · 確認版履歴あり"
+                } else {
+                    ""
+                },
             ),
             None if est_sessions == 0 => "積算案はまだありません（未作成）".to_string(),
             None => format!("積算案 {est_sessions} 件（詳細読取中…）"),
         };
-        let s4 = format!("CAD 清書物 {cad_exports} 件 · 納品台帳の積算 CSV {deliveries} 件");
+        let s5_delivery =
+            format!("CAD 清書物 {cad_exports} 件 · 納品台帳の積算 CSV {deliveries} 件");
 
         div()
             .flex()
@@ -2476,7 +2532,7 @@ impl GfpShell {
                                 div()
                                     .text_size(logical_px(11.0))
                                     .text_color(to_rgba(theme.text_secondary))
-                                    .child("資料 → CAD → 積算 → 成果品・納品の一貫ワークフロー"),
+                                    .child("資料を整え、形をつくり、数量を拾い、見積もる。"),
                             ),
                     )
                     .child(
@@ -2510,7 +2566,7 @@ impl GfpShell {
                             ),
                     ),
             )
-            // 4 STEP リスト
+            // 5 STEP リスト（資料 → 形 → 数量を拾う → 見積もる → 成果品・納品）
             .child(
                 div()
                     .id("home-workflow-list")
@@ -2522,37 +2578,51 @@ impl GfpShell {
                     .child(step_row(
                         "home-step-sources",
                         "STEP 1",
-                        "資料",
+                        "資料を整える",
                         s1,
                         "資料を開く",
                         ScreenId::Sources,
+                        None,
                         cx,
                     ))
                     .child(step_row(
                         "home-step-cad",
                         "STEP 2",
-                        "CAD（2D / 3D）",
+                        "形をつくる（CAD 2D / 3D）",
                         s2,
                         "CAD を開く",
                         ScreenId::Cad,
+                        None,
+                        cx,
+                    ))
+                    .child(step_row(
+                        "home-step-takeoff",
+                        "STEP 3",
+                        "数量を拾う",
+                        s3_takeoff,
+                        "数量を開く",
+                        ScreenId::Estimate,
+                        Some(EstimateTab::Takeoff),
                         cx,
                     ))
                     .child(step_row(
                         "home-step-estimate",
-                        "STEP 3",
-                        "積算",
-                        s3,
-                        "積算を開く",
+                        "STEP 4",
+                        "見積もる（単価・金額）",
+                        s4_estimate,
+                        "見積を開く",
                         ScreenId::Estimate,
+                        Some(EstimateTab::Items),
                         cx,
                     ))
                     .child(step_row(
                         "home-step-delivery",
-                        "STEP 4",
+                        "STEP 5",
                         "成果品・納品",
-                        s4,
+                        s5_delivery,
                         "成果品を開く",
                         ScreenId::Delivery,
+                        None,
                         cx,
                     )),
             )
@@ -2577,14 +2647,44 @@ impl GfpShell {
             .as_deref()
             .and_then(|id| self.estimate_active.get(id))
             .cloned();
+        let versions = project_id
+            .as_deref()
+            .and_then(|id| self.estimate_versions.get(id))
+            .cloned()
+            .unwrap_or_default();
+        let archived = project_id
+            .as_deref()
+            .and_then(|id| self.estimate_archived.get(id))
+            .copied()
+            .unwrap_or(false);
+        let historical = project_id
+            .as_deref()
+            .and_then(|id| self.estimate_historical.get(id))
+            .copied()
+            .unwrap_or(false);
         let error = project_id
             .as_deref()
             .and_then(|id| self.estimate_errors.get(id))
             .cloned();
         let active_tab = self.estimate_tab;
         let summary = active_session.as_ref().map(summarize_session);
+        let takeoff_summary = active_session.as_ref().map(summarize_takeoff);
+        let cad_floor_areas: Vec<(String, usize, f64)> = self
+            .active_cad_bundle()
+            .map(|b| {
+                b.floors
+                    .iter()
+                    .map(|f| {
+                        let (rows, m2) = room_summary_rows(&f.geometry);
+                        (f.floor.clone(), rows.len(), m2)
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
 
         let pid_refresh = project_id.clone();
+        let pid_latest = project_id.clone();
+        let sid_latest = active_session.as_ref().map(|s| s.id.clone());
         let pid_chat = project_id.clone().unwrap_or_default();
         let active_for_chat = active_session.clone();
 
@@ -2616,7 +2716,7 @@ impl GfpShell {
                                     .text_size(logical_px(14.0))
                                     .font_weight(gpui::FontWeight::SEMIBOLD)
                                     .text_color(to_rgba(theme.text_primary))
-                                    .child(format!("{project_name} — 積算")),
+                                    .child(format!("{project_name} — 積算（数量を拾う / 見積もる）")),
                             )
                             .child(
                                 div()
@@ -2624,8 +2724,10 @@ impl GfpShell {
                                     .text_color(to_rgba(theme.text_secondary))
                                     .child(match (&active_session, &summary) {
                                         (Some(s), Some(sum)) => format!(
-                                            "保存版 {} · 試算合計 {} · 明細 {} 件（確定 {}） · 未確定確認 {} 件 · 指摘 {} 件",
+                                            "{} v{}{} · 試算合計 {} · 明細 {} 件（確定 {}） · 未確定確認 {} 件 · 指摘 {} 件",
+                                            if historical { "過去版" } else { "保存版" },
                                             s.revision,
+                                            if archived { "（確認版履歴あり）" } else { "" },
                                             format_jpy(sum.total_jpy),
                                             sum.item_count,
                                             sum.confirmed_item_count,
@@ -2651,9 +2753,20 @@ impl GfpShell {
                                                 .estimate_active
                                                 .get(&pid)
                                                 .map(|s| s.id.clone());
+                                            let cur_rev = if this
+                                                .estimate_historical
+                                                .get(&pid)
+                                                .copied()
+                                                .unwrap_or(false)
+                                            {
+                                                this.estimate_active.get(&pid).map(|s| s.revision)
+                                            } else {
+                                                None
+                                            };
                                             this.runtime.send(RuntimeCmd::LoadEstimate {
                                                 project_id: pid,
                                                 session_id: cur_id,
+                                                revision: cur_rev,
                                             });
                                         }
                                     })),
@@ -2673,9 +2786,9 @@ impl GfpShell {
                                     .size(CreoButtonSize::S)
                                     .on_click(cx.listener(move |this, _, window, cx| {
                                         let draft = match &active_for_chat {
-                                            Some(s) => {
-                                                estimate_step_chat_prompt(&pid_chat, s, active_tab)
-                                            }
+                                            Some(s) => estimate_step_chat_prompt(
+                                                &pid_chat, s, active_tab, historical,
+                                            ),
                                             None => estimate_new_chat_prompt(&pid_chat),
                                         };
                                         this.insert_draft_into_composer(draft, window, cx);
@@ -2696,6 +2809,44 @@ impl GfpShell {
                         "表示される数量・金額・確認状況は試算・作業中の値であり、数量確定・金額確定・有資格者の承認を意味しません。",
                     ),
             )
+            // 過去版閲覧バナー（読取専用）
+            .when(historical, |el| {
+                let rev = active_session.as_ref().map_or(0, |s| s.revision);
+                el.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .px(logical_px(16.0))
+                        .py(logical_px(7.0))
+                        .border_b_1()
+                        .border_color(to_rgba(theme.surface_border_subtle))
+                        .bg(to_rgba(theme.surface_bg_subtle))
+                        .child(
+                            div()
+                                .text_size(logical_px(12.0))
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(to_rgba(theme.text_primary))
+                                .child(format!(
+                                    "過去版 v{rev} を閲覧中です（読取専用・現在の作業版は変更されません）"
+                                )),
+                        )
+                        .child(
+                            CreoButton::new("estimate-back-latest", "最新版へ戻る")
+                                .variant(CreoButtonVariant::Primary)
+                                .size(CreoButtonSize::S)
+                                .on_click(cx.listener(move |this, _, _, _| {
+                                    if let Some(pid) = pid_latest.clone() {
+                                        this.runtime.send(RuntimeCmd::LoadEstimate {
+                                            project_id: pid,
+                                            session_id: sid_latest.clone(),
+                                            revision: None,
+                                        });
+                                    }
+                                })),
+                        ),
+                )
+            })
             .when_some(error, |el, err| {
                 el.child(
                     div()
@@ -2740,6 +2891,59 @@ impl GfpShell {
                                         this.runtime.send(RuntimeCmd::LoadEstimate {
                                             project_id: pid,
                                             session_id: Some(sid.clone()),
+                                            revision: None,
+                                        });
+                                    }
+                                }))
+                        })),
+                )
+            })
+            // 保存版履歴セレクタバー（2 版以上のアーカイブがある場合）
+            .when(versions.len() > 1, |el| {
+                let cur_rev = active_session.as_ref().map(|s| s.revision);
+                let latest_rev = versions.first().map(|v| v.revision);
+                let cur_sid = active_session.as_ref().map(|s| s.id.clone());
+                el.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .flex_wrap()
+                        .gap(logical_px(6.0))
+                        .px(logical_px(16.0))
+                        .py(logical_px(6.0))
+                        .border_b_1()
+                        .border_color(to_rgba(theme.surface_border_subtle))
+                        .child(
+                            div()
+                                .text_size(logical_px(11.0))
+                                .text_color(to_rgba(theme.text_tertiary))
+                                .child("保存版履歴:"),
+                        )
+                        .children(versions.iter().enumerate().map(|(i, ver)| {
+                            let is_latest = latest_rev == Some(ver.revision);
+                            let selected = cur_rev == Some(ver.revision);
+                            let ts = short_timestamp(&ver.updated_at);
+                            let label = if is_latest {
+                                format!("v{} 最新 ({ts})", ver.revision)
+                            } else {
+                                format!("v{} ({ts})", ver.revision)
+                            };
+                            let pid_ver = project_id.clone();
+                            let sid_ver = cur_sid.clone();
+                            let target_rev = if is_latest { None } else { Some(ver.revision) };
+                            CreoButton::new(SharedString::from(format!("est-ver-{i}")), label)
+                                .variant(if selected {
+                                    CreoButtonVariant::Primary
+                                } else {
+                                    CreoButtonVariant::Ghost
+                                })
+                                .size(CreoButtonSize::S)
+                                .on_click(cx.listener(move |this, _, _, _| {
+                                    if let Some(pid) = pid_ver.clone() {
+                                        this.runtime.send(RuntimeCmd::LoadEstimate {
+                                            project_id: pid,
+                                            session_id: sid_ver.clone(),
+                                            revision: target_rev,
                                         });
                                     }
                                 }))
@@ -2749,6 +2953,7 @@ impl GfpShell {
             // タブバー
             .when(active_session.is_some(), |el| {
                 let sum = summary.clone().unwrap_or_default();
+                let takeoff = takeoff_summary.clone().unwrap_or_default();
                 el.child(
                     div()
                         .flex()
@@ -2760,6 +2965,7 @@ impl GfpShell {
                         .border_color(to_rgba(theme.surface_border_subtle))
                         .children(EstimateTab::ALL.into_iter().map(|tab| {
                             let count = match tab {
+                                EstimateTab::Takeoff => takeoff.item_count + takeoff.calculation_count,
                                 EstimateTab::Items => sum.item_count,
                                 EstimateTab::Confirmations => sum.pending_confirmations,
                                 EstimateTab::Flags => sum.flag_count,
@@ -2806,7 +3012,287 @@ impl GfpShell {
                     })
                     .when_some(active_session, |el, session| {
                         let sum = summary.unwrap_or_default();
+                        let takeoff = takeoff_summary.unwrap_or_default();
                         match active_tab {
+                            EstimateTab::Takeoff => el
+                                // セクション 1: 図面からの室面積サマリ（CAD 連携）
+                                .when(!cad_floor_areas.is_empty(), |d| {
+                                    let total_m2: f64 =
+                                        cad_floor_areas.iter().map(|(_, _, m2)| *m2).sum();
+                                    let total_rooms: usize =
+                                        cad_floor_areas.iter().map(|(_, rc, _)| *rc).sum();
+                                    d.child(
+                                        div()
+                                            .flex()
+                                            .flex_col()
+                                            .gap(logical_px(4.0))
+                                            .child(
+                                                div()
+                                                    .pb(logical_px(4.0))
+                                                    .border_b_1()
+                                                    .border_color(to_rgba(
+                                                        theme.surface_border_subtle,
+                                                    ))
+                                                    .text_size(logical_px(12.0))
+                                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                    .text_color(to_rgba(theme.text_secondary))
+                                                    .child(format!(
+                                                        "CAD 図面からの床面積サマリ（全 {total_rooms} 室 · 計 {total_m2:.2} m²）"
+                                                    )),
+                                            )
+                                            .children(cad_floor_areas.iter().enumerate().map(
+                                                |(i, (floor, rc, m2))| {
+                                                    div()
+                                                        .id(SharedString::from(format!(
+                                                            "est-takeoff-floor-{i}"
+                                                        )))
+                                                        .flex()
+                                                        .items_center()
+                                                        .justify_between()
+                                                        .py(logical_px(4.0))
+                                                        .border_b_1()
+                                                        .border_color(to_rgba(
+                                                            theme.surface_border_subtle,
+                                                        ))
+                                                        .text_size(logical_px(12.0))
+                                                        .child(
+                                                            div()
+                                                                .text_color(to_rgba(
+                                                                    theme.text_primary,
+                                                                ))
+                                                                .child(format!(
+                                                                    "{floor}（{rc} 室）"
+                                                                )),
+                                                        )
+                                                        .child(
+                                                            div()
+                                                                .font_weight(
+                                                                    gpui::FontWeight::SEMIBOLD,
+                                                                )
+                                                                .text_color(to_rgba(
+                                                                    theme.text_primary,
+                                                                ))
+                                                                .child(format!("{m2:.2} m²")),
+                                                        )
+                                                },
+                                            )),
+                                    )
+                                })
+                                // セクション 2: 数量算定（quantity_calculations）
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .gap(logical_px(4.0))
+                                        .child(
+                                            div()
+                                                .pb(logical_px(4.0))
+                                                .border_b_1()
+                                                .border_color(to_rgba(theme.surface_border_subtle))
+                                                .text_size(logical_px(12.0))
+                                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                .text_color(to_rgba(theme.text_secondary))
+                                                .child(format!(
+                                                    "数量算定（{} 件 · 算定済 {} · 対象外 {}）",
+                                                    takeoff.calculation_count,
+                                                    takeoff.computed_calculation_count,
+                                                    takeoff.excluded_calculation_count,
+                                                )),
+                                        )
+                                        .when(session.quantity_calculations.is_empty(), |d| {
+                                            d.child(
+                                                div()
+                                                    .py(logical_px(6.0))
+                                                    .text_size(logical_px(12.0))
+                                                    .text_color(to_rgba(theme.text_tertiary))
+                                                    .child("数量算定レコードはまだありません。"),
+                                            )
+                                        })
+                                        .children(
+                                            session.quantity_calculations.iter().enumerate().map(
+                                                |(i, calc)| {
+                                                    let (badge, detail) =
+                                                        format_calculation_summary(calc);
+                                                    let needs_review = session
+                                                        .quantity_calculation_reviews
+                                                        .iter()
+                                                        .find(|r| r.id == calc.id)
+                                                        .is_some_and(calculation_needs_review);
+                                                    div()
+                                                        .id(SharedString::from(format!(
+                                                            "est-calc-{i}"
+                                                        )))
+                                                        .flex()
+                                                        .flex_col()
+                                                        .gap(logical_px(2.0))
+                                                        .py(logical_px(6.0))
+                                                        .border_b_1()
+                                                        .border_color(to_rgba(
+                                                            theme.surface_border_subtle,
+                                                        ))
+                                                        .child(
+                                                            div()
+                                                                .flex()
+                                                                .items_center()
+                                                                .gap(logical_px(8.0))
+                                                                .text_size(logical_px(12.0))
+                                                                .child(
+                                                                    div()
+                                                                        .font_weight(
+                                                                            gpui::FontWeight::SEMIBOLD,
+                                                                        )
+                                                                        .text_color(to_rgba(
+                                                                            theme.text_primary,
+                                                                        ))
+                                                                        .child(format!(
+                                                                            "{}（{}）",
+                                                                            calc.draft.target.name,
+                                                                            calc.draft.target.unit
+                                                                        )),
+                                                                )
+                                                                .child(
+                                                                    div()
+                                                                        .text_size(logical_px(10.0))
+                                                                        .text_color(to_rgba(
+                                                                            theme.text_secondary,
+                                                                        ))
+                                                                        .child(badge),
+                                                                )
+                                                                .when(needs_review, |d| {
+                                                                    d.child(
+                                                                        div()
+                                                                            .text_size(logical_px(
+                                                                                10.0,
+                                                                            ))
+                                                                            .text_color(to_rgba(
+                                                                                theme
+                                                                                    .semantic_error_text,
+                                                                            ))
+                                                                            .child("要再確認"),
+                                                                    )
+                                                                }),
+                                                        )
+                                                        .child(
+                                                            div()
+                                                                .text_size(logical_px(11.0))
+                                                                .text_color(to_rgba(
+                                                                    theme.text_tertiary,
+                                                                ))
+                                                                .child(detail),
+                                                        )
+                                                },
+                                            ),
+                                        ),
+                                )
+                                // セクション 3: 数量台帳（単価・金額を切り離した拾い一覧）
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .gap(logical_px(2.0))
+                                        .child(
+                                            div()
+                                                .pb(logical_px(4.0))
+                                                .border_b_1()
+                                                .border_color(to_rgba(theme.surface_border_subtle))
+                                                .text_size(logical_px(12.0))
+                                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                .text_color(to_rgba(theme.text_secondary))
+                                                .child(format!(
+                                                    "数量台帳（{} 件 · 数量確定 {} · 出典あり {} · 単価/金額は「見積もる」タブで管理）",
+                                                    takeoff.item_count,
+                                                    takeoff.quantity_confirmed_count,
+                                                    takeoff.sourced_item_count,
+                                                )),
+                                        )
+                                        .children(session.items.iter().enumerate().map(|(i, it)| {
+                                            let q_badge = quantity_confidence_badge(it);
+                                            let source_info = if !it.sources.is_empty() {
+                                                format!("出典 {} 件", it.sources.len())
+                                            } else if !it.source.trim().is_empty() {
+                                                format!("出典: {}", it.source.trim())
+                                            } else {
+                                                "出典未設定".to_string()
+                                            };
+                                            div()
+                                                .id(SharedString::from(format!(
+                                                    "est-takeoff-item-{i}"
+                                                )))
+                                                .flex()
+                                                .items_center()
+                                                .justify_between()
+                                                .py(logical_px(6.0))
+                                                .border_b_1()
+                                                .border_color(to_rgba(theme.surface_border_subtle))
+                                                .child(
+                                                    div()
+                                                        .flex()
+                                                        .flex_col()
+                                                        .gap(logical_px(2.0))
+                                                        .child(
+                                                            div()
+                                                                .flex()
+                                                                .items_center()
+                                                                .gap(logical_px(8.0))
+                                                                .text_size(logical_px(12.0))
+                                                                .child(
+                                                                    div()
+                                                                        .text_color(to_rgba(
+                                                                            theme.text_tertiary,
+                                                                        ))
+                                                                        .child(it.category.clone()),
+                                                                )
+                                                                .child(
+                                                                    div()
+                                                                        .font_weight(
+                                                                            gpui::FontWeight::SEMIBOLD,
+                                                                        )
+                                                                        .text_color(to_rgba(
+                                                                            theme.text_primary,
+                                                                        ))
+                                                                        .child(it.name.clone()),
+                                                                )
+                                                                .child(
+                                                                    div()
+                                                                        .text_size(logical_px(10.0))
+                                                                        .text_color(to_rgba(
+                                                                            theme.text_secondary,
+                                                                        ))
+                                                                        .child(q_badge),
+                                                                ),
+                                                        )
+                                                        .child(
+                                                            div()
+                                                                .text_size(logical_px(11.0))
+                                                                .text_color(to_rgba(
+                                                                    theme.text_tertiary,
+                                                                ))
+                                                                .child(if it.spec.trim().is_empty() {
+                                                                    source_info
+                                                                } else {
+                                                                    format!(
+                                                                        "{} · {source_info}",
+                                                                        it.spec.trim()
+                                                                    )
+                                                                }),
+                                                        ),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_size(logical_px(12.0))
+                                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                        .text_color(to_rgba(theme.text_primary))
+                                                        .child(format!(
+                                                            "{} {}",
+                                                            format_qty(
+                                                                it.quantity,
+                                                                it.quantity_decimal.as_deref(),
+                                                            ),
+                                                            it.unit
+                                                        )),
+                                                )
+                                        })),
+                                ),
                             EstimateTab::Items => el
                                 // 工種別小計
                                 .child(
