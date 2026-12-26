@@ -331,18 +331,38 @@
     gap: 7px;
     font-size: 13px;
     font-weight: 600;
-    color: #0b130e;
+    color: var(--text-primary);
     text-decoration: none;
-    padding: 9px 16px;
+    padding: 9px 14px;
     border-radius: 10px;
-    background: var(--accent-mint);
-    border: 1px solid var(--accent-mint);
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
-    transition: background 150ms ease, border-color 150ms ease, transform 150ms ease;
+    background: rgba(12, 16, 23, 0.72);
+    border: 1px solid rgba(195, 223, 204, 0.36);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.24);
+    transition: background 150ms ease, border-color 150ms ease, color 150ms ease;
   }
   .dl-cta:hover {
+    background: rgba(195, 223, 204, 0.2);
+    border-color: rgba(195, 223, 204, 0.62);
+  }
+  .dl-cta.is-preferred {
+    color: #0b130e;
+    background: var(--accent-mint);
+    border-color: var(--accent-mint);
+  }
+  .dl-cta.is-preferred:hover {
     background: #d6ecdd;
     border-color: #d6ecdd;
+  }
+  .dl-ver {
+    font-family: ui-monospace, "SF Mono", Menlo, monospace;
+    font-size: 11px;
+    font-weight: 500;
+    opacity: 0.72;
+  }
+  .dl-ver:empty {
+    display: none;
   }
   .dl-icon {
     width: 14px;
@@ -376,8 +396,9 @@
   }
   .status-pill {
     display: inline-flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 7px;
+    gap: 5px 7px;
     font-size: 12px;
     color: var(--text-secondary);
     padding: 8px 13px;
@@ -386,6 +407,14 @@
     border: 1px solid rgba(197, 208, 223, 0.15);
     backdrop-filter: blur(10px);
     -webkit-backdrop-filter: blur(10px);
+  }
+  .status-pill a {
+    color: var(--accent-mint);
+    text-decoration: none;
+    white-space: nowrap;
+  }
+  .status-pill a:hover {
+    text-decoration: underline;
   }
   .status-dot {
     width: 6px;
@@ -435,11 +464,17 @@
 
   @media (max-width: 860px) {
     html, body { overflow-y: auto; }
+    .header {
+      padding: 16px 6vw;
+      background: linear-gradient(180deg, rgba(8, 11, 16, 0.84) 0%, rgba(8, 11, 16, 0.36) 78%, transparent 100%);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+    }
     .overlay {
       position: relative;
       min-height: 100vh;
-      justify-content: flex-end;
-      padding: 96px 6vw 68px;
+      justify-content: flex-start;
+      padding: 86px 6vw 64px;
     }
     .brand-full, .model-hud { display: none; }
   }
@@ -522,16 +557,25 @@
     </section>
 
     <div class="meta-row">
-      <a class="dl-cta" href="https://github.com/chronista-club/go-fast-packing/releases/latest" target="_blank" rel="noopener">
+      <a class="dl-cta is-preferred" data-gfp-dl="mac" href="https://github.com/chronista-club/go-fast-packing/releases/latest" target="_blank" rel="noopener">
         <svg class="dl-icon" viewBox="0 0 16 16" aria-hidden="true">
           <path d="M8 2.2v7.8m0 0L4.8 6.8M8 10l3.2-3.2M2.5 12.8h11"/>
         </svg>
-        <span>ダウンロード (macOS / Windows)</span>
+        <span>macOS 版 (.dmg)</span>
+        <span class="dl-ver" data-gfp-ver></span>
+      </a>
+      <a class="dl-cta" data-gfp-dl="win" href="https://github.com/chronista-club/go-fast-packing/releases/latest" target="_blank" rel="noopener">
+        <svg class="dl-icon" viewBox="0 0 16 16" aria-hidden="true">
+          <path d="M8 2.2v7.8m0 0L4.8 6.8M8 10l3.2-3.2M2.5 12.8h11"/>
+        </svg>
+        <span>Windows 版 (.exe)</span>
+        <span class="dl-ver" data-gfp-ver></span>
       </a>
       <a class="doc-cta" href="/docs/">使い方を見る →</a>
       <span class="status-pill">
         <span class="status-dot"></span>
-        Apple Silicon (.dmg) · Windows x64 (.exe) · Apache-2.0
+        <span>Apple Silicon · Windows x64 · Apache-2.0 ·</span>
+        <a href="https://github.com/chronista-club/go-fast-packing/releases" target="_blank" rel="noopener">Releases 一覧</a>
       </span>
     </div>
   </div>
@@ -544,6 +588,7 @@
   <span class="credit" id="photo-credit">Photo: noraneko (Takanori Sato)</span>
 </footer>
 
+<script type="module" src="/assets/releases.js"></script>
 <script>
 // ── Three.js / CDN / WebGL 非依存の UI・背景クロスフェード層 (graceful degrade 保証) ──
 (function () {
