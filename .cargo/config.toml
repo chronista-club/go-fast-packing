@@ -1,0 +1,3 @@
+[net]
+# Windows の Git Credential Manager 等でも git 依存（creo-ui / lnx）を確実に取得できるよう git CLI を使う。
+git-fetch-with-cli = true

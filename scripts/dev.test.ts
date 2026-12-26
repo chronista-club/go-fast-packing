@@ -1,0 +1,289 @@
+// 開発オンボーディング・クロスプラットフォーム起動/検証ランナー (scripts/dev.ts) の契約テスト。
+import { describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import {
+  buildCargoEnv,
+  diagnoseEnvironment,
+  discoverWindowsBuildDirs,
+  isRustcSupported,
+  parseRustcVersion,
+  runApp,
+  runAppWebview,
+} from "./dev";
+
+function withTempDir(fn: (dir: string) => void): void {
+  const dir = mkdtempSync(join(tmpdir(), "gfp-dev-test-"));
+  try {
+    fn(dir);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+describe("rustc version check", () => {
+  test("parses rustc output and enforces minimum 1.100.1", () => {
+    expect(parseRustcVersion("rustc 1.96.0 (ac68faa20 2026-05-25)")).toEqual([1, 96, 0]);
+    expect(parseRustcVersion("rustc 1.101.0 (4fe83d837 2026-12-22)")).toEqual([1, 101, 0]);
+    expect(parseRustcVersion("rustc 1.102.0-nightly (abcdef123 2026-12-25)")).toEqual([1, 102, 0]);
+    expect(parseRustcVersion("invalid")).toBeNull();
+
+    expect(isRustcSupported([1, 96, 0])).toBe(false);
+    expect(isRustcSupported([1, 100, 0])).toBe(false);
+    expect(isRustcSupported([1, 100, 1])).toBe(true);
+    expect(isRustcSupported([1, 101, 0])).toBe(true);
+  });
+});
+
+describe("Windows build tool auto-discovery", () => {
+  test("discovers VS bundled CMake and latest Windows Kits x64 bin without duplicating PATH", () => {
+    withTempDir((tmp) => {
+      const progX86 = join(tmp, "Program Files (x86)");
+      const cmakeDir = join(
+        progX86,
+        "Microsoft Visual Studio",
+        "2022",
+        "BuildTools",
+        "Common7",
+        "IDE",
+        "CommonExtensions",
+        "Microsoft",
+        "CMake",
+        "CMake",
+        "bin",
+      );
+      mkdirSync(cmakeDir, { recursive: true });
+      writeFileSync(join(cmakeDir, "cmake.exe"), "cmake");
+
+      const sdkOld = join(progX86, "Windows Kits", "10", "bin", "10.0.19041.0", "x64");
+      const sdkNew = join(progX86, "Windows Kits", "10", "bin", "10.0.22621.0", "x64");
+      for (const dir of [sdkOld, sdkNew]) {
+        mkdirSync(dir, { recursive: true });
+        writeFileSync(join(dir, "rc.exe"), "rc");
+        writeFileSync(join(dir, "fxc.exe"), "fxc");
+      }
+
+      const found = discoverWindowsBuildDirs([progX86], "C:\\Windows\\System32");
+      expect(found).toEqual([cmakeDir, sdkNew]);
+
+      const existing = `${cmakeDir};${sdkNew};C:\\Windows\\System32`;
+      expect(discoverWindowsBuildDirs([progX86], existing)).toEqual([]);
+    });
+  });
+
+  test("preserves Windows Path casing and sets CARGO_NET_GIT_FETCH_WITH_CLI", () => {
+    withTempDir((tmp) => {
+      const progX86 = join(tmp, "Program Files (x86)");
+      const cmakeDir = join(
+        progX86,
+        "Microsoft Visual Studio",
+        "2022",
+        "BuildTools",
+        "Common7",
+        "IDE",
+        "CommonExtensions",
+        "Microsoft",
+        "CMake",
+        "CMake",
+        "bin",
+      );
+      mkdirSync(cmakeDir, { recursive: true });
+      writeFileSync(join(cmakeDir, "cmake.exe"), "cmake");
+
+      const env = buildCargoEnv(
+        { Path: "C:\\Windows\\System32", SYSTEMROOT: "C:\\Windows" },
+        "win32",
+        [progX86],
+      );
+      expect(env.CARGO_NET_GIT_FETCH_WITH_CLI).toBe("true");
+      expect("Path" in env).toBe(true);
+      expect("PATH" in env).toBe(false);
+      expect(env.Path?.startsWith(`${cmakeDir};`)).toBe(true);
+    });
+  });
+});
+
+describe("doctor environment diagnosis", () => {
+  test("flags uninitialized submodule, old rustc, and missing cmake on Windows", () => {
+    withTempDir((repo) => {
+      const items = diagnoseEnvironment({
+        repo,
+        platform: "win32",
+        which: (name) => (name === "protoc" ? "C:\\tools\\protoc.exe" : null),
+        runVersion: (cmd) => (cmd[0] === "rustc" ? "rustc 1.96.0 (ac68faa20 2026-05-25)" : null),
+        searchRoots: [],
+      });
+      const byName = Object.fromEntries(items.map((i) => [i.name, i]));
+      expect(byName.submodule.status).toBe("error");
+      expect(byName.submodule.hint).toContain("git submodule update --init --recursive");
+      expect(byName.rustc.status).toBe("error");
+      expect(byName.rustc.detail).toContain("1.100.1");
+      expect(byName.cmake.status).toBe("error");
+    });
+  });
+
+  test("flags missing MSVC C++ compiler and Windows SDK even when standalone cmake exists", () => {
+    withTempDir((repo) => {
+      mkdirSync(join(repo, "vendor", "agent-chat"), { recursive: true });
+      writeFileSync(join(repo, "vendor", "agent-chat", "Cargo.toml"), "[package]\nname='x'\n");
+      const items = diagnoseEnvironment({
+        repo,
+        platform: "win32",
+        which: (name) =>
+          name === "protoc"
+            ? "C:\\tools\\protoc.exe"
+            : name === "cmake"
+              ? "C:\\Program Files\\CMake\\bin\\cmake.exe"
+              : null,
+        runVersion: (cmd) => (cmd[0] === "rustc" ? "rustc 1.101.0 (4fe83d837 2026-12-22)" : null),
+        searchRoots: [],
+      });
+      const byName = Object.fromEntries(items.map((i) => [i.name, i]));
+      expect(byName.cmake.status).toBe("ok");
+      expect(byName.msvc?.status).toBe("error");
+      expect(byName["windows-sdk"]?.status).toBe("error");
+    });
+  });
+
+  test("passes when VS BuildTools (MSVC + bundled CMake) and Windows SDK are auto-discovered on Windows", () => {
+    withTempDir((repo) => {
+      mkdirSync(join(repo, "vendor", "agent-chat"), { recursive: true });
+      writeFileSync(join(repo, "vendor", "agent-chat", "Cargo.toml"), "[package]\nname='x'\n");
+      const progX86 = join(repo, "Program Files (x86)");
+      const cmakeDir = join(
+        progX86,
+        "Microsoft Visual Studio",
+        "2022",
+        "BuildTools",
+        "Common7",
+        "IDE",
+        "CommonExtensions",
+        "Microsoft",
+        "CMake",
+        "CMake",
+        "bin",
+      );
+      mkdirSync(cmakeDir, { recursive: true });
+      writeFileSync(join(cmakeDir, "cmake.exe"), "cmake");
+
+      const msvcBin = join(
+        progX86,
+        "Microsoft Visual Studio",
+        "2022",
+        "BuildTools",
+        "VC",
+        "Tools",
+        "MSVC",
+        "14.42.34433",
+        "bin",
+        "Hostx64",
+        "x64",
+      );
+      mkdirSync(msvcBin, { recursive: true });
+      writeFileSync(join(msvcBin, "cl.exe"), "cl");
+
+      const sdkDir = join(progX86, "Windows Kits", "10", "bin", "10.0.22621.0", "x64");
+      mkdirSync(sdkDir, { recursive: true });
+      writeFileSync(join(sdkDir, "rc.exe"), "rc");
+      writeFileSync(join(sdkDir, "fxc.exe"), "fxc");
+
+      const available: Record<string, string> = {
+        protoc: "C:\\scoop\\shims\\protoc.exe",
+        bun: "C:\\Program Files\\WinGet\\Links\\bun.exe",
+        pdftotext: "C:\\scoop\\shims\\pdftotext.exe",
+        claude: "C:\\Users\\demo\\.local\\bin\\claude.exe",
+      };
+      const items = diagnoseEnvironment({
+        repo,
+        platform: "win32",
+        which: (name) => available[name] ?? null,
+        runVersion: (cmd) => (cmd[0] === "rustc" ? "rustc 1.101.0 (4fe83d837 2026-12-22)" : null),
+        searchRoots: [progX86],
+      });
+      expect(items.filter((i) => i.status === "error")).toEqual([]);
+      const byName = Object.fromEntries(items.map((i) => [i.name, i]));
+      expect(byName.msvc.status).toBe("ok");
+      expect(byName["windows-sdk"].status).toBe("ok");
+      expect(byName.cmake.status).toBe("ok");
+      expect(byName.cmake.detail).toContain("自動検出");
+    });
+  });
+});
+
+describe("app build & launch orchestration", () => {
+  test("builds 4 binaries separately on Windows and stops when buildOnly is true", () => {
+    const calls: string[][] = [];
+    const rc = runApp({
+      repo: "C:\\repo",
+      platform: "win32",
+      release: false,
+      buildOnly: true,
+      targetDir: "C:\\repo\\target",
+      baseEnv: { Path: "C:\\Windows\\System32" },
+      searchRoots: [],
+      runner: (cmd) => {
+        calls.push(cmd);
+        return 0;
+      },
+    });
+    expect(rc).toBe(0);
+    expect(calls).toEqual([
+      ["cargo", "build", "-p", "gfp-gpui"],
+      ["cargo", "build", "-p", "gfp-estimate"],
+      ["cargo", "build", "-p", "cad-plan", "--bin", "gfp-plan"],
+      ["cargo", "build", "-p", "gfp-law", "--bin", "gfp-law"],
+    ]);
+  });
+
+  test("launches gfp-gpui.exe after building when buildOnly is false", () => {
+    const calls: string[][] = [];
+    const targetDir = join("C:\\repo", "target");
+    const rc = runApp({
+      repo: "C:\\repo",
+      platform: "win32",
+      release: true,
+      buildOnly: false,
+      targetDir,
+      baseEnv: { Path: "C:\\Windows\\System32" },
+      searchRoots: [],
+      runner: (cmd) => {
+        calls.push(cmd);
+        return 0;
+      },
+    });
+    expect(rc).toBe(0);
+    expect(calls[0]).toEqual(["cargo", "build", "--release", "-p", "gfp-gpui"]);
+    expect(calls[calls.length - 1]).toEqual([join(targetDir, "release", "gfp-gpui.exe")]);
+  });
+
+  test("signs gfp-app inside resolved targetDir on macOS in runAppWebview", () => {
+    const calls: string[][] = [];
+    const customTarget = "/Volumes/fast-ssd/cargo-target";
+    const rc = runAppWebview({
+      repo: "/repo",
+      platform: "darwin",
+      buildOnly: false,
+      targetDir: customTarget,
+      baseEnv: { PATH: "/usr/bin:/bin" },
+      runner: (cmd) => {
+        calls.push(cmd);
+        return 0;
+      },
+    });
+    expect(rc).toBe(0);
+    const expectedBin = join(customTarget, "debug", "gfp-app");
+    const codesignCall = calls.find((c) => c[0] === "codesign");
+    expect(codesignCall).toEqual([
+      "codesign",
+      "-s",
+      "-",
+      "--identifier",
+      "works.gfp.app",
+      "--force",
+      expectedBin,
+    ]);
+    expect(calls[calls.length - 1]).toEqual([expectedBin]);
+  });
+});

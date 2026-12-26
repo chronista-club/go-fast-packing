@@ -117,7 +117,10 @@ jobs:
         run: bun formal/quint/check.ts
 
       - name: Check repository health
-        run: python3 scripts/health.py
+        run: bun scripts/health.ts
+
+      - name: Test cross-platform dev & health scripts (Bun TS)
+        run: bun test scripts/dev.test.ts scripts/health.test.ts
 
       - name: Test release packaging scripts
         run: python3 -m unittest discover -s scripts/release/tests

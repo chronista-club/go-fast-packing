@@ -1,7 +1,7 @@
 # Design 50: GFP デスクトップの GPUI ネイティブ化（WebView 撤去・Pure Rust 移行）
 
-- **状態**: Phase 0〜4 完了・Phase 5（macOS 正本切替完了 / WebView 撤去は次段階）
-- **対象**: `apps/desktop/native`・`apps/desktop/ui`・`crates/cad/cad-render`
+- **状態**: Phase 0〜4 完了・Phase 5（macOS 正本切替・Windows 開発ランナー Bun TS 化完了 / Windows インストーラー切替と WebView 撤去は次段階）
+- **対象**: `apps/desktop/gpui`・`crates/desktop/gfp-desktop-core`・`apps/desktop/native`・`apps/desktop/ui`・`crates/cad/cad-render`・`scripts/dev.ts`・`scripts/health.ts`
 - **関連文書**: [ARCHITECTURE.md](../ARCHITECTURE.md)・[design/11-shared-agent-chat.md](11-shared-agent-chat.md)・[design/40-cad-floor-display-list.md](40-cad-floor-display-list.md)・[design/41-cad-render.md](41-cad-render.md)・[design/42-plan-gpu-viewer.md](42-plan-gpu-viewer.md)・[design/43-shell-3x3.md](43-shell-3x3.md)
 
 ---
@@ -91,5 +91,10 @@ WebView 殻を **GPUI 0.3.0 + `creo-ui-gpui`** へ置き換えることで、以
 ## 5. 不変条件（移行中に守る安全柵）
 
 - **正本契約の維持**: `<案件>/GFP/` の KDL 正本（`CaseFile`, `plan.gfp`, `sketch-state.kdl`, `sources.kdl`, `tasks.kdl`）および Witness Type / Lean 4 / Quint 検証対象には破壊的変更を加えない。
-- **語彙規約**: `AGENTS.md` §4（`Agent`・`チャット`・`チャットで頼む`）を GPUI 側にもそのまま適用する。
-- **配布・CI 整合**: Linux CI の非 GUI 対象方針と macOS 手元検証（`mise run check` / `mise run health`）を維持する。
+- **語彙規約**: `AGENTS.md` §4（`Agent`・`チャット`・`チャットパネル`・`チャットで頼む`）を GPUI 側にもそのまま適用する。
+- **配布・CI・Windows/macOS 共通ランナー整合**: Linux CI の非 GUI 対象方針を維持しつつ、手元の起動・検証・健全性点検（`scripts/dev.ts`・`scripts/health.ts`）は **Bun + TypeScript** に統一して Windows PowerShell / macOS の双方で同一コマンド（`bun scripts/dev.ts <doctor|app|check>` / `mise run <doctor|app|check|health>`）が動くように保つ。
+
+### やってはいけない（Windows 実機で踏んだ落とし穴）
+
+- **日常開発スクリプトを `.ps1` や `python3` 直叩き前提にしない**: Windows 11 既定の PowerShell `ExecutionPolicy` は `.ps1` 直実行を `PSSecurityException` で拒否し、既定 PATH の `python3.exe`（`WindowsApps\python3.exe`）は Microsoft Store のダミースタブ（終了コード `9009`）になる。クロスプラットフォーム開発スクリプトは `bun scripts/*.ts` で書く。
+- **`cmake.exe` が Windows の既定 PATH にあると仮定しない**: Visual Studio Build Tools 同梱の `cmake.exe` は標準の PowerShell PATH に出ないため、`scripts/dev.ts` の `discoverWindowsBuildDirs` で自動検出して `cargo` 実行時の `PATH` に補完する。
