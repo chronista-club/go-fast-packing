@@ -2,4 +2,4 @@
 #MISE description="生成済み GFP.app を検証 → ~/Applications へ配置 → 起動（旧版は退避）"
 set -euo pipefail
 cd "${MISE_PROJECT_ROOT:?}"
-exec bun scripts/release/mac.ts install "$@"
+exec bun run install-mac -- "$@"

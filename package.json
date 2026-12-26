@@ -1,0 +1,23 @@
+{
+  "name": "go-fast-packing",
+  "private": true,
+  "scripts": {
+    "doctor": "bun scripts/dev.ts doctor",
+    "app": "bun scripts/dev.ts app",
+    "app-webview": "bun scripts/dev.ts app-webview",
+    "build-ui": "bun scripts/dev.ts build-ui",
+    "check": "bun scripts/dev.ts check",
+    "health": "bun scripts/health.ts",
+    "test:scripts": "bun test scripts/dev.test.ts scripts/health.test.ts scripts/brand/build-ico.test.ts scripts/release/desktop.test.ts scripts/release/mac.test.ts scripts/release/mac_poppler.test.ts",
+    "ci-rust": "bun scripts/dev.ts ci-rust",
+    "ci-web": "bun scripts/dev.ts ci-web",
+    "ci-local": "bun scripts/dev.ts ci-local",
+    "formal:lean": "bun formal/lean/check.ts",
+    "formal:quint": "bun formal/quint/check.ts",
+    "formal": "bun scripts/dev.ts formal",
+    "bundle-win": "bun scripts/dev.ts bundle-win",
+    "bundle-mac": "bun scripts/release/mac.ts bundle",
+    "install-mac": "bun scripts/release/mac.ts install",
+    "setup": "cargo install cargo-edit"
+  }
+}

@@ -95,4 +95,75 @@ describe("repository health check", () => {
       expect(joined).toContain("[patch.crates-io]");
     });
   });
+
+  test("validates root package.json zero-dependency contract, bun run references, and mise wrapper sync", () => {
+    withTempDir((root) => {
+      writeFileSync(
+        join(root, "AGENTS.md"),
+        [
+          "# AGENTS",
+          "`bun run check` / `bun run formal:lean`",
+          "`bun run ghost-bun-task`",
+          "`bun run <task>`",
+          "`bun run --cwd apps/desktop/ui build`",
+          "`cd apps/desktop/ui && bun run build`",
+          "```bash",
+          "cd apps/desktop/ui",
+          "bun run build",
+          "```",
+          "`bun run scripts/dev.ts`",
+        ].join("\n"),
+      );
+      writeFileSync(join(root, "CLAUDE.md"), "# CLAUDE\n\n@AGENTS.md\n");
+      writeFileSync(
+        join(root, "package.json"),
+        JSON.stringify(
+          {
+            name: "go-fast-packing",
+            private: true,
+            dependencies: { lodash: "^4.17.21" },
+            scripts: {
+              check: "bun scripts/dev.ts check",
+              "formal:lean": "bun formal/lean/check.ts",
+            },
+          },
+          null,
+          2,
+        ),
+      );
+      writeFileSync(
+        join(root, "mise.toml"),
+        [
+          "[tasks.check]",
+          "run = 'bun run check'",
+          "[tasks.broken]",
+          "run = 'bun run missing-from-package-json'",
+        ].join("\n"),
+      );
+      writeFileSync(join(root, "Cargo.toml"), "[workspace]\n");
+      mkdirSync(join(root, "vendor", "agent-chat"), { recursive: true });
+      writeFileSync(join(root, "vendor", "agent-chat", "Cargo.toml"), "[package]\nname='x'\n");
+      mkdirSync(join(root, "apps", "desktop", "ui"), { recursive: true });
+      writeFileSync(
+        join(root, "apps", "desktop", "ui", "package.json"),
+        JSON.stringify({ name: "ui", private: true, scripts: { build: "bun build.ts" } }),
+      );
+      mkdirSync(join(root, "scripts"), { recursive: true });
+      writeFileSync(join(root, "scripts", "dev.ts"), "// stub\n");
+      mkdirSync(join(root, "docs"), { recursive: true });
+      for (const req of ["README.md", "ARCHITECTURE.md", "MCP-SETUP.md", "GFP-BLUEPRINT.md"]) {
+        writeFileSync(join(root, "docs", req), `# ${req}\n`);
+      }
+
+      const { errors } = checkRepo(root);
+      const joined = errors.join("\n");
+      expect(joined).toContain("未定義の bun タスク参照 `bun run ghost-bun-task`");
+      expect(joined).toContain("package.json に依存関係 (dependencies) を持たせないでください");
+      expect(joined).toContain("mise.toml のタスク `broken` が未定義の `bun run missing-from-package-json` を参照しています");
+      expect(joined).not.toContain("bun run check");
+      expect(joined).not.toContain("bun run formal:lean");
+      expect(joined).not.toContain("bun run build");
+      expect(joined).not.toContain("bun run scripts");
+    });
+  });
 });

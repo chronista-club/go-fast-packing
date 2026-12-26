@@ -136,6 +136,7 @@ describe("macOS bundle & install task orchestration", () => {
       const info = parsePlistXml(readFileSync(join(dest, "Contents/Info.plist"), "utf-8"));
       expect(info.CFBundleIdentifier).toBe("works.gfp.app");
 
+      expect(calls).not.toContainEqual(["bun", "run", "build-ui"]);
       expect(calls).not.toContainEqual(["mise", "run", "build-ui"]);
       expect(calls).toContainEqual(["cargo", "build", "--locked", "-p", "gfp-gpui"]);
       const signed = calls.filter((c) => c[0] === "codesign" && c.includes("--sign"));
@@ -163,7 +164,7 @@ describe("macOS bundle & install task orchestration", () => {
         makeDeps(),
       );
       expect(readFileSync(join(dest, "Contents/MacOS/gfp-app"), "utf-8")).toBe("gfp-app");
-      expect(calls[0]).toEqual(["mise", "run", "build-ui"]);
+      expect(calls[0]).toEqual(["bun", "run", "build-ui"]);
       expect(calls).toContainEqual(["cargo", "build", "--locked", "-p", "gfp-app"]);
     });
   });

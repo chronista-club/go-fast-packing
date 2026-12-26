@@ -49,7 +49,7 @@ print(f"✓ launched {bin_path} (pid={proc.pid}, log=/tmp/gfp-app-dev.log)")
     description = "UI bundle → gfp-app + MCP ビルド・署名 → 起動",
     slot = "cargo-build",
     phases = {
-      { id = "bundle", label = "Bundle UI", cmd = { "mise", "run", "build-ui" } },
+      { id = "bundle", label = "Bundle UI", cmd = { "bun", "run", "build-ui" } },
       { id = "build", label = "Build & Sign", cmd = { "bash", "-lc", build_sh } },
       { id = "launch", label = "Launch", cmd = { "python3", "-c", launch_py } },
     },

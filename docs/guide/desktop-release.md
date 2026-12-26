@@ -21,22 +21,22 @@ Poppler の日本語データ（`share/poppler`）は同梱できない（design
 git submodule update --init --recursive
 
 # 普段のローカル生成: GPUI 本体 + MCP 3 本の release build → .app 組立 → 署名・検証
-mise run bundle-mac
+bun run bundle-mac          # mise 導入環境では mise run bundle-mac でも同じ
 # 出力: dist/GFP.app。旧出力があれば同じ親ディレクトリに GFP.backup-*.app として退避
 
 # 配置・起動は別操作。起動中の GFP を終了してから実行する
-mise run install-mac
+bun run install-mac         # または mise run install-mac
 # ~/Applications/GFP.app へ配置し起動。旧アプリは同じ親ディレクトリに退避
 
 # 開発用の軽い生成（配布用ではない）
-mise run bundle-mac -- --debug
+bun run bundle-mac -- --debug
 
 # Poppler の場所を変える / 同梱しない（PDF は手元の Poppler が要る）
-mise run bundle-mac -- --poppler-prefix /usr/local/opt/poppler
-mise run bundle-mac -- --no-poppler
+bun run bundle-mac -- --poppler-prefix /usr/local/opt/poppler
+bun run bundle-mac -- --no-poppler
 
 # 配布候補: release build → 署名DMG → 公証 → staple・検証 → manifest
-mise run bundle-mac -- --notary-profile YOUR_KEYCHAIN_PROFILE
+bun run bundle-mac -- --notary-profile YOUR_KEYCHAIN_PROFILE
 ```
 
 公証は `--notary-profile` 指定時だけ生成側で実行する。DMG・manifest・sha256 は
@@ -85,10 +85,10 @@ GPUI ネイティブ版（Direct3D 11 描画）のため WebView2 Runtime は不
 
 ```powershell
 # 4 バイナリの release ビルド → Poppler 取得/照合 → Inno Setup 組立 → 無言インストール & 和文 PDF スモーク検証まで一括実行
-bun scripts/dev.ts bundle-win     # または mise run bundle-win
+bun run bundle-win                # または mise run bundle-win
 
 # 開発中の高速スモーク確認（debug バイナリを使用）
-bun scripts/dev.ts bundle-win --debug
+bun run bundle-win -- --debug
 ```
 
 低レベルのスクリプトを個別に呼ぶこともできる:
@@ -109,7 +109,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/release/smoke_window
 ## 現段階の検証
 
 ```bash
-bun test scripts/release/*.test.ts
+bun run test:scripts
 ```
 
 実Windowsでのビルド・署名・起動、Macの公証/Gatekeeper確認、クリーン環境の依存解決は別の証拠を残す。

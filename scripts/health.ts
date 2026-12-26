@@ -1,8 +1,8 @@
 #!/usr/bin/env bun
 /**
- * GFP リポジトリ健全性セルフチェック (`bun scripts/health.ts` / `mise run health`, <1s)。
+ * GFP リポジトリ健全性セルフチェック (`bun run health` / `bun scripts/health.ts` / `mise run health`, <1s)。
  *
- * 常駐指示の一本化整合・全管理対象 Markdown のリンク/パス切れ・mise タスク参照・docs 構造・
+ * 常駐指示の一本化整合・全管理対象 Markdown のリンク/パス切れ・bun/mise タスク参照・docs 構造・
  * ワークスペース設定罠を Bun 標準 API のみで高速点検する（Windows PowerShell / macOS / Linux 共通）。
  * ※ 常駐テキストの byte 数は目安比のレポートのみとし、byte 上限で失敗させない。
  */
@@ -34,6 +34,8 @@ const MD_LINK_RE = /!?\[[^\]]*\]\(([^)]+)\)/g;
 const MD_REF_DEF_RE = /^\s{0,3}\[([^\]^]+)\]:\s*<?([^\s>]+)>?/gm;
 const MD_REF_USE_RE = /!?\[([^\]]+)\]\[([^\]]*)\]/g;
 const MISE_RUN_RE = /\bmise\s+run\s+([a-zA-Z0-9_:-]+)/g;
+const BUN_RUN_RE = /\bbun\s+run\s+(?!-)([a-zA-Z0-9_:-]+)(?![A-Za-z0-9_./:-])/g;
+const CD_DIR_RE = /\bcd\s+["']?([A-Za-z0-9_./-]+)["']?/g;
 const BACKTICK_PATH_RE = /`((?:apps|crates|docs|formal|scripts|\.mise|\.github)\/[A-Za-z0-9_./-]+)`/g;
 const RETIRED_STATUS_RE = />\s*\*\*Status\*\*:\s*Retired\b/i;
 const PROPRIETARY_RE = /License\*\*:\s*Proprietary|All Rights Reserved/i;
@@ -84,6 +86,122 @@ export function checkRepo(repoInput: string): HealthResult {
     }
   }
 
+  const pkgScriptsCache = new Map<string, Set<string>>();
+  function readPackageScripts(pkgPath: string): Set<string> {
+    const abs = resolve(pkgPath);
+    const cached = pkgScriptsCache.get(abs);
+    if (cached) return cached;
+    const set = new Set<string>();
+    if (existsSync(abs) && statSync(abs).isFile()) {
+      try {
+        const parsed = JSON.parse(readFileSync(abs, "utf-8")) as {
+          scripts?: Record<string, unknown>;
+        };
+        if (parsed.scripts && typeof parsed.scripts === "object") {
+          for (const key of Object.keys(parsed.scripts)) {
+            set.add(key);
+          }
+        }
+      } catch {
+        // invalid JSON is reported separately for root package.json
+      }
+    }
+    pkgScriptsCache.set(abs, set);
+    return set;
+  }
+
+  function findNearestPackageJson(startDir: string): string | null {
+    let cur = resolve(startDir);
+    while (true) {
+      const candidate = join(cur, "package.json");
+      if (existsSync(candidate) && statSync(candidate).isFile()) {
+        return candidate;
+      }
+      if (cur === repo) break;
+      const parent = dirname(cur);
+      if (parent === cur || !isUnderDir(cur, repo)) break;
+      cur = parent;
+    }
+    return null;
+  }
+
+  const rootPkgJson = join(repo, "package.json");
+  const hasRootPkgJson = existsSync(rootPkgJson);
+  const rootBunScripts = new Set<string>();
+  if (hasRootPkgJson) {
+    try {
+      const rootPkg = JSON.parse(readFileSync(rootPkgJson, "utf-8")) as Record<string, unknown>;
+      for (const depField of [
+        "dependencies",
+        "devDependencies",
+        "peerDependencies",
+        "optionalDependencies",
+      ]) {
+        const deps = rootPkg[depField];
+        if (deps && typeof deps === "object" && Object.keys(deps as object).length > 0) {
+          errors.push(
+            `ルートの package.json に依存関係 (${depField}) を持たせないでください（node_modules ゼロのタスクランナー正本として保ちます）`,
+          );
+        }
+      }
+      for (const s of readPackageScripts(rootPkgJson)) {
+        rootBunScripts.add(s);
+      }
+    } catch (err) {
+      errors.push(
+        `package.json の JSON 解析に失敗しました: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
+
+  function scanBunRunReferences(
+    text: string,
+    initialDir: string,
+    includeRootScripts: boolean,
+    onUndefined: (scriptName: string) => void,
+  ): void {
+    let curDir = resolve(initialDir);
+    for (const line of text.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (trimmed.startsWith("```") || trimmed === "") {
+        curDir = resolve(initialDir);
+        continue;
+      }
+      for (const m of line.matchAll(BUN_RUN_RE)) {
+        const scriptName = m[1];
+        const prefix = line.slice(0, m.index ?? 0);
+        if (/\bbun\s+(?:--cwd|--filter)\s+\S+\s*$/.test(prefix)) {
+          continue;
+        }
+        let effectiveDir = curDir;
+        for (const cdMatch of prefix.matchAll(CD_DIR_RE)) {
+          const candidateFromCur = resolve(effectiveDir, cdMatch[1]);
+          const candidateFromRepo = resolve(repo, cdMatch[1]);
+          effectiveDir = existsSync(candidateFromCur) ? candidateFromCur : candidateFromRepo;
+        }
+        const nearest = findNearestPackageJson(effectiveDir);
+        const allowed = new Set<string>(nearest ? readPackageScripts(nearest) : []);
+        if (includeRootScripts) {
+          for (const s of rootBunScripts) allowed.add(s);
+        }
+        if (!allowed.has(scriptName)) {
+          onUndefined(scriptName);
+        }
+      }
+      if (!trimmed.startsWith("(")) {
+        for (const cdMatch of line.matchAll(CD_DIR_RE)) {
+          const candidateFromCur = resolve(curDir, cdMatch[1]);
+          const candidateFromRepo = resolve(repo, cdMatch[1]);
+          if (existsSync(candidateFromCur)) {
+            curDir = candidateFromCur;
+          } else if (existsSync(candidateFromRepo)) {
+            curDir = candidateFromRepo;
+          }
+        }
+      }
+    }
+  }
+
   const validTasks = new Set<string>();
   const miseToml = join(repo, "mise.toml");
   if (existsSync(miseToml)) {
@@ -91,8 +209,20 @@ export function checkRepo(repoInput: string): HealthResult {
       tasks?: Record<string, unknown>;
     };
     if (miseData.tasks) {
-      for (const key of Object.keys(miseData.tasks)) {
+      for (const [key, rawTask] of Object.entries(miseData.tasks)) {
         validTasks.add(key);
+        if (hasRootPkgJson && rawTask && typeof rawTask === "object") {
+          const taskObj = rawTask as { run?: unknown; dir?: unknown };
+          if (typeof taskObj.run === "string") {
+            const startDir =
+              typeof taskObj.dir === "string" ? join(repo, taskObj.dir) : repo;
+            scanBunRunReferences(taskObj.run, startDir, false, (scriptName) => {
+              errors.push(
+                `mise.toml のタスク \`${key}\` が未定義の \`bun run ${scriptName}\` を参照しています`,
+              );
+            });
+          }
+        }
       }
     }
   }
@@ -204,6 +334,12 @@ export function checkRepo(repoInput: string): HealthResult {
       if (!validTasks.has(taskName)) {
         errors.push(`${relMd}: 未定義の mise タスク参照 \`mise run ${taskName}\``);
       }
+    }
+
+    if (hasRootPkgJson) {
+      scanBunRunReferences(raw, mdParent, true, (scriptName) => {
+        errors.push(`${relMd}: 未定義の bun タスク参照 \`bun run ${scriptName}\``);
+      });
     }
 
     if (entryBacktickTargets.has(resolve(md))) {

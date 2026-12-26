@@ -5,7 +5,7 @@ return {
   description = "Lean 4 (0公理) → Quint (34ケース)",
   slot = "formal",
   phases = {
-    { id = "lean", label = "Lean 4", cmd = { "mise", "run", "formal:lean" } },
-    { id = "quint", label = "Quint", cmd = { "mise", "run", "formal:quint" } },
+    { id = "lean", label = "Lean 4", cmd = { "bun", "run", "formal:lean" } },
+    { id = "quint", label = "Quint", cmd = { "bun", "run", "formal:quint" } },
   },
 }

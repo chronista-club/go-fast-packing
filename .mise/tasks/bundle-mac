@@ -2,4 +2,4 @@
 #MISE description="GPUI 版（既定）と MCP 3 本を build → 署名済み dist/GFP.app を作成（配置・起動は別）"
 set -euo pipefail
 cd "${MISE_PROJECT_ROOT:?}"
-exec bun scripts/release/mac.ts bundle "$@"
+exec bun run bundle-mac -- "$@"

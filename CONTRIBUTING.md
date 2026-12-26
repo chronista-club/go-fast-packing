@@ -14,10 +14,10 @@ Windows で初めて環境を作る方は、PowerShell での手順と **Agent �
 | ツール | 用途 |
 |---|---|
 | **Rust** (latest stable `1.100.1+`, edition 2024) | GPUI ネイティブアプリ `gfp-gpui` および各 MCP / ドメインクレート（Windows は Visual Studio C++ Build Tools + CMake を含む） |
-| **Bun** | クロスプラットフォーム開発ランナー `scripts/dev.ts`・健全性検査 `scripts/health.ts`・`apps/portal` / `apps/desktop/ui` のビルドと単体テスト（`bun.lock` が正本、`npm` 不使用） |
+| **Bun** | タスクランナー正本（ルート `package.json` の `bun run <task>`、依存ゼロのためルート `bun install` 不要）および `apps/portal` / `apps/desktop/ui` のビルド・単体テスト（`bun.lock` が正本、`npm` 不使用） |
 | **protoc** | Protocol Buffers コンパイラ（ビルド時に必要） |
 | **Poppler** (`pdfinfo`, `pdftotext`, `pdftoppm`) | PDF 図面の目次化・表抽出・ページ描画（macOS: `brew install poppler`、Windows: `scoop install main/poppler`。Windows 配布インストーラーには自動同梱） |
-| **mise** (任意) | `mise.toml` に定義された開発タスクのショートカット実行（未導入でも `bun scripts/*.ts` で同じ操作が可能） |
+| **mise** (任意) | `mise.toml` に定義された `bun run <task>` への互換ショートカット（未導入でも `bun run <task>` だけで全開発タスクが完結） |
 
 ### クローンと初期化（Windows PowerShell / macOS 共通）
 
@@ -27,23 +27,26 @@ cd go-fast-packing
 git submodule update --init --recursive
 
 # 前提ツールが揃っているか診断（不足があれば導入コマンドを表示）
-bun scripts/dev.ts doctor
+bun run doctor
 ```
 
 ### よく使うコマンド（Windows PowerShell / macOS 共通）
 
 ```bash
 # デスクトップアプリ（GPUI 正本 + 同梱 MCP 3 本）の開発起動
-bun scripts/dev.ts app          # または mise run app
+bun run app
 
-# リポジトリ健全性セルフチェック（Markdown リンク・mise タスク参照・docs 索引点検、< 1 秒）
-bun scripts/health.ts           # または mise run health
+# リポジトリ健全性セルフチェック（Markdown リンク・bun/mise タスク参照・docs 索引点検、< 1 秒）
+bun run health
 
 # デスクトップ手元検証ゲート（gfp-gpui / gfp-app の Rust テスト・clippy + UI 型検査・単体テスト）
-bun scripts/dev.ts check        # または mise run check
+bun run check
+
+# CI 相当の一括ローカル検証（health + check + ci-rust + ci-web + formal）
+bun run ci-local
 ```
 
-> **注意**: GitHub Actions の Linux CI では OS ネイティブ GUI を持つ `gfp-gpui` / `gfp-app` 本体のビルドは対象外のため、`apps/desktop/` や `crates/desktop/` に触れた変更では必ず手元で `bun scripts/dev.ts check`（または `mise run check`）を通してください。
+> **注意**: GitHub Actions の Linux CI では OS ネイティブ GUI を持つ `gfp-gpui` / `gfp-app` 本体のビルドは対象外のため、`apps/desktop/` や `crates/desktop/` に触れた変更では必ず手元で `bun run check`（または `mise run check`）を通してください。
 
 ---
 
