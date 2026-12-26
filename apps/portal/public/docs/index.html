@@ -240,20 +240,39 @@
       display: inline-flex;
       align-items: center;
       gap: 7px;
-      padding: 6px 14px;
+      padding: 6px 13px;
       border-radius: 9px;
-      background: var(--accent-mint);
-      border: 1px solid var(--accent-mint);
-      color: #0b130e;
+      background: rgba(12, 16, 23, 0.72);
+      border: 1px solid rgba(195, 223, 204, 0.36);
+      color: var(--text-primary);
       font-size: 12.5px;
       font-weight: 600;
       text-decoration: none;
-      transition: background 140ms ease, border-color 140ms ease;
+      transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
     }
     .dl-btn:hover {
+      color: var(--text-primary);
+      background: rgba(195, 223, 204, 0.2);
+      border-color: rgba(195, 223, 204, 0.62);
+    }
+    .dl-btn.is-preferred {
+      background: var(--accent-mint);
+      border-color: var(--accent-mint);
+      color: #0b130e;
+    }
+    .dl-btn.is-preferred:hover {
       color: #0b130e;
       background: #d6ecdd;
       border-color: #d6ecdd;
+    }
+    .dl-ver {
+      font-family: ui-monospace, "SF Mono", Menlo, monospace;
+      font-size: 11px;
+      font-weight: 500;
+      opacity: 0.72;
+    }
+    .dl-ver:empty {
+      display: none;
     }
     .dl-btn svg {
       width: 13.5px;
@@ -505,13 +524,21 @@
         が、GFP の決定論エンジンと道具を使って作業を進めます。最終的な確認と判断は、あなた自身が行います。
       </p>
       <div class="status-banner">
-        <a class="dl-btn" href="https://github.com/chronista-club/go-fast-packing/releases/latest" target="_blank" rel="noopener">
+        <a class="dl-btn is-preferred" data-gfp-dl="mac" href="https://github.com/chronista-club/go-fast-packing/releases/latest" target="_blank" rel="noopener">
           <svg viewBox="0 0 16 16" aria-hidden="true">
             <path d="M8 2.2v7.8m0 0L4.8 6.8M8 10l3.2-3.2M2.5 12.8h11"/>
           </svg>
-          <span>GitHub Releases からダウンロード</span>
+          <span>macOS 版 (.dmg)</span>
+          <span class="dl-ver" data-gfp-ver></span>
         </a>
-        <span class="badge-pill">macOS (Apple Silicon .dmg) · Windows (x64 .exe) · Apache-2.0</span>
+        <a class="dl-btn" data-gfp-dl="win" href="https://github.com/chronista-club/go-fast-packing/releases/latest" target="_blank" rel="noopener">
+          <svg viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M8 2.2v7.8m0 0L4.8 6.8M8 10l3.2-3.2M2.5 12.8h11"/>
+          </svg>
+          <span>Windows 版 (.exe)</span>
+          <span class="dl-ver" data-gfp-ver></span>
+        </a>
+        <span class="badge-pill">Apple Silicon · Windows x64 · Apache-2.0</span>
       </div>
     </section>
 
@@ -606,8 +633,8 @@
       <div class="panel">
         <h3>1. インストーラから導入する</h3>
         <ul>
-          <li><strong>macOS（Apple Silicon）</strong>: <a href="https://github.com/chronista-club/go-fast-packing/releases/latest" target="_blank" rel="noopener">GitHub Releases（最新版）</a> から署名・公証済み <code>.dmg</code> を取得し、<code>GFP.app</code> を Applications へ配置します。</li>
-          <li><strong>Windows（x64）</strong>: 同じく <a href="https://github.com/chronista-club/go-fast-packing/releases/latest" target="_blank" rel="noopener">GitHub Releases（最新版）</a>（過去版を含む一覧は <a href="https://github.com/chronista-club/go-fast-packing/releases" target="_blank" rel="noopener">Releases 一覧</a>）からインストーラ <code>.exe</code> を取得して実行します。</li>
+          <li><strong>macOS（Apple Silicon）</strong>: <a data-gfp-dl="mac" href="https://github.com/chronista-club/go-fast-packing/releases/latest" target="_blank" rel="noopener"><span data-gfp-filename>macOS 版インストーラ（.dmg）</span> をダウンロード</a> し、<code>GFP.app</code> を Applications へ配置します（署名・公証済み）。</li>
+          <li><strong>Windows（x64）</strong>: <a data-gfp-dl="win" href="https://github.com/chronista-club/go-fast-packing/releases/latest" target="_blank" rel="noopener"><span data-gfp-filename>Windows 版インストーラ（.exe）</span> をダウンロード</a> して実行します（SHA-256 や過去版は <a href="https://github.com/chronista-club/go-fast-packing/releases" target="_blank" rel="noopener">GitHub Releases 一覧</a> を参照）。</li>
         </ul>
 
         <h3>2. 接続する Agent（いずれか導入・ログイン済みのもの）</h3>
@@ -619,14 +646,14 @@
 
         <h3>3. ソースコードからビルドして起動する（開発者向け）</h3>
         <p>
-          Rust（stable, edition 2024）・Bun・<code>protoc</code>・Python 3.11+（または <code>uv</code>）・Poppler（macOS は <code>brew install poppler</code>）を導入した環境で、手元から直接ビルドして起動できます。
+          Rust（stable, edition 2024）・Bun・<code>protoc</code>・Poppler（macOS は <code>brew install poppler</code>）を導入した環境で、手元から直接ビルドして起動できます。
         </p>
         <pre><code>git clone https://github.com/chronista-club/go-fast-packing.git
 cd go-fast-packing
 git submodule update --init --recursive
 
 # デスクトップアプリとローカル MCP 一式をビルドして起動
-mise run app</code></pre>
+bun run app</code></pre>
         <p>
           単体 MCP 接続の設定例や詳細なビルド手順は、GitHub リポジトリ内の <a href="https://github.com/chronista-club/go-fast-packing/blob/main/docs/MCP-SETUP.md" target="_blank" rel="noopener"><code>docs/MCP-SETUP.md</code></a> および <a href="https://github.com/chronista-club/go-fast-packing/blob/main/README.md" target="_blank" rel="noopener"><code>README.md</code></a> を参照してください。
         </p>
@@ -666,6 +693,7 @@ mise run app</code></pre>
     <span>Photo: noraneko (Takanori Sato)</span>
   </footer>
 
+  <script type="module" src="/assets/releases.js"></script>
   <script>
     (function () {
       var base = '/backgrounds/';

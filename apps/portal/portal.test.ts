@@ -1,4 +1,4 @@
-// mem_1CiNxa9J1oYXu6ZtziQfTb
+// mem_1CiNxa9J1oYXu6ZtziQfTb, mem_1CiQUw2y6UMfNL7BfuaQrR
 import { expect, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -141,5 +141,110 @@ test("トップと使い方ページは 5 つの道具・3 系統 Agent・GitHub
       expect(html, `${relPath} missing agent ${agent}`).toContain(agent);
     }
     expect(html, `${relPath} missing releases link`).toContain("https://github.com/chronista-club/go-fast-packing/releases");
+  }
+});
+
+test("resolveLatestInstallers は OS 別に先行リリースがあっても各 OS の最新 .dmg / .exe 直リンクと版タグを返す", async () => {
+  const modPath = join(pub, "assets/releases.js");
+  expect(existsSync(modPath)).toBe(true);
+  const { resolveLatestInstallers } = await import(modPath);
+  const sample = [
+    {
+      tag_name: "v0.6.1",
+      draft: false,
+      prerelease: false,
+      assets: [
+        {
+          name: "GFP-0.6.1-x86_64-pc-windows-msvc.exe.sha256",
+          browser_download_url: "https://github.com/chronista-club/go-fast-packing/releases/download/v0.6.1/GFP-0.6.1-x86_64-pc-windows-msvc.exe.sha256",
+        },
+        {
+          name: "GFP-0.6.1-x86_64-pc-windows-msvc.exe",
+          browser_download_url: "https://github.com/chronista-club/go-fast-packing/releases/download/v0.6.1/GFP-0.6.1-x86_64-pc-windows-msvc.exe",
+        },
+        {
+          name: "GFP-0.6.1-x86_64-pc-windows-msvc.json",
+          browser_download_url: "https://github.com/chronista-club/go-fast-packing/releases/download/v0.6.1/GFP-0.6.1-x86_64-pc-windows-msvc.json",
+        },
+      ],
+    },
+    {
+      tag_name: "v0.6.0",
+      draft: false,
+      prerelease: false,
+      assets: [
+        {
+          name: "GFP-0.6.0-aarch64-apple-darwin.dmg",
+          browser_download_url: "https://github.com/chronista-club/go-fast-packing/releases/download/v0.6.0/GFP-0.6.0-aarch64-apple-darwin.dmg",
+        },
+        {
+          name: "GFP-0.6.0-aarch64-apple-darwin.dmg.sha256",
+          browser_download_url: "https://github.com/chronista-club/go-fast-packing/releases/download/v0.6.0/GFP-0.6.0-aarch64-apple-darwin.dmg.sha256",
+        },
+        {
+          name: "GFP-0.6.0-x86_64-pc-windows-msvc.exe",
+          browser_download_url: "https://github.com/chronista-club/go-fast-packing/releases/download/v0.6.0/GFP-0.6.0-x86_64-pc-windows-msvc.exe",
+        },
+      ],
+    },
+  ];
+  expect(resolveLatestInstallers(sample)).toEqual({
+    mac: {
+      tag: "v0.6.0",
+      name: "GFP-0.6.0-aarch64-apple-darwin.dmg",
+      url: "https://github.com/chronista-club/go-fast-packing/releases/download/v0.6.0/GFP-0.6.0-aarch64-apple-darwin.dmg",
+    },
+    win: {
+      tag: "v0.6.1",
+      name: "GFP-0.6.1-x86_64-pc-windows-msvc.exe",
+      url: "https://github.com/chronista-club/go-fast-packing/releases/download/v0.6.1/GFP-0.6.1-x86_64-pc-windows-msvc.exe",
+    },
+  });
+});
+
+test("resolveLatestInstallers は draft・prerelease・公式リポ外 URL・不正入力を除外する", async () => {
+  const modPath = join(pub, "assets/releases.js");
+  expect(existsSync(modPath)).toBe(true);
+  const { resolveLatestInstallers } = await import(modPath);
+  const untrusted = [
+    {
+      tag_name: "v0.7.0",
+      draft: true,
+      prerelease: false,
+      assets: [{
+        name: "GFP-0.7.0-aarch64-apple-darwin.dmg",
+        browser_download_url: "https://github.com/chronista-club/go-fast-packing/releases/download/v0.7.0/GFP-0.7.0-aarch64-apple-darwin.dmg",
+      }],
+    },
+    {
+      tag_name: "v0.7.0-rc.1",
+      draft: false,
+      prerelease: true,
+      assets: [{
+        name: "GFP-0.7.0-rc.1-x86_64-pc-windows-msvc.exe",
+        browser_download_url: "https://github.com/chronista-club/go-fast-packing/releases/download/v0.7.0-rc.1/GFP-0.7.0-rc.1-x86_64-pc-windows-msvc.exe",
+      }],
+    },
+    {
+      tag_name: "v0.6.2",
+      draft: false,
+      prerelease: false,
+      assets: [{
+        name: "GFP-0.6.2-aarch64-apple-darwin.dmg",
+        browser_download_url: "https://evil.example.com/chronista-club/go-fast-packing/releases/download/v0.6.2/GFP-0.6.2-aarch64-apple-darwin.dmg",
+      }],
+    },
+  ];
+  expect(resolveLatestInstallers(untrusted)).toEqual({ mac: null, win: null });
+  expect(resolveLatestInstallers(null)).toEqual({ mac: null, win: null });
+  expect(resolveLatestInstallers({ message: "API rate limit exceeded" })).toEqual({ mac: null, win: null });
+});
+
+test("トップと使い方ページは /assets/releases.js と macOS / Windows それぞれの直ダウンロード導線を持つ", () => {
+  for (const relPath of ["index.html", "docs/index.html"]) {
+    const html = readFileSync(join(pub, relPath), "utf8");
+    expect(html, `${relPath} missing /assets/releases.js`).toContain("/assets/releases.js");
+    expect(html, `${relPath} missing mac dl slot`).toContain('data-gfp-dl="mac"');
+    expect(html, `${relPath} missing win dl slot`).toContain('data-gfp-dl="win"');
   }
 });
