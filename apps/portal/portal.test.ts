@@ -80,7 +80,7 @@ test("止めた提供形態（招待・Web ログイン・課金）を案内し�
 
 test("image は apps/portal だけを context にして組み、build で何も取りに行かない", () => {
   expect(existsSync(join(root, "../../Dockerfile.portal"))).toBe(false);
-  const lines = readFileSync(join(root, "Dockerfile"), "utf8").split("\n").filter(l => l.trim() && !l.trim().startsWith("#"));
+  const lines = readFileSync(join(root, "Dockerfile"), "utf8").split(/\r?\n/).filter(l => l.trim() && !l.trim().startsWith("#"));
   const instructions = lines.filter(l => /^[A-Z]+\s/.test(l)).map(l => l.split(/\s+/)[0]);
   expect(instructions.filter(i => i === "FROM")).toHaveLength(1);
   expect(instructions.filter(i => i === "RUN" || i === "ADD")).toEqual([]);
@@ -92,7 +92,8 @@ test("image は apps/portal だけを context にして組み、build で何も�
 test("tokens.css は bun.lock の版の creo-ui と同じ内容である", () => {
   const dist = join(root, "node_modules/@chronista-club/creo-ui/dist/tokens.css");
   expect(existsSync(dist), "先に apps/portal で `bun install --frozen-lockfile` を実行する").toBe(true);
-  expect(readFileSync(join(pub, "assets/tokens.css"), "utf8") === readFileSync(dist, "utf8")).toBe(true);
+  const normLf = (s: string) => s.replace(/\r\n/g, "\n");
+  expect(normLf(readFileSync(join(pub, "assets/tokens.css"), "utf8")) === normLf(readFileSync(dist, "utf8"))).toBe(true);
 });
 
 function isWebpBinary(bytes: Buffer): boolean {

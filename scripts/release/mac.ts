@@ -246,7 +246,7 @@ export function bundleMac(opts: BundleMacOptions, deps: MacTaskDeps = {}): void 
 
   let appPkg = "gfp-gpui";
   if (opts.legacyWebview) {
-    runChecked(exec, ["mise", "run", "build-ui"]);
+    runChecked(exec, ["bun", "run", "build-ui"]);
     appPkg = "gfp-app";
   }
 

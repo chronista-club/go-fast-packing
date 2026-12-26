@@ -2,12 +2,13 @@
 /**
  * クロスプラットフォーム開発オンボーディング・起動・検証ランナー (Windows PowerShell / macOS / Linux 共通)。
  *
- * 使い方 (PowerShell / zsh / bash 共通):
- *   bun scripts/dev.ts doctor                  # 前提ツールの診断と不足時の導入コマンド案内
- *   bun scripts/dev.ts app [--release]         # GPUI ネイティブ版 (gfp-gpui) + 同梱 MCP 3 本をビルドして起動
- *   bun scripts/dev.ts app --build-only        # 起動せず 4 バイナリのビルドだけ行う（Agent / CI 検証用）
- *   bun scripts/dev.ts app-webview             # 旧 WebView 版 (gfp-app + SolidJS UI) をビルドして起動
- *   bun scripts/dev.ts check                   # 手元検証ゲート (UI build + gfp-gpui/gfp-app test & clippy + UI tsc/test)
+ * 使い方 (PowerShell / zsh / bash 共通 — `bun run <task>` が正本):
+ *   bun run doctor                             # 前提ツールの診断と不足時の導入コマンド案内
+ *   bun run app [--release]                    # GPUI ネイティブ版 (gfp-gpui) + 同梱 MCP 3 本をビルドして起動
+ *   bun run app -- --build-only                # 起動せず 4 バイナリのビルドだけ行う（Agent / CI 検証用）
+ *   bun run app-webview                        # 旧 WebView 版 (gfp-app + SolidJS UI) をビルドして起動
+ *   bun run check                              # 手元検証ゲート (UI build + gfp-gpui/gfp-app test & clippy + UI tsc/test)
+ *   bun run ci-local                           # health + check + ci-rust + ci-web + formal 一括検証
  */
 import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -17,6 +18,14 @@ import { POPPLER_VERSION } from "./release/desktop";
 
 export const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const MIN_RUSTC_VERSION: [number, number, number] = [1, 100, 1];
+export const SCRIPT_TEST_FILES = [
+  "scripts/dev.test.ts",
+  "scripts/health.test.ts",
+  "scripts/brand/build-ico.test.ts",
+  "scripts/release/desktop.test.ts",
+  "scripts/release/mac.test.ts",
+  "scripts/release/mac_poppler.test.ts",
+];
 
 export interface CheckItem {
   name: string;
@@ -511,7 +520,7 @@ export function printDoctorReport(items: CheckItem[]): number {
   console.log("");
   if (errors.length > 0) {
     console.error(
-      `結果: 必須項目に ${errors.length} 件の不足があります。上の「対処」を実行してから再度 \`bun scripts/dev.ts doctor\` を実行してください。`,
+      `結果: 必須項目に ${errors.length} 件の不足があります。上の「対処」を実行してから再度 \`bun run doctor\` を実行してください。`,
     );
     return 1;
   }
@@ -602,14 +611,12 @@ export function runApp(opts: RunAppOptions = {}): number {
   return runner([join(targetDir, profileDir, exeName)], repo, env);
 }
 
-export function runAppWebview(opts: RunAppOptions = {}): number {
-  const repo = opts.repo ?? REPO_ROOT;
-  const platform = opts.platform ?? process.platform;
-  const buildOnly = opts.buildOnly ?? false;
-  const runner = opts.runner ?? defaultRunner;
-  const env = buildCargoEnv(opts.baseEnv, platform, opts.searchRoots);
+function buildDesktopUi(
+  repo: string,
+  env: Record<string, string>,
+  runner: CommandRunner,
+): number {
   const uiDir = join(repo, "apps", "desktop", "ui");
-
   for (const step of [
     ["bun", "install", "--frozen-lockfile"],
     ["bun", "run", "build"],
@@ -617,6 +624,26 @@ export function runAppWebview(opts: RunAppOptions = {}): number {
     const rc = runner(step, uiDir, env);
     if (rc !== 0) return rc;
   }
+  return 0;
+}
+
+export function runBuildUi(opts: RunAppOptions = {}): number {
+  const repo = opts.repo ?? REPO_ROOT;
+  const platform = opts.platform ?? process.platform;
+  const runner = opts.runner ?? defaultRunner;
+  const env = buildCargoEnv(opts.baseEnv, platform, opts.searchRoots);
+  return buildDesktopUi(repo, env, runner);
+}
+
+export function runAppWebview(opts: RunAppOptions = {}): number {
+  const repo = opts.repo ?? REPO_ROOT;
+  const platform = opts.platform ?? process.platform;
+  const buildOnly = opts.buildOnly ?? false;
+  const runner = opts.runner ?? defaultRunner;
+  const env = buildCargoEnv(opts.baseEnv, platform, opts.searchRoots);
+
+  const uiRc = buildDesktopUi(repo, env, runner);
+  if (uiRc !== 0) return uiRc;
 
   for (const step of [
     ["cargo", "build", "-p", "gfp-app"],
@@ -658,13 +685,8 @@ export function runCheck(opts: RunAppOptions = {}): number {
   const uiDir = join(repo, "apps", "desktop", "ui");
 
   console.log("── WebView UI build (gfp-app 埋込用) ──────────");
-  for (const step of [
-    ["bun", "install", "--frozen-lockfile"],
-    ["bun", "run", "build"],
-  ]) {
-    const rc = runner(step, uiDir, env);
-    if (rc !== 0) return rc;
-  }
+  const uiRc = buildDesktopUi(repo, env, runner);
+  if (uiRc !== 0) return uiRc;
 
   console.log("── gfp-desktop-core (Rust / 共通サービス層) ────");
   for (const step of [
@@ -706,6 +728,111 @@ export function runCheck(opts: RunAppOptions = {}): number {
   return 0;
 }
 
+export function runCiRust(opts: RunAppOptions = {}): number {
+  const repo = opts.repo ?? REPO_ROOT;
+  const platform = opts.platform ?? process.platform;
+  const runner = opts.runner ?? defaultRunner;
+  const env = buildCargoEnv(opts.baseEnv, platform, opts.searchRoots);
+
+  // .github/workflows/ci.yml の Rust 検証と同一順序。
+  // 和文 PDF の検証にはシステムフォントが必要（macOS: Hiragino、Ubuntu: fonts-noto-cjk、Windows: Yu Gothic / MS Gothic）。
+  const steps: string[][] = [
+    ["cargo", "fmt", "--all", "--", "--check"],
+    ["cargo", "fmt", "-p", "gfp-estimate-core", "-p", "gfp-case-format", "-p", "gfp-case-store", "--", "--check"],
+    ["cargo", "test", "-p", "gfp-estimate-core"],
+    ["cargo", "test", "-p", "gfp-case-format", "-p", "gfp-case-store"],
+    ["cargo", "test", "-p", "cad-pdf", "--lib"],
+    ["cargo", "test", "-p", "cad-plan"],
+    ["cargo", "clippy", "-p", "cad-plan", "--all-targets", "--", "-D", "warnings"],
+    ["cargo", "test", "-p", "cad-render"],
+    ["cargo", "clippy", "-p", "cad-render", "--all-targets", "--", "-D", "warnings"],
+    ["cargo", "test", "-p", "gfp-law"],
+    ["cargo", "test", "-p", "gfp-desktop-core"],
+    ["cargo", "clippy", "-p", "gfp-desktop-core", "--all-targets", "--", "-D", "warnings"],
+    ["cargo", "build", "--release", "-p", "gfp-estimate"],
+    ["cargo", "test", "-p", "gfp-estimate"],
+    ["cargo", "clippy", "-p", "gfp-estimate", "--all-targets", "--", "-D", "warnings"],
+    ["cargo", "test", "-p", "cad-core"],
+    ["cargo", "test", "-p", "gfp-program"],
+    ["cargo", "build", "-p", "cad-core", "-p", "cad-gltf", "-p", "cad-dxf"],
+  ];
+  for (const step of steps) {
+    const rc = runner(step, repo, env);
+    if (rc !== 0) return rc;
+  }
+
+  // 更新用の環境変数を引き継がず、固定した出力バイトを検証する（POSIX `env -u` 非依存）。
+  const goldenEnv = { ...env };
+  delete goldenEnv.UPDATE_GOLDEN;
+  return runner(
+    ["cargo", "test", "-p", "cad-gltf", "-p", "cad-dxf", "--test", "golden"],
+    repo,
+    goldenEnv,
+  );
+}
+
+export function runCiWeb(opts: RunAppOptions = {}): number {
+  const repo = opts.repo ?? REPO_ROOT;
+  const platform = opts.platform ?? process.platform;
+  const runner = opts.runner ?? defaultRunner;
+  const env = buildCargoEnv(opts.baseEnv, platform, opts.searchRoots);
+  const portalDir = join(repo, "apps", "portal");
+  const uiDir = join(repo, "apps", "desktop", "ui");
+
+  for (const step of [
+    ["bun", "install", "--frozen-lockfile"],
+    ["bun", "test"],
+  ]) {
+    const rc = runner(step, portalDir, env);
+    if (rc !== 0) return rc;
+  }
+
+  const uiBuildRc = buildDesktopUi(repo, env, runner);
+  if (uiBuildRc !== 0) return uiBuildRc;
+
+  for (const step of [
+    ["bun", "x", "tsc", "--noEmit"],
+    ["bun", "test"],
+  ]) {
+    const rc = runner(step, uiDir, env);
+    if (rc !== 0) return rc;
+  }
+
+  return runner(["bun", "test", ...SCRIPT_TEST_FILES], repo, env);
+}
+
+export function runFormal(opts: RunAppOptions = {}): number {
+  const repo = opts.repo ?? REPO_ROOT;
+  const platform = opts.platform ?? process.platform;
+  const runner = opts.runner ?? defaultRunner;
+  const env = buildCargoEnv(opts.baseEnv, platform, opts.searchRoots);
+
+  for (const step of [
+    ["bun", "formal/lean/check.ts"],
+    ["bun", "formal/quint/check.ts"],
+  ]) {
+    const rc = runner(step, repo, env);
+    if (rc !== 0) return rc;
+  }
+  return 0;
+}
+
+export function runCiLocal(opts: RunAppOptions = {}): number {
+  const repo = opts.repo ?? REPO_ROOT;
+  const platform = opts.platform ?? process.platform;
+  const runner = opts.runner ?? defaultRunner;
+  const env = buildCargoEnv(opts.baseEnv, platform, opts.searchRoots);
+
+  const healthRc = runner(["bun", "scripts/health.ts"], repo, env);
+  if (healthRc !== 0) return healthRc;
+
+  for (const phase of [runCheck, runCiRust, runCiWeb, runFormal]) {
+    const rc = phase(opts);
+    if (rc !== 0) return rc;
+  }
+  return 0;
+}
+
 export interface BundleWinOptions {
   repo?: string;
   platform?: string;
@@ -721,7 +848,7 @@ export function runBundleWin(opts: BundleWinOptions = {}): number {
   const repo = opts.repo ?? REPO_ROOT;
   const platform = opts.platform ?? process.platform;
   if (platform !== "win32") {
-    console.error("bundle-win は Windows 専用です（macOS では `mise run bundle-mac` を使用してください）");
+    console.error("bundle-win は Windows 専用です（macOS では `bun run bundle-mac` を使用してください）");
     return 1;
   }
   const debug = opts.debug ?? false;
@@ -795,7 +922,7 @@ export function runBundleWin(opts: BundleWinOptions = {}): number {
 }
 
 function printUsage(): void {
-  console.log(`使い方: bun scripts/dev.ts <command> [options]
+  console.log(`使い方: bun run <command> [-- options]  （または bun scripts/dev.ts <command> [options]）
 
 Commands:
   doctor                  開発環境の前提ツールを診断し、不足時の導入コマンドを表示
@@ -803,9 +930,14 @@ Commands:
       [--build-only]      起動せずビルドのみ実行
   app-webview             旧 WebView 版 (gfp-app) と同梱 MCP 3 本をビルドして起動
       [--build-only]      起動せずビルドのみ実行
+  build-ui                旧 WebView 埋込 UI (apps/desktop/ui) をビルド
   bundle-win [--debug]    Windows インストーラーを組立・スモーク検証 (dist/desktop/)
              [--skip-smoke]
-  check                   手元検証ゲート (gfp-desktop-core + gfp-gpui + gfp-app + desktop UI) を一括実行`);
+  check                   手元検証ゲート (gfp-desktop-core + gfp-gpui + gfp-app + desktop UI) を一括実行
+  ci-rust                 GitHub Actions CI の Rust 検証スイートを実行
+  ci-web                  GitHub Actions CI の Web / Bun TS スクリプト検証スイートを実行
+  formal                  形式検証スイート (Lean 4 + Quint) を実行
+  ci-local                health -> check -> ci-rust -> ci-web -> formal を一括実行`);
 }
 
 export function main(argv: string[] = process.argv.slice(2)): number {
@@ -827,6 +959,8 @@ export function main(argv: string[] = process.argv.slice(2)): number {
       return runAppWebview({
         buildOnly: hasFlag("--build-only"),
       });
+    case "build-ui":
+      return runBuildUi();
     case "bundle-win":
       return runBundleWin({
         debug: hasFlag("--debug"),
@@ -834,6 +968,14 @@ export function main(argv: string[] = process.argv.slice(2)): number {
       });
     case "check":
       return runCheck();
+    case "ci-rust":
+      return runCiRust();
+    case "ci-web":
+      return runCiWeb();
+    case "formal":
+      return runFormal();
+    case "ci-local":
+      return runCiLocal();
     default:
       console.error(`未知のサブコマンドです: ${command}`);
       printUsage();

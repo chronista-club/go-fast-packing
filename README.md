@@ -56,12 +56,12 @@ Windows で初めて試す・開発に参加する方は、ステップ別の丁
 手元の Claude Code / Codex / Gemini CLI に次をそのまま貼り付けるだけで、環境診断からビルド・起動まで進められます。
 
 ```text
-https://github.com/chronista-club/go-fast-packing.git をクローンして（すでにリポジトリ内にいる場合はそのまま）、`git submodule update --init --recursive` を実行し、`bun scripts/dev.ts doctor` で不足ツールを診断・案内したうえで、`bun scripts/dev.ts app --build-only` のビルド確認から `bun scripts/dev.ts app` での GPUI 版起動まで進めてください。
+https://github.com/chronista-club/go-fast-packing.git をクローンして（すでにリポジトリ内にいる場合はそのまま）、`git submodule update --init --recursive` を実行し、`bun run doctor` で不足ツールを診断・案内したうえで、`bun run app -- --build-only` のビルド確認から `bun run app` での GPUI 版起動まで進めてください。
 ```
 
 ### 前提ツール (Prerequisites)
 - **Rust**（latest stable `1.100.1+`, edition 2024。Windows は Visual Studio C++ Build Tools + CMake を含む）
-- **Bun**（クロスプラットフォーム開発ランナー `scripts/dev.ts`・健全性検査 `scripts/health.ts`・UI 検証用。`npm` は使用しません）
+- **Bun**（開発タスクランナー `bun run <task>`・健全性検査・UI 検証用。ルートの `package.json` は依存ゼロのためルートでの `bun install` は不要で、`npm` は使用しません）
 - **protoc**（Protocol Buffers コンパイラ）
 - **Poppler**（任意: `pdfinfo` / `pdftotext` / `pdftoppm` — 手元開発ビルドで PDF 読取を試す場合。macOS は `brew install poppler`、Windows は `scoop install main/poppler`。Windows 配布インストーラーには自動同梱）
 
@@ -73,15 +73,17 @@ cd go-fast-packing
 git submodule update --init --recursive
 
 # 1. 前提ツールの診断（不足があれば OS 別の導入コマンドを表示）
-bun scripts/dev.ts doctor     # または mise run doctor
+bun run doctor
 
 # 2. GPUI 本体 + 同梱 MCP 3 本 (gfp-estimate / gfp-plan / gfp-law) をビルドして起動
-bun scripts/dev.ts app        # または mise run app
+bun run app
 
 # 3. ローカル検証（健全性チェック + gfp-gpui / gfp-app Rust test & clippy + UI tsc & test）
-bun scripts/health.ts         # または mise run health
-bun scripts/dev.ts check      # または mise run check
+bun run health
+bun run check
 ```
+
+> `mise` を導入済みの環境では、`mise run doctor` / `mise run app` / `mise run health` / `mise run check` も互換エイリアスとしてそのまま使えます。
 
 `gfp-plan` や `gfp-estimate` は単体の stdio MCP サーバとして Claude Code / Codex / Claude Desktop 等に直接接続して使うこともできます（[docs/guide/16-cad-plan.md](docs/guide/16-cad-plan.md) 参照）。
 

@@ -1,11 +1,13 @@
-# GFP — mise tasks。`mise run <task>` または `mise <task>` で実行。
+# GFP — mise tasks（互換エイリアス）。
+# タスク定義の正本はルートの `package.json` (`bun run <task>`)。
+# `mise` 導入環境では `mise run <task>` でも同じタスクを実行できる。
 #
 # 開発フロー:
 #   日常       : nightly に PR merge (→ GitHub Actions CI が回る)
-#   ローカル検証: mise run check (gfp-app + desktop UI) / mise run ci-local (全クレート + UI)
+#   ローカル検証: bun run check (または mise run check) / bun run ci-local (または mise run ci-local)
 
 [tools]
-# bump 用 (cargo set-version)。未導入なら `mise run setup` で入れる。
+# bump 用 (cargo set-version)。未導入なら `bun run setup`（または `mise run setup`）で入れる。
 # rust 自体は別途 stable を使用 (rust-toolchain 固定はしない方針)。
 
 # ───────────────────────── release ─────────────────────────
@@ -62,96 +64,65 @@ echo "image ID:       $(podman images --no-trunc --quiet "localhost/gfp-portal:$
 echo "revision:       ${REV}"
 '''
 
+# ─────────── 開発・検証・パッケージング (`package.json` への 1 行委譲) ───────────
 [tasks.build-ui]
 description = "WebView の埋込 HTML を生成する"
-dir = "apps/desktop/ui"
-run = "bun install --frozen-lockfile && bun run build"
+run = "bun run build-ui"
 
 [tasks.doctor]
 description = "開発環境の前提ツールを診断し、不足があれば導入コマンドを案内する（Windows / macOS 共通）"
-run = "bun scripts/dev.ts doctor"
+run = "bun run doctor"
 
 [tasks.app]
 description = "GPUI ネイティブ版 (gfp-gpui) と同梱ローカル MCP 群をビルド → 起動（Windows / macOS 共通）"
-run = "bun scripts/dev.ts app"
+run = "bun run app"
 
 [tasks.app-webview]
 description = "旧 WebView 版 (gfp-app) と同梱ローカル MCP 群をビルド → 起動（Windows / macOS 共通）"
 # macOS で Apple Development 等の実証明書で identifier を works.gfp.app に固定する場合:
-#   GFP_CODESIGN_IDENTITY='Apple Development: you@example.com (TEAMID)' mise run app-webview
-run = "bun scripts/dev.ts app-webview"
+#   GFP_CODESIGN_IDENTITY='Apple Development: you@example.com (TEAMID)' bun run app-webview
+run = "bun run app-webview"
 
 [tasks.bundle-win]
 description = "Windows GPUI インストーラーをビルド・組立・無言インストールスモーク検証 (dist/desktop/)"
-run = "bun scripts/dev.ts bundle-win"
+run = "bun run bundle-win"
 
-# ───────────────────────── setup ─────────────────────────
 [tasks.check]
 description = "手元検証: gfp-gpui + gfp-app (Rust) + apps/desktop/ui (TS)。CI はネイティブ GUI を見ないので手元が唯一の砦"
-run = "bun scripts/dev.ts check"
+run = "bun run check"
+
+[tasks."test:scripts"]
+description = "Bun + TypeScript 開発・健全性・配布パッケージングスクリプト群の契約テスト"
+run = "bun run test:scripts"
 
 [tasks.ci-local]
-description = "GitHub CI の検証・健全性・形式検証と macOS アプリ検証をローカルで実行"
-run = "mise run health && mise run check && mise run ci-rust && mise run ci-web && mise run formal"
+description = "GitHub CI の検証・健全性・形式検証とデスクトップ検証をローカルで一括実行"
+run = "bun run ci-local"
 
 [tasks.ci-rust]
 description = ".github/workflows/ci.yml の Rust 検証（手元の OS / toolchain を使用）"
-run = '''
-set -eu
-# 和文 PDF の検証にはシステムフォントが必要（macOS: Hiragino、Ubuntu: fonts-noto-cjk）。
-# CI と同じく全体の整形は警告、共有積算 core の整形は必須。
-cargo fmt --all -- --check
-cargo fmt -p gfp-estimate-core -p gfp-case-format -p gfp-case-store -- --check
-cargo test -p gfp-estimate-core
-cargo test -p gfp-case-format -p gfp-case-store
-cargo test -p cad-pdf --lib
-cargo test -p cad-plan
-cargo clippy -p cad-plan --all-targets -- -D warnings
-cargo test -p cad-render
-cargo clippy -p cad-render --all-targets -- -D warnings
-cargo test -p gfp-law
-cargo build --release -p gfp-estimate
-cargo test -p gfp-estimate
-cargo clippy -p gfp-estimate --all-targets -- -D warnings
-cargo test -p cad-core
-cargo test -p gfp-program
-cargo build -p cad-core -p cad-gltf -p cad-dxf
-# 更新用の環境変数を引き継がず、固定した出力バイトを検証する。
-env -u UPDATE_GOLDEN cargo test -p cad-gltf -p cad-dxf --test golden
-'''
+run = "bun run ci-rust"
 
 [tasks.ci-web]
 description = ".github/workflows/ci.yml の Web / Bun TS スクリプト検証"
-run = '''
-set -eu
-cd apps/portal
-bun install --frozen-lockfile
-bun test
-cd ../desktop/ui
-bun install --frozen-lockfile
-bun run build
-bunx tsc --noEmit
-bun test
-cd ../../..
-bun test scripts/dev.test.ts scripts/health.test.ts scripts/brand/build-ico.test.ts scripts/release/desktop.test.ts scripts/release/mac.test.ts scripts/release/mac_poppler.test.ts
-'''
+run = "bun run ci-web"
 
 [tasks."formal:lean"]
 description = "Lean 4 構成的定理証明と空公理検証 (formal/lean/)"
-run = "bun formal/lean/check.ts"
+run = "bun run formal:lean"
 
 [tasks."formal:quint"]
 description = "Quint 状態機械モデル検査と比較モード期待表検証 (formal/quint/)"
-run = "bun formal/quint/check.ts"
+run = "bun run formal:quint"
 
 [tasks.formal]
 description = "全形式検証スイートを実行"
-run = "mise run formal:lean && mise run formal:quint"
+run = "bun run formal"
 
 [tasks.health]
-description = "リポジトリ健全性セルフチェック (<1s: 常駐指示・Markdown リンク/パス・mise タスク・docs 構造・lockfile 点検)"
-run = "bun scripts/health.ts"
+description = "リポジトリ健全性セルフチェック (<1s: 常駐指示・Markdown リンク/パス・bun/mise タスク・docs 構造・lockfile 点検)"
+run = "bun run health"
 
 [tasks.setup]
 description = "リリースに必要な cargo ツールを導入"
-run = "cargo install cargo-edit  # cargo set-version を提供"
+run = "bun run setup"

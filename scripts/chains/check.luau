@@ -2,10 +2,10 @@
 return {
   id = "check",
   label = "Check",
-  description = "mise run check → mise run health",
+  description = "bun run check → bun run health",
   slot = "cargo-build",
   phases = {
-    { id = "check", label = "Check", cmd = { "mise", "run", "check" } },
-    { id = "health", label = "Health", cmd = { "mise", "run", "health" } },
+    { id = "check", label = "Check", cmd = { "bun", "run", "check" } },
+    { id = "health", label = "Health", cmd = { "bun", "run", "health" } },
   },
 }

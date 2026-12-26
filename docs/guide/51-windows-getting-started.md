@@ -19,17 +19,17 @@ https://github.com/chronista-club/go-fast-packing.git をクローンして（�
 
 手順:
 1. `git submodule update --init --recursive` で `vendor/agent-chat` を初期化する
-2. Bun が未導入なら導入方法を案内（または導入）したうえで、`bun scripts/dev.ts doctor` を実行して環境診断する
+2. Bun が未導入なら導入方法を案内（または導入）したうえで、`bun run doctor` を実行して環境診断する
 3. 不足している必須ツール（Rust stable 1.100.1 以上、Visual Studio C++ Build Tools / CMake、protoc 等）があれば `winget` や `rustup` で順番に整える
-4. `bun scripts/dev.ts app --build-only` で本体 (`gfp-gpui`) と同梱 MCP 3 本 (`gfp-estimate` / `gfp-plan` / `gfp-law`) がすべてエラーなくビルドできることを確認する
-5. ビルドが通ったら結果を教えてから `bun scripts/dev.ts app` でアプリを起動する
+4. `bun run app -- --build-only` で本体 (`gfp-gpui`) と同梱 MCP 3 本 (`gfp-estimate` / `gfp-plan` / `gfp-law`) がすべてエラーなくビルドできることを確認する
+5. ビルドが通ったら結果を教えてから `bun run app` でアプリを起動する
 ```
 
 ---
 
 ## 2. 手動でセットアップする場合（PowerShell コピペ手順）
 
-Windows のセキュリティ設定（`ExecutionPolicy`）を変更する必要はありません。GFP の開発スクリプトはすべて **`bun scripts/*.ts`**（Bun + TypeScript）で統一されているため、標準の PowerShell でそのまま動きます。
+Windows のセキュリティ設定（`ExecutionPolicy`）を変更する必要はありません。GFP の開発タスクはすべてルートの `package.json`（**`bun run <task>`**、Bun + TypeScript）に一本化されているため、`mise` や Python が入っていなくても標準の PowerShell でそのまま動きます（ルートは依存ゼロのため `bun install` も不要です）。
 
 ### Step 1: 前提ツールの導入（初回のみ）
 
@@ -64,7 +64,7 @@ cd go-fast-packing
 git submodule update --init --recursive
 
 # 足りないものが無いか一発で診断（Visual Studio 同梱の CMake 等も自動検出します）
-bun scripts/dev.ts doctor
+bun run doctor
 ```
 
 `結果: GPUI 版のビルド・起動に必要な前提がすべて揃っています！` と出れば準備完了です。
@@ -73,10 +73,10 @@ bun scripts/dev.ts doctor
 
 ```powershell
 # GPUI 本体 + 同梱ローカル MCP 3 本 (gfp-estimate / gfp-plan / gfp-law) をビルドして起動
-bun scripts/dev.ts app
+bun run app
 ```
 
-> `mise` を導入済みの環境では、`mise run doctor` / `mise run app` / `mise run check` / `mise run health` でもまったく同じ処理が走ります。
+> `mise` を導入済みの環境では、`mise run doctor` / `mise run app` / `mise run check` / `mise run health` も互換エイリアスとしてそのまま動作します。
 
 ---
 
@@ -86,18 +86,18 @@ GFP の開発ブランチ（trunk）は **`nightly`** です（`main` は公開�
 変更を加えたら、PR を出す前に下の 2 コマンドが通ることを確かめます。
 
 ```powershell
-# 1. 文書リンク・mise タスク参照・ワークスペース構成の健全性チェック（< 1 秒）
-bun scripts/health.ts
+# 1. 文書リンク・bun/mise タスク参照・ワークスペース構成の健全性チェック（< 1 秒）
+bun run health
 
 # 2. デスクトップ手元検証ゲート（gfp-gpui / gfp-app の Rust test & clippy + UI 型検査 & test）
-bun scripts/dev.ts check
+bun run check
 ```
 
 ### 開発参加用プロンプト（Agent と一緒に直すとき）
 
 ```text
 AGENTS.md と CONTRIBUTING.md の規約（日本語コメント・単位 mm / m²・純関数コアと I/O の分離・語彙規約）を読んでから作業してください。
-`nightly` から作業ブランチ `wip/<変更内容の短い英語slug>` を切り、テストを先に書いて失敗を確認してから（TDD）実装し、最後に `bun scripts/health.ts` と `bun scripts/dev.ts check` が両方通ることを確かめてください。
+`nightly` から作業ブランチ `wip/<変更内容の短い英語slug>` を切り、テストを先に書いて失敗を確認してから（TDD）実装し、最後に `bun run health` と `bun run check` が両方通ることを確かめてください。
 ```
 
 ---
@@ -112,10 +112,10 @@ rustup default stable
 ```
 
 ### `cmake` が見つからないと言われて `aws-lc-sys` のビルドが止まる
-`bun scripts/dev.ts app`（または `mise run app`）経由で起動すると、Visual Studio Build Tools の奥にある同梱 `cmake.exe` を自動検出して `PATH` に補完します。素の `cargo build` を直接打ちたい場合は `winget install Kitware.CMake` を入れておくと確実です。
+`bun run app`（または `bun run check`）経由で実行すると、Visual Studio Build Tools の奥にある同梱 `cmake.exe` を自動検出して `PATH` に補完します。素の `cargo build` を直接打ちたい場合は `winget install Kitware.CMake` を入れておくと確実です。
 
 ### PowerShell で「このシステムではスクリプトの実行が無効になっているため…」と出る
-Windows 既定の `ExecutionPolicy` が `.ps1` ファイルの直実行をブロックしています。設定を緩める必要はなく、本ガイドのとおり **`bun scripts/dev.ts ...`**（または `mise run ...`）を使ってください（`.exe` 経由で `.ts` を実行するためブロックされません）。
+Windows 既定の `ExecutionPolicy` が `.ps1` ファイルの直実行をブロックしています。設定を緩める必要はなく、本ガイドのとおり **`bun run <task>`**（例: `bun run doctor` / `bun run app`）を使ってください（`.exe` 経由で `.ts` を実行するためブロックされません）。
 
 ### `python3` を打つと Microsoft Store が開く／終了コード 9009 になる
 Windows 標準のダミーエイリアス（`WindowsApps\python3.exe`）による挙動です。GFP の日常開発ランナー（`scripts/dev.ts`）と健全性チェック（`scripts/health.ts`）は **Bun + TypeScript** に移行済みのため、日常開発で Python を呼ぶ必要はありません。

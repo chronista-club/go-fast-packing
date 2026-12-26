@@ -12,7 +12,12 @@ import {
   parseRustcVersion,
   runApp,
   runAppWebview,
+  runBuildUi,
   runBundleWin,
+  runCiLocal,
+  runCiRust,
+  runCiWeb,
+  runFormal,
 } from "./dev";
 
 function withTempDir(fn: (dir: string) => void): void {
@@ -334,5 +339,144 @@ describe("app build & launch orchestration", () => {
         join(repo, "scripts", "release", "smoke_windows.ps1"),
       );
     });
+  });
+
+  test("build-ui runs frozen install and build inside apps/desktop/ui", () => {
+    const calls: Array<{ cmd: string[]; cwd: string }> = [];
+    const rc = runBuildUi({
+      repo: "C:\\repo",
+      platform: "win32",
+      baseEnv: { Path: "C:\\Windows\\System32" },
+      searchRoots: [],
+      runner: (cmd, cwd) => {
+        calls.push({ cmd, cwd });
+        return 0;
+      },
+    });
+    expect(rc).toBe(0);
+    const uiDir = join("C:\\repo", "apps", "desktop", "ui");
+    expect(calls).toEqual([
+      { cmd: ["bun", "install", "--frozen-lockfile"], cwd: uiDir },
+      { cmd: ["bun", "run", "build"], cwd: uiDir },
+    ]);
+  });
+
+  test("ci-rust runs CI Rust suite including gfp-desktop-core and strips UPDATE_GOLDEN on golden tests", () => {
+    const calls: Array<{ cmd: string[]; env: Record<string, string> }> = [];
+    const rc = runCiRust({
+      repo: "C:\\repo",
+      platform: "win32",
+      baseEnv: { Path: "C:\\Windows\\System32", UPDATE_GOLDEN: "1" },
+      searchRoots: [],
+      runner: (cmd, _cwd, env) => {
+        calls.push({ cmd, env: { ...env } });
+        return 0;
+      },
+    });
+    expect(rc).toBe(0);
+    expect(calls[0].cmd).toEqual(["cargo", "fmt", "--all", "--", "--check"]);
+    expect(calls.some((c) => c.cmd.join(" ") === "cargo test -p gfp-desktop-core")).toBe(true);
+    const goldenCall = calls[calls.length - 1];
+    expect(goldenCall.cmd).toEqual([
+      "cargo",
+      "test",
+      "-p",
+      "cad-gltf",
+      "-p",
+      "cad-dxf",
+      "--test",
+      "golden",
+    ]);
+    expect("UPDATE_GOLDEN" in goldenCall.env).toBe(false);
+  });
+
+  test("ci-web runs portal tests, desktop UI build/typecheck/tests, and script contract tests", () => {
+    const calls: Array<{ cmd: string[]; cwd: string }> = [];
+    const repo = "C:\\repo";
+    const rc = runCiWeb({
+      repo,
+      platform: "win32",
+      baseEnv: { Path: "C:\\Windows\\System32" },
+      searchRoots: [],
+      runner: (cmd, cwd) => {
+        calls.push({ cmd, cwd });
+        return 0;
+      },
+    });
+    expect(rc).toBe(0);
+    const portalDir = join(repo, "apps", "portal");
+    const uiDir = join(repo, "apps", "desktop", "ui");
+    expect(calls).toEqual([
+      { cmd: ["bun", "install", "--frozen-lockfile"], cwd: portalDir },
+      { cmd: ["bun", "test"], cwd: portalDir },
+      { cmd: ["bun", "install", "--frozen-lockfile"], cwd: uiDir },
+      { cmd: ["bun", "run", "build"], cwd: uiDir },
+      { cmd: ["bun", "x", "tsc", "--noEmit"], cwd: uiDir },
+      { cmd: ["bun", "test"], cwd: uiDir },
+      {
+        cmd: [
+          "bun",
+          "test",
+          "scripts/dev.test.ts",
+          "scripts/health.test.ts",
+          "scripts/brand/build-ico.test.ts",
+          "scripts/release/desktop.test.ts",
+          "scripts/release/mac.test.ts",
+          "scripts/release/mac_poppler.test.ts",
+        ],
+        cwd: repo,
+      },
+    ]);
+  });
+
+  test("formal runs Lean 4 then Quint verification scripts", () => {
+    const calls: Array<{ cmd: string[]; cwd: string }> = [];
+    const repo = "C:\\repo";
+    const rc = runFormal({
+      repo,
+      platform: "win32",
+      baseEnv: { Path: "C:\\Windows\\System32" },
+      searchRoots: [],
+      runner: (cmd, cwd) => {
+        calls.push({ cmd, cwd });
+        return 0;
+      },
+    });
+    expect(rc).toBe(0);
+    expect(calls).toEqual([
+      { cmd: ["bun", "formal/lean/check.ts"], cwd: repo },
+      { cmd: ["bun", "formal/quint/check.ts"], cwd: repo },
+    ]);
+  });
+
+  test("ci-local runs health -> check -> ci-rust -> ci-web -> formal and stops on failure", () => {
+    const calls: string[][] = [];
+    const rc = runCiLocal({
+      repo: "C:\\repo",
+      platform: "win32",
+      baseEnv: { Path: "C:\\Windows\\System32" },
+      searchRoots: [],
+      runner: (cmd) => {
+        calls.push(cmd);
+        return 0;
+      },
+    });
+    expect(rc).toBe(0);
+    expect(calls[0]).toEqual(["bun", "scripts/health.ts"]);
+    expect(calls[calls.length - 1]).toEqual(["bun", "formal/quint/check.ts"]);
+
+    const failCalls: string[][] = [];
+    const failRc = runCiLocal({
+      repo: "C:\\repo",
+      platform: "win32",
+      baseEnv: { Path: "C:\\Windows\\System32" },
+      searchRoots: [],
+      runner: (cmd) => {
+        failCalls.push(cmd);
+        return 1;
+      },
+    });
+    expect(failRc).toBe(1);
+    expect(failCalls).toEqual([["bun", "scripts/health.ts"]]);
   });
 });

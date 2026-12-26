@@ -117,7 +117,7 @@ jobs:
         run: bun formal/quint/check.ts
 
       - name: Check repository health
-        run: bun scripts/health.ts
+        run: bun run health
 
       - name: Test cross-platform dev, health & release packaging scripts (Bun TS)
-        run: bun test scripts/dev.test.ts scripts/health.test.ts scripts/brand/build-ico.test.ts scripts/release/desktop.test.ts scripts/release/mac.test.ts scripts/release/mac_poppler.test.ts
+        run: bun run test:scripts
